@@ -34,21 +34,118 @@ register(
     },
   ].map((t) => ({ ...t, description: descriptions[t.name] })),
 );
-// Reserved contracts are known to the packager but never advertised as executable.
-register(
-  'unavailable',
-  'get_product_detail list_creator_notes get_trends get_size_chart recommend_size compare_fit request_tryon get_tryon_result get_style_profile propose_preference get_style_report get_weather get_calendar propose_schedule manage_schedule'
-    .split(' ')
-    .map((name) => ({ name })),
-);
+const string = { type: 'string', minLength: 1, maxLength: 2048 },
+  object = { type: 'object' },
+  integer = { type: 'integer', minimum: 1 },
+  ids = { type: 'array', items: string };
+function group(route, definitions) {
+  register(
+    route,
+    Object.entries(definitions).map(
+      ([name, [description, properties, required = []]]) => ({
+        name,
+        type: 'custom',
+        description,
+        input_schema: {
+          type: 'object',
+          properties,
+          required,
+          additionalProperties: false,
+        },
+      }),
+    ),
+  );
+}
+group('source', {
+  list_creator_notes: [
+    '按公开作者标识查笔记',
+    { userId: string, lastCursor: string, maxPages: integer },
+    ['userId'],
+  ],
+  get_trends: [
+    '按公开关键词分析有范围限制的趋势样本',
+    {
+      keyword: string,
+      timeFilter: string,
+      productKeyword: string,
+      maxCalls: integer,
+      includeTopics: { type: 'boolean' },
+    },
+    ['keyword'],
+  ],
+  get_product_detail: [
+    '按淘宝商品和 SKU 标识读取快照',
+    { itemId: string, skuId: string },
+    ['itemId'],
+  ],
+});
+group('studio', {
+  request_tryon: [
+    '仅生成待确认的试穿提案',
+    {
+      mode: string,
+      lookVersionId: string,
+      itemRef: object,
+      itemRefs: { type: 'array', items: object },
+      personRef: string,
+    },
+    ['lookVersionId'],
+  ],
+  get_tryon_result: [
+    '读取指定搭配版本试穿结果',
+    { lookVersionId: string, taskRef: string, itemRef: object },
+    ['lookVersionId'],
+  ],
+  get_size_chart: [
+    '读取已获授权的当前商品尺码表',
+    { snapshotId: string },
+    ['snapshotId'],
+  ],
+  recommend_size: [
+    '与同品类参考衣比较尺码',
+    { snapshotId: string, referenceId: string },
+    ['snapshotId', 'referenceId'],
+  ],
+  compare_fit: [
+    '比较多件参考衣',
+    { snapshotId: string, referenceIds: ids },
+    ['snapshotId', 'referenceIds'],
+  ],
+});
+group('style', {
+  get_style_profile: ['读取有权访问的穿搭偏好', {}],
+  propose_preference: [
+    '提出偏好草稿，需用户确认',
+    { statement: string },
+    ['statement'],
+  ],
+  get_style_report: [
+    '按实穿反馈生成报告',
+    { periodStart: string, periodEnd: string },
+    ['periodStart', 'periodEnd'],
+  ],
+  get_weather: ['读取已授权天气', { date: string }, ['date']],
+  get_calendar: ['只读取已授权日程场景', { date: string }, ['date']],
+  propose_schedule: ['生成订阅草稿，需用户确认', { spec: object }, ['spec']],
+  manage_schedule: [
+    '审核已有订阅的变更草稿',
+    { id: string, revision: integer, patch: object },
+    ['id', 'revision', 'patch'],
+  ],
+});
 export function declarations(phase1 = true) {
   return [...registry.values()]
-    .filter((r) => r.route !== 'unavailable' && (phase1 || r.route !== 'looks'))
+    .filter(
+      (r) =>
+        phase1 ||
+        museTools.includes(r.declaration) ||
+        inspirationTools.includes(r.declaration),
+    )
     .map((r) => structuredClone(r.declaration));
 }
 export function routeTool(name, allowed) {
   const route = registry.get(name)?.route;
-  if (!route || route === 'unavailable' || (allowed && !allowed.includes(name)))
+  if (!route || (allowed && !allowed.includes(name)))
     throw new TypeError('Tool unavailable or forbidden');
   return route;
 }
@@ -71,7 +168,7 @@ export function checkSkillTools(manifest, markdown) {
     /\b(?:read|propose|search|list|compare|analyze|get|compose|revise|request|manage|recommend|execute|fetch|write)_[a-z_]+\b/g,
   ) ?? [])
     if (!registry.has(name)) throw Error('Unknown Skill tool ' + name);
-  return names.filter((n) => registry.get(n).route !== 'unavailable');
+  return names;
 }
 const permitted = {
   OutfitCard: [

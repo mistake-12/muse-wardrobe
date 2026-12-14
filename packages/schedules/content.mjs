@@ -113,7 +113,7 @@ export async function changeDay(owner, week, dayId, ports, granted = false) {
   };
 }
 const positive = (n) => Number.isSafeInteger(n) && n > 0;
-const bases = ['page', 'list', 'promotion'];
+const bases = ['page', 'list', 'promotion', 'sku'];
 export function priceDrop(before, after, rule = {}) {
   if (
     !before ||
@@ -256,10 +256,13 @@ export async function content(owner, rule, ports, { date, now, history }) {
         return silent;
       // The port maps server-approved vocabulary to P's public search API.
       // Never pass owner, calendar, measurements or wardrobe text to search.
-      const snapshots = await ports.searchProducts({
-        category: rule.category,
-        attributes: rule.hardAttributes,
-      });
+      const snapshots = await ports.searchProducts(
+        {
+          category: rule.category,
+          attributes: rule.hardAttributes,
+        },
+        owner,
+      );
       const candidates = (await ports.match(owner, snapshots, garments)).map(
         (c) => ({
           ...c,

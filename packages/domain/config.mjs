@@ -45,7 +45,7 @@ export function configFromEnv(env, { allowTeamDemo = false } = {}) {
     memoryEnabled: env.MEMORY_ENABLED === "true",
     dreamEnabled: env.DREAM_ENABLED === "true",
     dailyTaskLimit: Number(env.DAILY_TASK_LIMIT ?? 50),
-    ikawnLiveCallsEnabled: env.IKAWN_LIVE_CALLS_ENABLED === "true",
+    ikawnLiveCallsEnabled: false,
     justOneApiLiveEnabled: env.JUSTONEAPI_LIVE_ENABLED === "true",
     inspirationSearchLimit: Number(env.JUSTONEAPI_MONTHLY_SEARCH_LIMIT ?? 1000),
     inspirationNoteLimit: Number(env.JUSTONEAPI_MONTHLY_NOTE_LIMIT ?? 200),
@@ -63,7 +63,9 @@ export function configFromEnv(env, { allowTeamDemo = false } = {}) {
         .filter(Boolean),
     ]),
   ];
-  config.inspirationEnabled = false; // P enables only after wiring the JustOneAPI adapter
+  config.inspirationEnabled = Boolean(
+    config.justOneApiLiveEnabled && env.JUSTONEAPI_TOKEN,
+  );
   for (const key of [
     "inspirationSearchLimit",
     "inspirationNoteLimit",

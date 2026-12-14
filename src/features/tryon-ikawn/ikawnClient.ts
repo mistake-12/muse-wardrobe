@@ -188,13 +188,9 @@ export class IkawnBackendError extends Error {
   }
 }
 
-/** Returns true ONLY when every live unlock condition is explicitly satisfied. */
-export function isIkawnLiveModePermitted(config?: IkawnGuardConfig): boolean {
-  return (
-    config?.mode === 'live' &&
-    config.liveCallsEnabled === true &&
-    config.explicitLiveUnlock === true
-  );
+/** Architecture A integration build is permanently mock-only. */
+export function isIkawnLiveModePermitted(_config?: IkawnGuardConfig): boolean {
+  return false;
 }
 
 /** Hard runtime guard that blocks any live iKawn SDK/network access by default. */
@@ -212,7 +208,7 @@ export function assertSafeBackendEndpoint(url: string): void {
       'Direct frontend REST requests to api.ikawn.com are forbidden; use /api/v1/realtime-sessions.',
     );
   }
-  if (!url.startsWith('/api/v1/realtime-sessions')) {
+  if (url !== '/api/v1/tryon-consents' && !url.startsWith('/api/v1/realtime-sessions')) {
     throw new IkawnBackendError(
       400,
       'INVALID_REALTIME_ENDPOINT',
@@ -467,6 +463,7 @@ export function createIkawnBackendApi(
   ): Promise<T> {
     assertSafeBackendEndpoint(endpoint);
     const headers: Record<string, string> = {
+      'Idempotency-Key': crypto.randomUUID(),
       ...extraHeaders,
     };
     if (body !== undefined) {
@@ -506,7 +503,7 @@ export function createIkawnBackendApi(
   }
 
   return {
-    createSession(payload, idempotencyKey) {
+    async createSession(payload, idempotencyKey) {
       if (!idempotencyKey.trim()) {
         throw new IkawnBackendError(
           400,
@@ -520,6 +517,15 @@ export function createIkawnBackendApi(
           'MISSING_CONSENT_TOKEN',
           'Explicit consentToken is required before creating a realtime try-on session.',
         );
+      }
+      // The app supplies a local intent only after explicit user confirmation.
+      if (payload.consentToken.startsWith('local-confirmed-')) {
+        const { consentToken } = await sendJson<{ consentToken: string }>(
+          '/api/v1/tryon-consents', 'POST',
+          { ...payload, accepted: { person: true, garments: true, processing: true, consumption: true } },
+          { 'Idempotency-Key': idempotencyKey },
+        );
+        payload = { ...payload, consentToken };
       }
       return sendJson<RealtimeSessionDescriptor>(
         IKAWN_BACKEND_ENDPOINTS.createSession,
@@ -612,12 +618,12 @@ export interface ActiveIkawnMirrorHandle {
   isClosed(): boolean;
 }
 
-function makeIdempotencyKey(item: IkawnItemRef): string {
+function makeIdempotencyKey(_item: IkawnItemRef): string {
   const randomPart =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : `${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
-  return `ikawn-${item.lookVersionId}-${item.itemId}-${randomPart}`;
+  return `ikawn-${randomPart}`;
 }
 
 /**

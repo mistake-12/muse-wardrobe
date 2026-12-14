@@ -11,8 +11,11 @@ export const discoverySql = [
 // current grant on every request. Collection rows referencing a story store only its UUID.
 export function discoveryStore(pool, owner) {
   requireInput(typeof owner === 'string' && owner.length);
+  const transactionForViewer = pool.transactionClient
+    ? (fn) => fn(pool.transactionClient)
+    : (fn) => transaction(pool, fn);
   const withViewer = (fn) =>
-    transaction(pool, async (db) => {
+    transactionForViewer(async (db) => {
       requireInput(
         await one(
           db,

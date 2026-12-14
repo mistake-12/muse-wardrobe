@@ -229,6 +229,8 @@ export function createTryOnService({
         )
         .then((result) => {
           check(!job.invalid, 'SOURCE_DELETED', 404);
+          if (result.status === 'queued' && result.task_id)
+            return { status: 202, body: result };
           job.card = {
             type: 'TryOnCard',
             status: 'ready',
@@ -241,7 +243,8 @@ export function createTryOnService({
           };
           return job.card;
         })
-        .catch(() => {
+        .catch((error) => {
+          if (error.status >= 400 && error.status < 500) throw error;
           check(false, 'PHOTO_UNAVAILABLE', 503);
         });
     }

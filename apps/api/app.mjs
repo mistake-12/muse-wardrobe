@@ -1,5 +1,6 @@
 import { registerPhase } from './phase.mjs';
-import { registerRealtime } from './realtime.mjs';
+import { registerIntegration } from './integrated-routes.mjs';
+import { integrationFor } from '../integration.mjs';
 import {
   identity,
   authCookie,
@@ -41,6 +42,7 @@ import { registerInspirationRoutes } from '../../packages/inspiration/routes.mjs
 
 const DEV_USER = '00000000-0000-4000-8000-000000000001';
 export async function createApp({ pool, media: providedMedia, ...config }) {
+  const integration = integrationFor(pool, config);
   const app = Fastify({
     logger: false,
     bodyLimit: 256 * 1024,
@@ -190,7 +192,15 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
     }
   });
   app.setErrorHandler((error, req, reply) => {
-    const status = error.status ?? error.statusCode ?? 500;
+    const domainStatus =
+      /^(invalid_|missing_|stale_|weekly_required|no_future_slot|new_subscription_required)/.test(
+        error.message,
+      )
+        ? error.message.startsWith('stale_')
+          ? 409
+          : 422
+        : undefined;
+    const status = error.status ?? error.statusCode ?? domainStatus ?? 500;
     const safe = error instanceof AppError || status < 500;
     reply.code(status).send(
       redactEvent({
@@ -206,12 +216,18 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
   });
   const route = (method, url, handler, opts = {}) =>
     app.route({ method, url: '/api/v1' + url, ...opts, handler });
+  // Short-lived mock/consent handles stay in this process only.
+  const handles = new Map();
   const idempotent = async (req, reply, work, status = 200) => {
     const key = req.headers['idempotency-key'];
     if (typeof key !== 'string' || !key.trim() || key.length > 200)
       fail(400, 'idempotency_key_required', '需要有效的幂等请求标识');
     const routeKey = req.method + ' ' + req.url.split('?')[0],
       hash = digest(req.body ?? {});
+    const ephemeral =
+      /^\/api\/v1\/(tryon-consents|realtime-sessions)(?:\/|$)/.test(
+        req.url.split('?')[0],
+      );
     const out = await transaction(pool, async (db) => {
       await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
         req.user.id + routeKey + key,
@@ -224,12 +240,30 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
       if (old) {
         if (old.request_hash !== hash)
           fail(409, 'idempotency_conflict', '同一请求标识不能用于不同内容');
+        if (ephemeral) {
+          const cached = handles.get(old.response.handle);
+          if (!cached || cached.until <= Date.now())
+            fail(410, 'expired', '会话已过期');
+          return { body: cached.body, status: old.status_code };
+        }
         return { body: old.response, status: old.status_code };
       }
-      const body = await work(db);
+      let body = await work(db);
+      if (typeof status === 'function') {
+        status = status(body);
+        body = body.body;
+      }
+      let saved = body;
+      if (ephemeral) {
+        const handle = randomUUID();
+        for (const [k, v] of handles)
+          if (v.until <= Date.now()) handles.delete(k);
+        handles.set(handle, { body, until: Date.now() + 300000 });
+        saved = { handle };
+      }
       await db.query(
         'INSERT INTO idempotency_records(owner_id,route,key,request_hash,response,status_code) VALUES($1,$2,$3,$4,$5,$6)',
-        [req.user.id, routeKey, key, hash, body, status],
+        [req.user.id, routeKey, key, hash, saved, status],
       );
       return { body, status };
     });
@@ -526,6 +560,7 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
         }
       }
     });
+    integration.studio.tryon.invalidate(req.user.id, req.params.id);
     return reply.code(204).send();
   });
   route('GET', '/outfit-drafts/:scene', async (req) => {
@@ -633,6 +668,8 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
   });
   for (const type of ['styling', 'tryon'])
     route('POST', `/${type}-tasks`, async (req, reply) => {
+      if (type === 'tryon' && req.body?.lookVersionId)
+        return photoRoute(req, reply);
       if (type === 'styling') {
         validate('/styling-tasks', 'post', req.body);
         if (req.body.intent !== 'style')
@@ -668,6 +705,25 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
           const d = await draftSnapshot(db, req.user.id, req.body);
           await validateSlots(db, d.slots, req.user.id);
           const snapshot = { ...req.body, draft: publicDraft(d) };
+          if (type === 'styling') {
+            for (const ref of [
+              snapshot.sizeGrantSnapshot,
+              snapshot.fitGrantSnapshot,
+            ].filter(Boolean)) {
+              if (
+                !(await one(
+                  db,
+                  'SELECT 1 FROM a_snapshots WHERE owner_id=$1 AND id=$2',
+                  [req.user.id, ref],
+                ))
+              )
+                fail(404, 'not_found', '商品不存在');
+            }
+            if (
+              /不要参考历史|不参考历史|不用记忆|忽略历史/.test(snapshot.message)
+            )
+              snapshot.ephemeralNoMemory = true;
+          }
           if (type === 'styling' && config.agentId && config.environmentId)
             snapshot.qoder = {
               agentId: config.agentId,
@@ -1046,8 +1102,22 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
     ),
   );
   route('GET', '/products', async () => ({ data: [], next_cursor: null }));
-  registerPhase({ route, pool, config, idempotent, validate });
-  registerRealtime({ route, pool, config, idempotent, validate });
+  registerPhase({
+    route,
+    pool,
+    config: { ...config, searchProducts: integration.phaseSearch },
+    idempotent,
+    validate,
+  });
+  const { photoRoute } = registerIntegration({
+    route,
+    pool,
+    config,
+    idempotent,
+    validate,
+    integration,
+    fail,
+  });
   registerInspirationRoutes({ route, pool, config, idempotent, validate });
   route('POST', '/garment-extraction-tasks', async () =>
     fail(503, 'extraction_unconfigured', '请手动填写衣物信息'),
@@ -1117,9 +1187,7 @@ export async function queueMemory(db, owner, key) {
   );
 }
 function tryonSchema(contract) {
-  const old =
-    contract.paths['/tryon-tasks'].post.requestBody.content['application/json']
-      .schema;
+  const old = contract.components.schemas.LegacyPhotoRequest;
   return {
     ...old,
     properties: {

@@ -142,7 +142,7 @@ try {
       persist,
       configuredId: skill?.id,
     });
-    const definition = agentDefinition(model, { skillBinding: binding });
+    const definition = agentDefinition(model, { skillBinding: binding, phase1:true });
     if (!agent) agent = await createResource("agents", definition);
     const desired = agentPatch(agent, definition),
       fingerprint = digest(desired);

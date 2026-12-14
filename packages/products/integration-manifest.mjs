@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { cardEntity } from './card-entities.mjs';
-import { discoverySql } from '../inspiration/discovery-store.mjs';
+import {
+  discoverySql,
+  discoveryStore,
+} from '../inspiration/discovery-store.mjs';
 export { discoveryStore } from '../inspiration/discovery-store.mjs';
 import { createSourceClient } from './justoneapi.mjs';
 import {
@@ -42,7 +45,13 @@ export function createUnifiedServices(options) {
   const request = createSourceClient(options);
   const products = createUnifiedSearchService(request);
   const discovery = createUnifiedDiscoveryService(request, products);
-  return Object.freeze({ ...products, ...discovery });
+  return Object.freeze({
+    ...products,
+    ...discovery,
+    searchProducts: products.search_products,
+    getDescriptionImages: products.get_product_description_images,
+    discoveryStore,
+  });
 }
 // K supplies authenticated owner, task lease, scoped references and call budget, never model-provided context.
 export async function dispatchSourceTool(services, name, args, ctx) {
@@ -180,12 +189,18 @@ export function taskResult(page, input) {
   };
 }
 const servicesByPool = new WeakMap();
+export function sharedSources(pool, config = {}) {
+  if (!servicesByPool.has(pool))
+    servicesByPool.set(
+      pool,
+      createUnifiedServices({ pool, config, ...config.offlineSources }),
+    );
+  return servicesByPool.get(pool);
+}
 export async function runUnifiedTask(worker, task) {
   const { pool, config } = worker,
     input = task.input_snapshot;
-  if (!servicesByPool.has(pool))
-    servicesByPool.set(pool, createUnifiedServices({ pool, config }));
-  const services = worker.unifiedServices ?? servicesByPool.get(pool);
+  const services = worker.unifiedServices ?? sharedSources(pool, config);
   requireInput(
     [
       'search_products',

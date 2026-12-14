@@ -131,6 +131,7 @@ export function registerStyleRoutes({
   pool,
   idempotent,
   resolveConfirmation,
+  issueConfirmation,
   ports,
   config,
   fail,
@@ -173,11 +174,21 @@ export function registerStyleRoutes({
   write('DELETE', '/evidence/:id', 'forget', (tx, owner, _, id) =>
     forget(tx, owner, id),
   );
-  route('POST', '/memory-reviews/preview', async (req) => {
+  route('POST', '/memory-reviews/preview', async (req, reply) => {
     if (!config.memoryEnabled || !config.dreamEnabled)
       return fail(503, 'dream_disabled', '云端整理未开启');
     const { from, cutoffAt } = req.body ?? {};
-    return prepareReview(pool, req.user.id, { from, cutoffAt });
+    return idempotent(req, reply, async (db) =>
+      issueConfirmation(
+        db,
+        req.user.id,
+        'review',
+        await prepareReview({ transactionClient: db }, req.user.id, {
+          from,
+          cutoffAt,
+        }),
+      ),
+    );
   });
   write(
     'POST',
@@ -225,9 +236,17 @@ export function registerStyleRoutes({
       draft.patch,
     ),
   );
-  route('GET', '/schedules/:id/runs', (req) =>
-    scheduler.inbox(req.user.id, req.params.id),
-  );
+  route('GET', '/schedules/:id/runs', async (req) => {
+    if (
+      !(await first(
+        pool,
+        'SELECT id FROM style_schedules WHERE owner_id=$1 AND id::text=$2',
+        [req.user.id, req.params.id],
+      ))
+    )
+      return fail(404, 'not_found', '订阅不存在');
+    return scheduler.inbox(req.user.id, req.params.id);
+  });
   route('GET', '/inbox', (req) => scheduler.inbox(req.user.id));
   return scheduler;
 }

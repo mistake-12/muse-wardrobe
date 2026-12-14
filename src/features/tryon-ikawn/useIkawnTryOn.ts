@@ -499,7 +499,7 @@ export function createIkawnTryOnController(
         return { ok: false, reason: 'NO_GARMENT' };
       }
 
-      const consentToken = `consent-${state.subject.personRefId}-${target.lookVersionId}-${Date.now()}`;
+      const consentToken = 'local-confirmed-' + crypto.randomUUID();
       const startEpoch = ++sessionEpoch;
       const initialSeq = state.swapSeq + 1;
 

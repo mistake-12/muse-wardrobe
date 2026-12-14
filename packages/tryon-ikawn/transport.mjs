@@ -18,63 +18,16 @@ export function digest(data) {
   return createHash('sha256').update(JSON.stringify(data)).digest('hex');
 }
 
+// WO-08: deliberately no live implementation in the integrated build.
 export class LiveIkawnTransport {
-  async request(method, path, body, requestKey) {
-    check(
-      process.env.IKAWN_LIVE_CALLS_ENABLED === 'true',
-      'IKAWN_LIVE_DISABLED',
-      503,
-    );
-    const secret = process.env.IKAWN_API_KEY;
-    check(secret, 'IKAWN_UNAVAILABLE', 503);
-    check(
-      method === 'GET'
-        ? /^\/(usage|sessions\/[\w-]+)$/.test(path)
-        : method === 'POST' &&
-            /^\/sessions(\/[\w-]+\/(queue|connection|heartbeat|end))?$/.test(
-              path,
-            ),
-    );
-    const headers = {
-      Authorization: 'Bearer ' + secret,
-      'Content-Type': 'application/json',
-    };
-    if (path === '/sessions') headers['Idempotency-Key'] = key(requestKey);
-    let response, data;
-    try {
-      response = await fetch('https://api.ikawn.com/v1' + path, {
-        method,
-        headers,
-        body: JSON.stringify(body),
-        redirect: 'error',
-        cache: 'no-store',
-        signal: AbortSignal.timeout(15000),
-      });
-      data = await response.json();
-    } catch {
-      check(false, 'IKAWN_OUTCOME_UNKNOWN', 503);
-    }
-    check(
-      response.ok,
-      'IKAWN_REQUEST_FAILED',
-      [409, 429].includes(response.status) ? response.status : 502,
-    );
-    check(
-      data &&
-        typeof data === 'object' &&
-        !JSON.stringify(data).includes(secret),
-      'IKAWN_INVALID_RESPONSE',
-      502,
-    );
-    return { status: response.status, data };
+  async request() {
+    check(false, 'IKAWN_LIVE_DISABLED', 503);
   }
 }
 
 // Keep HTTP status separate so the SDK receives the complete scoped session JSON.
 export function createIkawnClient(
-  transport = process.env.IKAWN_LIVE_CALLS_ENABLED === 'true'
-    ? new LiveIkawnTransport()
-    : new MockIkawnTransport({ clock: Date.now }),
+  transport = new MockIkawnTransport({ clock: Date.now }),
 ) {
   const post = (action) => (session) =>
     transport.request('POST', '/sessions/' + id(session) + '/' + action, {});

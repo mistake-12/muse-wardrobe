@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
+import { embeddedPool } from '../../scripts/embedded-arch-a.mjs';
 import { createApp } from '../../apps/api/app.mjs';
 import { migrate, one, all } from '../db/index.mjs';
 import { verifyDatabase } from '../db/index.mjs';
@@ -173,16 +174,19 @@ test('S21 single vs multi package, LF and exact names', async () => {
 
 test(
   'PostgreSQL / Fastify seven-turn replay and authorization',
-  { skip: !process.env.TEST_DATABASE_URL },
+  {},
   async (t) => {
-    const url = databaseTarget(process.env, true),
+    const url =
+        process.env.TEST_DATABASE_URL && databaseTarget(process.env, true),
       schema = 'wo04_' + randomUUID().replaceAll('-', '');
-    const pool = new pg.Pool({
-      connectionString: url.href,
-      options: '-c search_path=' + schema,
-      onConnect: (c) => verifyDatabase(c, url.pathname.slice(1)),
-    });
-    await pool.query('CREATE SCHEMA ' + schema);
+    const pool = !url
+      ? embeddedPool()
+      : new pg.Pool({
+          connectionString: url.href,
+          options: '-c search_path=' + schema,
+          onConnect: (c) => verifyDatabase(c, url.pathname.slice(1)),
+        });
+    if (url) await pool.query('CREATE SCHEMA ' + schema);
     const policy = { channels: ['subscription', 'affiliate'], reviewers: [U1] };
     let calls = 0,
       fault = false;
@@ -204,7 +208,7 @@ test(
       });
     t.after(async () => {
       await app.close();
-      await pool.query('DROP SCHEMA ' + schema + ' CASCADE');
+      if (url) await pool.query('DROP SCHEMA ' + schema + ' CASCADE');
       await pool.end();
     });
     await migrate(pool);

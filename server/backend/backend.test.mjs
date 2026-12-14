@@ -20,10 +20,14 @@ import {
   digest,
 } from '../../packages/db/index.mjs';
 import {
+  cleanWithdrawn,
+  startDream,
   syncMemoryJobs,
   reconcileDream,
 } from '../../packages/qoder/memory.mjs';
 
+import {prepareReview} from '../../packages/memory-a/review.mjs';
+import {probes,provider} from '../../packages/memory-a/test-db.mjs';
 const database = process.env.TEST_DATABASE_URL;
 const enabled = Boolean(database);
 let admin, pool, app, folder, picture, taskSchema;
@@ -716,7 +720,7 @@ check(
 );
 
 check(
-  'Memory sync keeps consent and Dream promotion replays current feedback before switching store',
+  'Memory sync fences a withdrawn Dream and promotes only a clean authorized rerun',
   async () => {
     const u = await user(),
       g = await garment(u),
@@ -764,51 +768,32 @@ check(
       'INSERT INTO agent_sessions(task_id,owner_id,qoder_session_id,agent_version,memory_store_id) VALUES($1,$2,$3,1,$4)',
       [taskId, u.id, 'sess_memory', 'memstore_original'],
     );
-    const jobId = randomUUID();
-    await pool.query(
-      "INSERT INTO dream_jobs(id,owner_id,input_store_id,input_generation,feedback_watermark,session_ids,provider_id,status) VALUES($1,$2,'memstore_original',0,0,$3,'drm_test','running')",
-      [jobId, u.id, JSON.stringify(['sess_memory'])],
-    );
-    await request(u, 'DELETE', `/wear-feedback/${f.id}`);
-    await request(u, 'PATCH', '/preferences', {
-      expected_revision: 0,
-      preferred_styles: ['简洁'],
-    });
-    q.stores.set('memstore_clone', new Map(q.stores.get('memstore_original')));
-    const result = await reconcileDream({
-      pool,
-      client: q,
-      jobId,
-      verifyIsolation: true,
-    });
-    assert.equal(result.status, 'promoted');
-    const binding = await one(
-      pool,
-      'SELECT * FROM memory_bindings WHERE owner_id=$1',
-      [u.id],
-    );
-    assert.equal(binding.generation, 1);
-    assert.equal(binding.active_store_id, 'memstore_clone');
-    assert(
-      ![...q.stores.get('memstore_clone').values()].some((m) =>
-        m.content.includes('袖口偏紧'),
-      ),
-    );
-    assert(
-      [...q.stores.get('memstore_clone').values()].some((m) =>
-        m.content.includes('简洁'),
-      ),
-    );
-    assert.equal(
-      (await reconcileDream({ pool, client: q, jobId, verifyIsolation: true }))
-        .status,
-      'promoted',
-    );
-    assert.equal(
-      (await one(pool, 'SELECT status FROM dream_jobs WHERE id=$1', [jobId]))
-        .status,
-      'promoted',
-    );
+    await pool.query("UPDATE agent_sessions SET review_allowed=true,store_generation=0 WHERE task_id=$1",[taskId]);
+    const args={pool,owner:u.id,client:q,accounts:probes(provider())};
+    const jobId=(await prepareReview(pool,u.id)).id;
+    q.createDream=async()=>({id:'drm_first'});
+    await startDream({...args,reviewId:jobId});
+    assert.equal((await request(u,'DELETE','/wear-feedback/'+f.id)).statusCode,204);
+    await request(u,'PATCH','/preferences',{expected_revision:0,preferred_styles:['简洁']});
+    q.stores.set('memstore_clone',new Map(q.stores.get('memstore_original')));
+    assert.equal((await reconcileDream({...args,jobId})).reason,'withdrawn');
+    assert.equal((await cleanWithdrawn(args)).status,'ready');
+    for(const store of q.stores.values())assert.ok(!JSON.stringify([...store.values()]).includes('袖口偏紧'));
+    assert.equal((await prepareReview(pool,u.id)).scope.cloud.eligible,0);
+    const fresh=await stylingTask(u,d);
+    await pool.query("UPDATE tasks SET status='succeeded' WHERE id=$1",[fresh]);
+    await pool.query("INSERT INTO agent_sessions(task_id,owner_id,qoder_session_id,agent_version,memory_store_id,review_allowed,store_generation) VALUES($1,$2,'sess_clean',1,'memstore_original',true,1)",[fresh,u.id]);
+    q.createDream=async()=>({id:'drm_clean'});
+    q.getDream=async()=>({status:'succeeded',outputs:[{type:'memory_store',memory_store_id:'memstore_clean'}]});
+    const reviewId=(await prepareReview(pool,u.id)).id;
+    await startDream({...args,reviewId});
+    for(let i=0;i<2;i++)assert.equal((await reconcileDream({...args,jobId:reviewId})).status,'promoted');
+    const binding=await one(pool,'SELECT * FROM memory_bindings WHERE owner_id=$1',[u.id]);
+    assert.equal(binding.generation,2);
+    assert.equal(binding.active_store_id,'memstore_clean');
+    const contents=JSON.stringify([...q.store('memstore_clean').values()]);
+    assert.match(contents,/简洁/);
+    assert.doesNotMatch(contents,/袖口偏紧/);
   },
 );
 
@@ -1006,12 +991,13 @@ check(
       (
         await one(
           pool,
-          'SELECT state FROM memory_sync_jobs WHERE owner_id=$1',
+          'SELECT state FROM memory_sync_jobs WHERE owner_id=$1 ORDER BY generation DESC LIMIT 1',
           [u.id],
         )
       ).state,
       'queued',
     );
+    assert.equal((await cleanWithdrawn({pool,client:q,owner:u.id})).status,'ready');
     await syncMemoryJobs({ pool, client: q });
     assert.equal(
       [...q.store('memstore_race').values()].some((m) =>

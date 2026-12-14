@@ -105,7 +105,14 @@ export function sourceIntent(
         params[key] = args[key] ?? allowed[0];
         requireInput(allowed.includes(params[key]));
       }
-      if (style?.keyword === params.keyword) publicQuery = true;
+      if (
+        style?.keyword === params.keyword ||
+        (params.timeFilter === 'ONE_WEEK' &&
+          /^(春季|夏季|秋季|冬季|春夏|秋冬) (通勤|日常|上课|约会|旅行|运动) 穿搭$/.test(
+            params.keyword,
+          ))
+      )
+        publicQuery = true;
     }
   } else if (operation === 'read_inspiration_note')
     params.noteId = xhsId(args.noteId ?? args.url);

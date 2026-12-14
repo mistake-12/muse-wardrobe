@@ -1,3 +1,4 @@
+import { integrationFor } from '../../apps/integration.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Ajv2020 from 'ajv/dist/2020.js';
@@ -132,7 +133,7 @@ test('A00 M34 health, isolated cookies, cross-owner look 404 before mock allocat
     throw Error('forbidden');
   });
   const origin = 'http://127.0.0.1:5279';
-  let allocated = 0;
+
   const pool = {
     connect: async () => pool,
     release() {},
@@ -148,9 +149,16 @@ test('A00 M34 health, isolated cookies, cross-owner look 404 before mock allocat
       }
       if (sql.includes('FROM look_versions')) {
         assert.match(sql, /owner_id=\$1/);
-        if (args[0] === U1) rows = [{ slots: syntheticCatalog().first.slots }];
+        if (args[0] === U1)
+          rows = [
+            {
+              id: U1,
+              created_at: new Date(),
+              slots: syntheticCatalog().first.slots,
+            },
+          ];
       }
-      if (sql.includes('INSERT INTO realtime_mock_sessions')) allocated++;
+
       return { rows };
     },
   };
@@ -181,7 +189,11 @@ test('A00 M34 health, isolated cookies, cross-owner look 404 before mock allocat
   const request = {
     method: 'POST',
     url: '/api/v1/realtime-sessions',
-    headers: { origin, 'x-csrf-token': 'csrf', 'idempotency-key': 'test' },
+    headers: {
+      origin,
+      'x-csrf-token': 'csrf',
+      'idempotency-key': 'test-arch-a',
+    },
     payload: {
       lookVersionId: U1,
       capability: 'tryon',
@@ -199,13 +211,34 @@ test('A00 M34 health, isolated cookies, cross-owner look 404 before mock allocat
     cookies: { [authCookie]: U2 },
   });
   assert.equal(denied.statusCode, 404);
-  assert.equal(allocated, 0);
+  assert.equal(integrationFor(pool).transport.calls.length, 0);
+  const deniedConsent = await app.inject({
+    ...request,
+    cookies: { [authCookie]: U1 },
+  });
+  assert.equal(deniedConsent.statusCode, 403);
+  const grant = await app.inject({
+    ...request,
+    url: '/api/v1/tryon-consents',
+    cookies: { [authCookie]: U1 },
+    payload: {
+      ...request.payload,
+      accepted: {
+        person: true,
+        garments: true,
+        processing: true,
+        consumption: true,
+      },
+    },
+  });
+  assert.equal(grant.statusCode, 200);
+  request.payload.consentToken = grant.json().consentToken;
   const accepted = await app.inject({
     ...request,
     cookies: { [authCookie]: U1 },
   });
   assert.equal(accepted.statusCode, 201);
   assertDTO('RealtimeSession', accepted.json());
-  assert.equal(allocated, 1);
+  assert.equal(integrationFor(pool).transport.calls.length, 1);
   assert.equal(fetch.mock.callCount(), 0);
 });

@@ -1,3 +1,4 @@
+import { integrationFor } from "../integration.mjs";
 import { removeCommunityAccess } from "../../packages/community-a/service.mjs";
 import { phaseRoute, routeTool } from "../../packages/qoder/tool-registry.mjs";
 import {
@@ -40,6 +41,10 @@ import {
 export class Worker {
   constructor({ pool, media, qoder, seedream, inspiration, config = {} }) {
     Object.assign(this, { pool, media, qoder, seedream, inspiration, config });
+    if (pool) {
+      this.integration = integrationFor(pool, config);
+      this.unifiedServices = this.integration.sources;
+    }
     this.stopping = false;
   }
   async runOnce() {
@@ -315,13 +320,14 @@ export class Worker {
       [task.id],
     );
     if (!session) {
-      const binding = this.config.memoryEnabled
-        ? await one(
-            this.pool,
-            "SELECT * FROM memory_bindings WHERE owner_id=$1",
-            [task.owner_id],
-          )
-        : null;
+      const binding =
+        this.config.memoryEnabled && !task.input_snapshot.ephemeralNoMemory
+          ? await one(
+              this.pool,
+              "SELECT * FROM memory_bindings WHERE owner_id=$1 AND NOT cleanup_pending",
+              [task.owner_id],
+            )
+          : null;
       const bindingConfig = pinned ?? this.config;
       const payload = {
         agentId: bindingConfig.agentId,
@@ -351,17 +357,28 @@ export class Worker {
       session = await fenced(this.pool, task, async (db) =>
         one(
           db,
-          "INSERT INTO agent_sessions(task_id,owner_id,qoder_session_id,agent_version,memory_store_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT(task_id) DO UPDATE SET task_id=EXCLUDED.task_id RETURNING *",
+          "INSERT INTO agent_sessions(task_id,owner_id,qoder_session_id,agent_version,memory_store_id,store_generation,review_allowed) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(task_id) DO UPDATE SET task_id=EXCLUDED.task_id RETURNING *",
           [
             task.id,
             task.owner_id,
             upstream.id,
             payload.agentVersion,
             binding?.active_store_id ?? null,
+            binding?.generation ?? null,
+            Boolean(binding && task.input_snapshot.reviewAllowed === true),
           ],
         ),
       );
     }
+    if (
+      session.memory_store_id &&
+      !(await one(
+        this.pool,
+        "SELECT 1 FROM memory_bindings WHERE owner_id=$1 AND active_store_id=$2 AND generation=$3 AND NOT cleanup_pending",
+        [task.owner_id, session.memory_store_id, session.store_generation],
+      ))
+    )
+      throw new AppError(409, "withdrawn", "历史记忆已失效，请发起新会话");
     await this.update(task, { status: "running", stage: "reading_wardrobe" });
     const history = await this.history(session);
     const connection = await this.qoder.connectEvents(
@@ -643,6 +660,35 @@ export class Worker {
       "SELECT * FROM tool_calls WHERE session_id=$1 AND call_event_id=$2",
       [session.qoder_session_id, call.id],
     );
+    // Never hold the task row lock while reserving a provider call.
+    let external;
+    const planBefore = phaseRoute(task.input_snapshot.message ?? "");
+    const direct = [
+      "list_creator_notes",
+      "get_trends",
+      "get_product_detail",
+      "get_size_chart",
+    ];
+    if (
+      !stored?.result &&
+      direct.includes(call.name) &&
+      !["consult", "hold", "restricted"].includes(planBefore.intent)
+    ) {
+      const current = await this.current(task);
+      if (!current.cancel_requested_at) {
+        try {
+          external = await this.integration.execute(call.name, call.input, {
+            owner: task.owner_id,
+            task,
+            descriptionAuthorized:
+              !!task.input_snapshot.sizeGrantSnapshot &&
+              task.input_snapshot.sizeGrantSnapshot === call.input.snapshotId,
+          });
+        } catch (error) {
+          external = { error: { code: error.code ?? "invalid_input" } };
+        }
+      }
+    }
     if (!stored?.result)
       stored = await fenced(this.pool, task, async (db, current) => {
         const prior = await one(
@@ -664,7 +710,30 @@ export class Worker {
               ? plan.tools
               : undefined,
           );
-          if (route === "looks") {
+          if (external) {
+            result = external;
+            isError = !!external.error;
+          } else if (route === "studio" || route === "style") {
+            const user = await one(
+              db,
+              "SELECT timezone FROM users WHERE id=$1",
+              [task.owner_id],
+            );
+            result = await this.integration.execute(call.name, call.input, {
+              db,
+              owner: task.owner_id,
+              task,
+              text: prompt,
+              timezone: user.timezone,
+              fitAuthorized:
+                !!task.input_snapshot.fitGrantSnapshot &&
+                task.input_snapshot.fitGrantSnapshot === call.input?.snapshotId,
+              weatherAuthorized: task.input_snapshot.weatherAuthorized === true,
+              calendarAuthorized:
+                task.input_snapshot.calendarAuthorized === true,
+              ephemeralNoMemory: task.input_snapshot.ephemeralNoMemory === true,
+            });
+          } else if (route === "looks") {
             const ctx = await catalog(db, task.owner_id);
             for (const [slot, ref] of Object.entries(
               task.input_snapshot.draft?.slots ?? {},
@@ -1047,6 +1116,17 @@ export class Worker {
         [task.owner_id],
       );
       for (const table of [
+        "discovery_saves",
+        "discovery_stories",
+        "a_fit_profiles",
+        "a_visits",
+        "a_circulation",
+        "a_ownership",
+        "style_schedules",
+        "style_artifacts",
+        "style_rules",
+        "memory_reviews",
+        "lifecycle_notices",
         "a_turn_inputs",
         "turn_replies",
         "a_conversations",

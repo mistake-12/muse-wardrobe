@@ -63,15 +63,16 @@ export function registerPhase({ route, pool, config, idempotent, validate }) {
       await conversation(pool, req);
       return { held: true, message: '保留当前版本，先看看。' };
     }
-    return idempotent(req, res, async (db) =>
-      answer(
+    return idempotent(req, res, async (db) => {
+      const c = await conversation(db, req, true);
+      return answer(
         db,
-        await conversation(db, req, true),
+        c,
         req.user,
         req.body,
-        config.phaseSearch,
-      ),
-    );
+        config.phaseSearch ?? (c.sample ? undefined : config.searchProducts),
+      );
+    });
   });
   route('GET', '/looks/:id', (req) =>
     getLook(pool, req.user.id, requireUUID(req.params.id)),

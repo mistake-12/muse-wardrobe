@@ -41,6 +41,7 @@
     "sharp": "0.35.5"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
     "@playwright/test": "1.65.1",
     "@stylexjs/unplugin": "0.19.1",
     "@types/react": "^19.2.0",

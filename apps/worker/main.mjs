@@ -6,7 +6,11 @@ import { verifyRuntime, createPool } from '../../packages/db/index.mjs';
 import { configFromEnv } from '../../packages/domain/config.mjs';
 import { PrivateMedia } from '../api/media.mjs';
 import { ManagedQoder } from '../../packages/qoder/client.mjs';
-import { syncMemoryJobs } from '../../packages/qoder/memory.mjs';
+import {
+  cleanWithdrawn,
+  reconcileDream,
+  syncMemoryJobs,
+} from '../../packages/qoder/memory.mjs';
 import { Worker } from './runtime.mjs';
 import { SeedreamAdapter } from '../../packages/seedream/index.mjs';
 import { verifyBindings } from '../../packages/qoder/skill-publisher.mjs';
@@ -48,13 +52,43 @@ console.log(
   config.taskNamespace,
   config.buildId,
 );
+const probes = ['U1', 'U2'].map((key) => {
+  const prefix = 'MUSE_A_PROBE_' + key + '_';
+  const token = process.env[prefix + 'TOKEN'],
+    owner = process.env[prefix + 'OWNER'],
+    store = process.env[prefix + 'STORE'];
+  if (owner && store && token)
+    return { owner, store, client: new ManagedQoder({ accessToken: token }) };
+});
+async function maintainMemory() {
+  if (!qoder || !config.memoryEnabled) return;
+  if (config.dreamEnabled && probes.every(Boolean)) {
+    const active = await pool.query(
+      "SELECT DISTINCT r.id FROM memory_reviews r JOIN dream_jobs j ON j.review_id=r.id WHERE r.state IN ('running','withdrawn') AND j.status IN ('queued','dispatching','unconfirmed','running','reconciling')",
+    );
+    for (const { id } of active.rows)
+      await reconcileDream({
+        pool,
+        client: qoder,
+        jobId: id,
+        accounts: probes,
+      });
+  }
+  const pending = await pool.query(
+    'SELECT owner_id FROM memory_bindings WHERE cleanup_pending',
+  );
+  for (const { owner_id } of pending.rows)
+    await cleanWithdrawn({ pool, client: qoder, owner: owner_id });
+  await syncMemoryJobs({ pool, client: qoder });
+}
 let lastMaintenance = 0;
 try {
   while (!worker.stopping) {
     const ran = await worker.runOnce();
     if (Date.now() - lastMaintenance > 30000) {
+      await worker.integration.scheduler.tick();
       await worker.cleanupMedia();
-      if (qoder) await syncMemoryJobs({ pool, client: qoder });
+      await maintainMemory();
       lastMaintenance = Date.now();
     }
     if (!ran) await new Promise((r) => setTimeout(r, 500));

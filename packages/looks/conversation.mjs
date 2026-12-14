@@ -82,10 +82,9 @@ function outfit(
     deltaFromParentMinor,
     currency: 'CNY',
     stylingTip: '露出腰线，内搭前摆半塞。',
-    tradeoff:
-      look.slots.coat.snapshotId === 'p-oat-289'
-        ? '燕麦色提亮上身，浅色袖口通勤需防污。'
-        : '深色耐脏，内搭选浅色可减少沉闷感。',
+    tradeoff: /燕麦/.test(slots.find((s) => s.slot === 'coat')?.name)
+      ? '燕麦色提亮上身，浅色袖口通勤需防污。'
+      : '深色耐脏，内搭选浅色可减少沉闷感。',
     adoptable: !mix,
     afterPurchaseCombos,
   };
@@ -96,7 +95,7 @@ function product(p, index) {
     entityId: p.id,
     title: '#' + index + ' ' + p.name,
     visualOrderIndex: index,
-    itemId: p.id,
+    itemId: p.itemId ?? p.id,
     productTitle: p.name,
     platform: p.platform ?? 'taobao',
     priceMinor: p.priceMinor,
@@ -291,7 +290,10 @@ export async function answer(db, c, user, body, search) {
         const v = await tool('revise_look', {
           baseVersion: head.id,
           patch: { coat: candidateSlot(next) },
-          evidenceRefs: [next.id],
+          evidenceRefs: [
+            ...head.evidenceRefs.filter((id) => id !== current.id),
+            next.id,
+          ],
         });
         versions.push(v.look.id);
         s.active = s.head = v.look.id;
@@ -492,12 +494,21 @@ export async function answer(db, c, user, body, search) {
             300,
         ) * 100,
       );
+      if (
+        body.noteId &&
+        !(await one(
+          db,
+          "SELECT id FROM a_documents WHERE owner_id=$1 AND id=$2 AND kind='note'",
+          [owner, body.noteId],
+        ))
+      )
+        fail(404, 'not_found', '笔记不存在');
       const input = {
         scene: '通勤',
         constraints: { currency: 'CNY', maxNewSpendMinor: limit },
         slots,
         lockedSlots: ['bottom'],
-        evidenceRefs: [],
+        evidenceRefs: body.noteId ? [body.noteId] : [],
       };
       const a = await tool('compose_look', input);
       Object.assign(s, {
@@ -572,7 +583,7 @@ export async function answer(db, c, user, body, search) {
         const b = await tool('compose_look', {
           ...input,
           slots: { ...slots, coat: candidateSlot(p) },
-          evidenceRefs: [p.id],
+          evidenceRefs: [...input.evidenceRefs, p.id],
         });
         s.versions = [b.look.id];
         s.active = s.head = b.look.id;

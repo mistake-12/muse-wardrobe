@@ -314,6 +314,11 @@ export function createFitService({
   }
   return {
     saveProfile,
+    // Only persisted, previously validated profiles from K's owner-scoped repository.
+    restoreProfile(owner, profile) {
+      if (profile) profiles.set(ref(owner), structuredClone(profile));
+      else profiles.delete(ref(owner));
+    },
     privateProfile,
     authorizedFeedback,
     select,
