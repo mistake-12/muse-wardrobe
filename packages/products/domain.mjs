@@ -1,5 +1,7 @@
 import { AppError } from "../domain/index.mjs";
 import { digest } from "../db/index.mjs";
+import { sourceIntent, requireInput } from "./source-intent.mjs";
+import { minor } from "./unified-search-service.mjs";
 export const TAOBAO_SEARCH_PRICE_USD = 0.0135;
 export const productTools = [
   {
@@ -11,6 +13,7 @@ export const productTools = [
       type: "object",
       properties: {
         keyword: { type: "string", minLength: 1, maxLength: 100 },
+        page: { type: "integer", minimum: 1 },
         min_price: { type: "number", minimum: 0, maximum: 1000000 },
         max_price: { type: "number", minimum: 0, maximum: 1000000 },
         sort: { type: "string", enum: ["relevance", "popular", "price_desc"] },
@@ -21,7 +24,33 @@ export const productTools = [
     },
   },
 ];
-export function productInput(args, owner) {
+export function productInput(args, owner, config = {}) {
+  if (config.manualEveryInfra === true) return legacyProductInput(args, owner);
+  const { page, ...filters } = args;
+  const params = productFilters(filters);
+  const intent = sourceIntent(
+    "search_products",
+    { keyword: params.keyword, page },
+    owner,
+  );
+  const local = {};
+  for (const [key, name] of [
+    ["min_price", "minMinor"],
+    ["max_price", "maxMinor"],
+  ]) {
+    if (params[key] != null) {
+      local[name] = minor(params[key]);
+      requireInput(local[name] !== null);
+    }
+  }
+  return {
+    ...intent,
+    platform: "taobao",
+    action: "search",
+    local: { ...local, sort: params.sort, tmallOnly: params.tmall_only },
+  };
+}
+function productFilters(args) {
   if (
     !args ||
     typeof args !== "object" ||
@@ -39,7 +68,7 @@ export function productInput(args, owner) {
   const keyword = args.keyword.normalize("NFKC").trim().replace(/\s+/g, " ");
   if (!keyword || keyword.length > 100)
     throw new AppError(400, "invalid_keyword", "商品关键词须为 1–100 字");
-  const params = { keyword, limit: 5 };
+  const params = { keyword };
   for (const key of ["min_price", "max_price"])
     if (args[key] !== undefined) {
       if (
@@ -67,6 +96,10 @@ export function productInput(args, owner) {
       throw new AppError(400, "invalid_filter", "天猫筛选须为布尔值");
     if (args.tmall_only) params.tmall_only = true;
   }
+  return params;
+}
+export function legacyProductInput(args, owner) {
+  const params = { ...productFilters(args), limit: 5 };
   return {
     platform: "taobao",
     action: "search",

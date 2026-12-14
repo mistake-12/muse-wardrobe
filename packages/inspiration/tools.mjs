@@ -3,6 +3,8 @@ import { AppError } from '../domain/index.mjs';
 import { styles, inspirationInput } from './domain.mjs';
 import { enqueueInspiration } from './enqueue.mjs';
 import { productTools, productInput } from '../products/domain.mjs';
+import { filters } from '../products/source-intent.mjs';
+import { elements } from './unified-discovery-service.mjs';
 const styleId = { type: 'string', enum: styles.map((s) => s.id) };
 export const inspirationTools = [
   ...productTools,
@@ -27,6 +29,13 @@ export const inspirationTools = [
       properties: {
         style_id: styleId,
         keyword: { type: 'string', minLength: 1, maxLength: 100 },
+        page: { type: 'integer', minimum: 1 },
+        ...Object.fromEntries(
+          Object.entries(filters).map(([k, values]) => [
+            k,
+            { type: 'string', enum: values },
+          ]),
+        ),
       },
       additionalProperties: false,
     },
@@ -50,7 +59,7 @@ export const inspirationTools = [
 export const inspirationToolNames = new Set(
   inspirationTools.map((t) => t.name),
 );
-export function agentInspirationResult(result) {
+export function agentInspirationResult(result, input) {
   if (result.kind === 'product_search_result') {
     const output = {
       ...result,
@@ -67,7 +76,19 @@ export function agentInspirationResult(result) {
       ...n,
       url: `https://www.xiaohongshu.com/explore/${n.id}`,
       images: n.images.slice(0, 3),
-      text: n.text.slice(0, 1500),
+      ...(input?.provider === 'justoneapi'
+        ? {
+            title: '公开穿搭参考',
+            author: '',
+            tags: [],
+            text: JSON.stringify({
+              analysisBasis: 'text_only',
+              scope: input.params.timeFilter ?? 'unspecified',
+              sortType: input.params.sortType,
+              styleElements: elements([n.title, n.text, ...n.tags].join(' ')),
+            }),
+          }
+        : { text: n.text.slice(0, 1500) }),
     })),
   };
   while (JSON.stringify(output).length > 12000 && output.data.length > 1)
@@ -93,11 +114,11 @@ export async function prepareInspirationTool(
     throw new TypeError('Invalid source tool input');
   const allowed =
     call.name === 'search_products'
-      ? ['keyword', 'min_price', 'max_price', 'sort', 'tmall_only']
+      ? ['keyword', 'page', 'min_price', 'max_price', 'sort', 'tmall_only']
       : call.name === 'get_style_definition'
         ? ['style_id']
         : call.name === 'search_inspirations'
-          ? ['style_id', 'keyword']
+          ? ['style_id', 'keyword', 'page', ...Object.keys(filters)]
           : ['style_id', 'url'];
   if (Object.keys(args).some((k) => !allowed.includes(k)))
     throw new TypeError('Unknown source tool argument');
@@ -117,13 +138,14 @@ export async function prepareInspirationTool(
     };
   const input =
     call.name === 'search_products'
-      ? productInput(args, task.owner_id)
+      ? productInput(args, task.owner_id, config)
       : inspirationInput(
           {
             action: call.name === 'search_inspirations' ? 'search' : 'note',
             ...args,
           },
           task.owner_id,
+          config,
         );
   let sourceId = prior?.source_task_id;
   if (!sourceId) {
@@ -152,7 +174,7 @@ export async function prepareInspirationTool(
         call.id,
         task.owner_id,
         call.name,
-        args,
+        input.provider === 'justoneapi' ? input.params : args,
         sourceId,
       ],
     );
@@ -166,7 +188,7 @@ export async function prepareInspirationTool(
   if (['queued', 'running', 'waiting_tools'].includes(source.status))
     return { pending: true };
   if (source.status === 'succeeded')
-    return { result: agentInspirationResult(source.result) };
+    return { result: agentInspirationResult(source.result, input) };
   throw new AppError(
     502,
     source.error?.code ?? 'source_failed',

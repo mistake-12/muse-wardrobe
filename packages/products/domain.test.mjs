@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  productInput,
+  legacyProductInput as productInput,
   normalizeProducts,
   productImage,
   TAOBAO_SEARCH_PRICE_USD,

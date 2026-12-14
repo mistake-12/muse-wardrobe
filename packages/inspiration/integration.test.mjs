@@ -13,12 +13,22 @@ import { publicAgentEvent } from '../qoder/public-events.mjs';
 import { productInput } from '../products/domain.mjs';
 import { enqueueInspiration } from './enqueue.mjs';
 import { transaction } from '../db/index.mjs';
+import {
+  createUnifiedServices,
+  discoveryStore,
+  integrationManifest,
+} from '../products/integration-manifest.mjs';
+import { postgresLedger } from '../products/source-ledger.mjs';
+import { inspirationInput } from './domain.mjs';
+import fixtures from '../products/fixtures/justoneapi.json' with { type: 'json' };
 
 const database = process.env.TEST_DATABASE_URL,
   enabled = Boolean(database);
 const schema = 'test_inspiration_' + randomUUID().replaceAll('-', '');
 const origin = 'http://localhost:5179';
 const config = {
+  // This suite exercises explicit migration rollback, including legacy async job recovery.
+  manualEveryInfra: true,
   devAuth: true,
   allowTestIdentityHeader: true,
   appOrigin: origin,
@@ -142,6 +152,75 @@ async function tick(worker) {
   assert.equal(await worker.runOnce(), true);
 }
 const task = (id) => one(pool, 'SELECT * FROM tasks WHERE id=$1', [id]);
+
+check(
+  'JustOneAPI PostgreSQL ledger survives a fresh client and reuses an editorial page',
+  async () => {
+    const u = await user(),
+      v = await user(),
+      options = { ...config, manualEveryInfra: false };
+    const make = (owner) =>
+      transaction(pool, (db) =>
+        enqueueInspiration(
+          db,
+          inspirationInput({ action: 'search', style_id: 'city' }, owner),
+          owner,
+          options,
+        ),
+      );
+    const ack = await make(u.id);
+    const leased = await claimTask(pool);
+    assert.equal(ack.task_id, leased.id);
+    let calls = 0;
+    const client = () =>
+      createUnifiedServices({
+        ledger: postgresLedger(pool),
+        offlineFetch: async () => {
+          calls++;
+          return Response.json(fixtures.xhs_v6);
+        },
+      });
+    const ctx = { owner: u.id, task: leased };
+    const first = await client().search_inspirations({ style_id: 'city' }, ctx);
+    const replay = await client().search_inspirations(
+      { style_id: 'city' },
+      ctx,
+    );
+    assert.equal(replay.operation.operationId, first.operation.operationId);
+    assert.equal(calls, 1);
+    const usage = await one(
+      pool,
+      'SELECT * FROM usage_ledger WHERE task_id=$1',
+      [leased.id],
+    );
+    assert.equal(usage.state, 'settled');
+    assert.equal(Number(usage.settled), 1);
+    const other = await task((await make(v.id)).task_id);
+    assert.equal(other.result.cached, true);
+    assert.equal(other.result.data.length, 2);
+    for (const sql of integrationManifest.sql) await pool.query(sql);
+    const author = discoveryStore(pool, u.id),
+      reader = discoveryStore(pool, v.id);
+    const mediaRef = randomUUID();
+    await pool.query(
+      "INSERT INTO media_assets(id,owner_id,kind,object_key,mime,bytes,status) VALUES($1,$2,'person','mock','image/jpeg',1,'ready')",
+      [mediaRef, u.id],
+    );
+    const story = await author.publish({
+      confirmed: true,
+      wearConfirmed: true,
+      imageKind: 'real_wear',
+      mediaRef,
+      audience: [v.id],
+    });
+    await reader.save('inspirations', story);
+    assert.equal((await reader.list('inspirations')).length, 1);
+    assert.equal(await reader.revoke(story.storyRef), false);
+    assert.equal(await author.revoke(story.storyRef), true);
+    assert.deepEqual(await reader.list('inspirations'), []);
+    assert.equal(await reader.resolveMedia(story.storyRef), null);
+  },
+);
 
 check(
   'read-only browsing, authenticated tasks, idempotency and async recovery without resubmission',
@@ -792,13 +871,18 @@ check(
     assert.equal(Number(ledger.reserved), 0.0135);
     assert.equal(Number(ledger.settled), 0.0135);
     const cached = await transaction(pool, (db) =>
-      enqueueInspiration(db, productInput(call.input, u.id), u.id, config),
+      enqueueInspiration(
+        db,
+        productInput(call.input, u.id, config),
+        u.id,
+        config,
+      ),
     );
     assert.equal(cached.status, 'succeeded');
     const another = await transaction(pool, (db) =>
       enqueueInspiration(
         db,
-        productInput({ keyword: '蓝衬衫' }, u.id),
+        productInput({ keyword: '蓝衬衫' }, u.id, config),
         u.id,
         config,
       ),
