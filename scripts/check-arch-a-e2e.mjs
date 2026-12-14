@@ -313,6 +313,63 @@ try {
   assert.equal(changed.reply.entities[id].newSpendMinor, 21900);
   assert.match(JSON.stringify(changed.reply), /藏蓝外套/);
   assert.equal(calls.length, n);
+  // M06b: two authenticated clients share a look chain, never a request key.
+  const second = await client(U1);
+  const base = await u('/looks/' + owned);
+  const revisions = '/looks/' + base.lookId + '/revisions';
+  const adoptions = '/looks/' + base.lookId + '/adoptions';
+  const revise = { baseVersion: owned, patch: { coat: look.slots.coat } };
+  const adopt = { version: owned, draftRevision: 0 };
+  for (const [url, body] of [
+    [revisions, revise],
+    [adoptions, adopt],
+  ]) {
+    await other(url, body, 404);
+    await u(url, body, 403, 'POST', randomUUID(), false);
+    await u(url, body, 400, 'POST', '');
+  }
+  await u('/looks/' + look.lookId + '/revisions', revise, 404);
+  await u(revisions, { ...revise, patch: { bottom: base.slots.top } }, 422);
+  const revisionKey = randomUUID();
+  const mixed = await u(revisions, revise, 200, 'POST', revisionKey);
+  assert.equal(mixed.parentId, owned);
+  assert.deepEqual(await u(revisions, revise, 200, 'POST', revisionKey), mixed);
+  for (const [url, body] of [
+    [revisions, revise],
+    [adoptions, adopt],
+  ]) {
+    const stale = await second(url, body, 409);
+    assert.equal(stale.error.details.head.id, mixed.id);
+  }
+  await u(adoptions, { ...adopt, version: mixed.id }, 422);
+  const ready = await u(revisions, {
+    baseVersion: mixed.id,
+    patch: { coat: base.slots.coat },
+  });
+  const selection = { ...adopt, version: ready.id };
+  await pool.query("UPDATE garments SET availability='laundry' WHERE id=$1", [
+    g.top,
+  ]);
+  await u(adoptions, selection, 422);
+  await pool.query("UPDATE garments SET availability='available' WHERE id=$1", [
+    g.top,
+  ]);
+  assert.equal((await u('/outfit-drafts/daily')).revision, 0);
+  const adoptionKey = randomUUID();
+  const saved = await u(adoptions, selection, 200, 'POST', adoptionKey);
+  assert.equal(saved.snapshot.slots.bottom.ref_id, g.bottom);
+  assert.equal(saved.snapshot.slots.bottom.locked, true);
+  assert.equal(saved.source_revision, 1);
+  assert.deepEqual(
+    await u(adoptions, selection, 200, 'POST', adoptionKey),
+    saved,
+  );
+  assert.equal(
+    (await second(adoptions, selection, 409)).error.details.current_revision,
+    1,
+  );
+  assert.deepEqual(await u('/outfit-drafts/daily'), saved.snapshot);
+  assert.equal((await u('/outfits')).data.length, 1);
   const binding = {
     lookVersionId: id,
     model: 'mirror-1',

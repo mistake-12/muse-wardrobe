@@ -1,5 +1,5 @@
 import { guardFatalErrors } from '../../packages/domain/redact.mjs';
-guardFatalErrors();
+import { pathToFileURL } from 'node:url';
 import { setDefaultAutoSelectFamily } from 'node:net';
 import { setDefaultResultOrder } from 'node:dns';
 import { verifyRuntime, createPool } from '../../packages/db/index.mjs';
@@ -8,59 +8,14 @@ import { PrivateMedia } from '../api/media.mjs';
 import { ManagedQoder } from '../../packages/qoder/client.mjs';
 import {
   cleanWithdrawn,
+  createDreamLookup,
   reconcileDream,
   syncMemoryJobs,
 } from '../../packages/qoder/memory.mjs';
 import { Worker } from './runtime.mjs';
 import { SeedreamAdapter } from '../../packages/seedream/index.mjs';
 import { verifyBindings } from '../../packages/qoder/skill-publisher.mjs';
-// Some cloud networks fail the default IPv4/IPv6 connection race to Ark.
-// Opt in per deployment; no retries or changes to request semantics.
-if (process.env.OUTBOUND_IPV4_ONLY === 'true') {
-  setDefaultAutoSelectFamily(false);
-  setDefaultResultOrder('ipv4first');
-}
-const config = configFromEnv(process.env, { allowTeamDemo: true }),
-  pool = createPool(config.databaseUrl);
-await verifyRuntime(pool);
-if (config.stylingEnabled) await verifyBindings(process.env);
-const qoder = config.stylingEnabled
-  ? new ManagedQoder({ accessToken: config.qoderToken })
-  : null;
-const worker = new Worker({
-  pool,
-  config,
-  media: new PrivateMedia({
-    root: config.mediaRoot,
-    secret: config.sessionSecret,
-  }),
-  qoder,
-  inspiration: null,
-  seedream: config.tryonEnabled
-    ? new SeedreamAdapter({ apiKey: config.arkKey, model: config.arkModel })
-    : null,
-});
-process.on('SIGINT', () => {
-  worker.stopping = true;
-});
-process.on('SIGTERM', () => {
-  worker.stopping = true;
-});
-console.log(
-  'MUSE worker started',
-  config.archId,
-  config.taskNamespace,
-  config.buildId,
-);
-const probes = ['U1', 'U2'].map((key) => {
-  const prefix = 'MUSE_A_PROBE_' + key + '_';
-  const token = process.env[prefix + 'TOKEN'],
-    owner = process.env[prefix + 'OWNER'],
-    store = process.env[prefix + 'STORE'];
-  if (owner && store && token)
-    return { owner, store, client: new ManagedQoder({ accessToken: token }) };
-});
-async function maintainMemory() {
+export async function maintainMemory({ pool, qoder, config, probes }) {
   if (!qoder || !config.memoryEnabled) return;
   if (config.dreamEnabled && probes.every(Boolean)) {
     const active = await pool.query(
@@ -72,6 +27,7 @@ async function maintainMemory() {
         client: qoder,
         jobId: id,
         accounts: probes,
+        lookupDream: createDreamLookup(qoder),
       });
   }
   const pending = await pool.query(
@@ -81,18 +37,71 @@ async function maintainMemory() {
     await cleanWithdrawn({ pool, client: qoder, owner: owner_id });
   await syncMemoryJobs({ pool, client: qoder });
 }
-let lastMaintenance = 0;
-try {
-  while (!worker.stopping) {
-    const ran = await worker.runOnce();
-    if (Date.now() - lastMaintenance > 30000) {
-      await worker.integration.scheduler.tick();
-      await worker.cleanupMedia();
-      await maintainMemory();
-      lastMaintenance = Date.now();
-    }
-    if (!ran) await new Promise((r) => setTimeout(r, 500));
+
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  guardFatalErrors();
+  // Some cloud networks fail the default IPv4/IPv6 connection race to Ark.
+  // Opt in per deployment; no retries or changes to request semantics.
+  if (process.env.OUTBOUND_IPV4_ONLY === 'true') {
+    setDefaultAutoSelectFamily(false);
+    setDefaultResultOrder('ipv4first');
   }
-} finally {
-  await pool.end();
+  const config = configFromEnv(process.env, { allowTeamDemo: true }),
+    pool = createPool(config.databaseUrl);
+  await verifyRuntime(pool);
+  if (config.stylingEnabled) await verifyBindings(process.env);
+  const qoder = config.stylingEnabled
+    ? new ManagedQoder({ accessToken: config.qoderToken })
+    : null;
+  const worker = new Worker({
+    pool,
+    config,
+    media: new PrivateMedia({
+      root: config.mediaRoot,
+      secret: config.sessionSecret,
+    }),
+    qoder,
+    inspiration: null,
+    seedream: config.tryonEnabled
+      ? new SeedreamAdapter({ apiKey: config.arkKey, model: config.arkModel })
+      : null,
+  });
+  process.on('SIGINT', () => {
+    worker.stopping = true;
+  });
+  process.on('SIGTERM', () => {
+    worker.stopping = true;
+  });
+  console.log(
+    'MUSE worker started',
+    config.archId,
+    config.taskNamespace,
+    config.buildId,
+  );
+  const probes = ['U1', 'U2'].map((key) => {
+    const prefix = 'MUSE_A_PROBE_' + key + '_';
+    const token = process.env[prefix + 'TOKEN'],
+      owner = process.env[prefix + 'OWNER'],
+      store = process.env[prefix + 'STORE'];
+    if (owner && store && token)
+      return { owner, store, client: new ManagedQoder({ accessToken: token }) };
+  });
+  let lastMaintenance = 0;
+  try {
+    while (!worker.stopping) {
+      const ran = await worker.runOnce();
+      if (Date.now() - lastMaintenance > 30000) {
+        await worker.integration.scheduler.tick();
+        await worker.cleanupMedia();
+        await maintainMemory({ pool, qoder, config, probes });
+        lastMaintenance = Date.now();
+      }
+      if (!ran) await new Promise((r) => setTimeout(r, 500));
+    }
+  } finally {
+    await pool.end();
+  }
 }

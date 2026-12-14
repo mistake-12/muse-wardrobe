@@ -143,7 +143,7 @@ export interface IkawnGuardConfig {
 }
 
 export class IkawnQuotaGuardError extends Error {
-  readonly code = 'IKAWN_LIVE_CALLS_DISABLED';
+  readonly code = 'IKAWN_LIVE_DISABLED';
 
   constructor(
     message = 'iKawn Mirror live calls are blocked by IKAWN_LIVE_CALLS_ENABLED=false quota guard. Use mock mode during dev/test.',

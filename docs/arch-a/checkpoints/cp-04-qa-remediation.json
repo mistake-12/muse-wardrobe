@@ -1,0 +1,106 @@
+{
+  "checkpoint": "cp-04-qa-remediation",
+  "workOrder": "WO-10-K-QA-REMEDIATION",
+  "archId": "arch-a",
+  "branch": "arch-a/integration",
+  "baseSha": "4822f28f7841f6ea67b20581645a1817383261b1",
+  "reports": [
+    "#47 Gemini QA",
+    "#48 Codex QA"
+  ],
+  "scope": "Offline regression of the four reported issues",
+  "fixes": [
+    {
+      "priority": "P1",
+      "case": "M26",
+      "sources": [
+        "packages/qoder/memory.mjs:333",
+        "packages/qoder/client.mjs:66",
+        "skills/qoder-cloud-agent/scripts/qoder-client.mjs:161",
+        "apps/worker/main.mjs:30",
+        "apps/worker/memory-command.mjs:26"
+      ],
+      "test": "packages/memory-a/review.test.mjs:63",
+      "result": "ManagedQoder with offline HTTP transport accepted 100 + 100 + 5 distinct sessions. Worker and CLI rejected wrong inputs and ambiguous matches, recovered batch 2 without a second POST and promoted batch 3. U2 could start a review. An explicit provider rejection released the workspace.",
+      "limit": "Only a unique echoed review/batch/input tag and matching store and sessions attest a lost receipt. Unverifiable or legacy untagged receipts remain unconfirmed. No live Qoder call."
+    },
+    {
+      "priority": "P2",
+      "case": "M06b",
+      "sources": [
+        "apps/api/phase.mjs:92",
+        "apps/api/phase.mjs:104",
+        "packages/looks/store.mjs:103",
+        "packages/looks/store.mjs:111",
+        "docs/contracts/openapi.json:5858",
+        "docs/contracts/openapi.json:5956"
+      ],
+      "test": "scripts/check-arch-a-e2e.mjs:316",
+      "result": "Fastify HTTP 200 revision and adoption, idempotent replay, 400 missing key, 403 CSRF, 404 cross-owner and wrong look, 409 stale head and draft, 422 locked, unowned and laundry. Adoption updates the scene draft and saves one outfit in the same transaction. Daily is the default for free-text scenes."
+    },
+    {
+      "priority": "P2",
+      "case": "iKawn",
+      "sources": [
+        "src/features/tryon-ikawn/ikawnClient.ts:146",
+        "packages/tryon-ikawn/transport.mjs:24"
+      ],
+      "test": "src/features/tryon-ikawn/tryon-ikawn.test.mjs:84,99",
+      "result": "IKAWN_LIVE_DISABLED on both sides. No stale code references."
+    },
+    {
+      "priority": "P2",
+      "case": "Lumi composer",
+      "sources": [
+        "src/api/phase.css:29"
+      ],
+      "test": "packages/looks/browser.mjs:59",
+      "result": "Chromium at 390x844 and 1280x844, mid-scroll and end. Opaque background, bottom 0px and absolute gap at most 1px. The browser test establishes a local dev session via GET /me before navigation to avoid a cold-start CSRF race."
+    }
+  ],
+  "verification": {
+    "npm test": {
+      "exitCode": 0,
+      "total": 285,
+      "pass": 285,
+      "fail": 0,
+      "skipped": 0,
+      "environment": "Disposable PostgreSQL 19.0 at 127.0.0.1:56593, muse_test_a_wo10, WO08_ISOLATED_PG=1. Stopped and removed."
+    },
+    "node scripts/check-arch-a-e2e.mjs": {
+      "exitCode": 0,
+      "backend": "PGlite and Fastify",
+      "attempts": {
+        "network": 0,
+        "ikawn": 0
+      }
+    },
+    "npx tsc --noEmit": {
+      "exitCode": 0
+    },
+    "npm run build": {
+      "exitCode": 0,
+      "warning": "Vite chunk size warning"
+    },
+    "node scripts/arch-a-selfcheck.mjs": {
+      "exitCode": 0,
+      "distSecretScan": "pass",
+      "offlinePass": 252,
+      "offlineSkipped": 33,
+      "note": "The self-check strips database URLs for its offline child. The full database suite ran separately via npm test."
+    },
+    "node docs/arch-a/validate-ledger.mjs": {
+      "exitCode": 0,
+      "errors": 0
+    },
+    "WO04_BROWSER=chrome node --test --test-name-pattern=Fastify packages/looks/phase.test.mjs": {
+      "exitCode": 0,
+      "pass": 1
+    }
+  },
+  "liveCalls": {
+    "ikawn": 0,
+    "justoneapi": 0,
+    "qoder": 0
+  }
+}

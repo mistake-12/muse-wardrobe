@@ -264,9 +264,22 @@ export async function syncMemoryJobs({ pool, client, limit = 10 }) {
   return count;
 }
 
-export async function startDream({ pool, client, owner, reviewId, accounts }) {
+export async function startDream({
+  pool,
+  client,
+  owner,
+  reviewId,
+  accounts,
+  lookupDream,
+}) {
   await activate(pool, owner, reviewId);
-  return reconcileDream({ pool, client, jobId: reviewId, accounts });
+  return reconcileDream({
+    pool,
+    client,
+    jobId: reviewId,
+    accounts,
+    lookupDream,
+  });
 }
 
 async function stopReview(db, id, reason) {
@@ -314,6 +327,40 @@ async function inspectOutput(db, store, job) {
     throw Error('output_not_distinct');
 }
 
+// Qoder echoes instructions and inputs in GET /dreams. A digest distinguishes
+// repeated reviews of identical sessions without sending local IDs or relying
+// on an undocumented idempotency header.
+function receiptTag(job) {
+  return 'muse-a-' + digest([job.review_id, job.batch_index, job.input_digest]);
+}
+export function createDreamLookup(client) {
+  return async (job) => {
+    if (!client.listDreams) return;
+    const tag = receiptTag(job);
+    const dreams = await listChecked((page) => client.listDreams(page));
+    const matches = dreams.filter((d) => d.instructions?.endsWith(tag));
+    if (matches.length !== 1) return;
+    const [{ id, inputs }] = matches;
+    if (
+      !/^drm_[a-zA-Z0-9_-]{1,200}$/.test(id) ||
+      !Array.isArray(inputs) ||
+      inputs.length !== 2
+    )
+      return;
+    const store = inputs.find(
+      (i) => i.type === 'memory_store',
+    )?.memory_store_id;
+    const sessions = inputs.find((i) => i.type === 'sessions')?.session_ids;
+    if (
+      store !== job.input_store_id ||
+      !Array.isArray(sessions) ||
+      digest([store, job.input_generation, sessions]) !== job.input_digest
+    )
+      return;
+    return { id, reviewId: job.review_id, inputDigest: job.input_digest };
+  };
+}
+
 // One advance per worker tick. A crash after dispatch cannot cause a second create.
 // lookupDream must attest the exact frozen inputs, not merely the latest remote job.
 export async function reconcileDream({
@@ -321,7 +368,7 @@ export async function reconcileDream({
   client,
   jobId,
   accounts,
-  lookupDream,
+  lookupDream = createDreamLookup(client),
 }) {
   const r = await one(pool, 'SELECT * FROM memory_reviews WHERE id=$1', [
     jobId,
@@ -354,10 +401,12 @@ export async function reconcileDream({
       return { claimed: true };
     });
     if (!claim.claimed) return claim;
+    job.status = 'dispatching';
     try {
       const remote = await client.createDream(
         job.input_store_id,
         job.session_ids,
+        receiptTag(job),
       );
       if (!remote?.id) throw Error('missing_provider_id');
       await pool.query(
@@ -365,7 +414,9 @@ export async function reconcileDream({
         [job.id, remote.id],
       );
       return { status: 'running', batch: job.batch_index };
-    } catch {
+    } catch (error) {
+      if (error.code === 'upstream_rejected' && error.uncertain === false)
+        return tick((db) => stopReview(db, r.id, 'remote_rejected'));
       await pool.query(
         "UPDATE dream_jobs SET status='unconfirmed' WHERE id=$1 AND status='dispatching'",
         [job.id],
@@ -374,7 +425,13 @@ export async function reconcileDream({
     }
   }
   if (!job.provider_id) {
-    const match = await lookupDream?.(job);
+    let match;
+    try {
+      match = await lookupDream(job);
+    } catch {
+      // A transient list failure must not terminate the maintenance loop.
+      return { status: 'unconfirmed' };
+    }
     if (
       !match?.id ||
       match.inputDigest !== job.input_digest ||

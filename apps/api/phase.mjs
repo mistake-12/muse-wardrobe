@@ -3,7 +3,12 @@ import { one, all, transaction } from '../../packages/db/index.mjs';
 import { requireUUID, fail } from '../../packages/domain/index.mjs';
 import { assertDTO, replayReply } from '../../packages/domain/contracts-i0.mjs';
 import { routeTool } from '../../packages/qoder/tool-registry.mjs';
-import { catalog, getLook, executeLook } from '../../packages/looks/store.mjs';
+import {
+  catalog,
+  getLook,
+  executeLook,
+  adoptLook,
+} from '../../packages/looks/store.mjs';
 import { answer, hold } from '../../packages/looks/conversation.mjs';
 import { community } from '../../packages/community-a/service.mjs';
 
@@ -76,6 +81,37 @@ export function registerPhase({ route, pool, config, idempotent, validate }) {
   });
   route('GET', '/looks/:id', (req) =>
     getLook(pool, req.user.id, requireUUID(req.params.id)),
+  );
+  async function versionFor(db, req, version) {
+    const id = requireUUID(req.params.id);
+    const look = await getLook(db, req.user.id, version);
+    if (id !== look.lookId && id !== look.id)
+      fail(404, 'not_found', '搭配不存在');
+    return look;
+  }
+  route('POST', '/looks/:id/revisions', (req, res) =>
+    idempotent(req, res, async (db) => {
+      validate('/looks/{id}/revisions', 'post', req.body);
+      const base = await versionFor(db, req, req.body.baseVersion);
+      const ctx = await catalog(db, req.user.id);
+      const result = await executeLook(db, ctx, 'revise_look', {
+        ...req.body,
+        evidenceRefs: base.evidenceRefs,
+      });
+      return result.data.look;
+    }),
+  );
+  route('POST', '/looks/:id/adoptions', (req, res) =>
+    idempotent(req, res, async (db) => {
+      validate('/looks/{id}/adoptions', 'post', req.body);
+      const look = await versionFor(db, req, req.body.version);
+      return adoptLook(
+        db,
+        await catalog(db, req.user.id),
+        look,
+        req.body.draftRevision,
+      );
+    }),
   );
   route('POST', '/looks/tools', (req, res) =>
     idempotent(req, res, async (db) => {

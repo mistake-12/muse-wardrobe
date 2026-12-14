@@ -34,6 +34,8 @@ export async function replayBrowser(app, origins, t) {
       errors.push(r.status() + ' ' + r.url());
   });
   try {
+    // Prime the browser context with a single local development session.
+    assert.equal((await page.request.get(origin + '/api/v1/me')).status(), 200);
     await page.goto(origin);
     await expect(page.locator('[data-arch="arch-a"]')).toBeVisible();
     const input = page.getByLabel('向 Lumi 提问');
@@ -51,6 +53,30 @@ export async function replayBrowser(app, origins, t) {
       await expect(page.locator('[data-turn-id]')).toHaveCount(++count);
     }
     const cards = page.locator('[data-card-type]');
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const fraction of [0.5, 1]) {
+        const geometry = await page.locator('.wn-main').evaluate((main, f) => {
+          main.scrollTop = (main.scrollHeight - main.clientHeight) * f;
+          const footer = main.querySelector('.phase-page > footer');
+          const tabs = document.querySelector('.wn-mobile-tabs');
+          const edge = tabs.offsetHeight
+            ? tabs.getBoundingClientRect().top
+            : innerHeight;
+          const style = getComputedStyle(footer);
+          return {
+            scroll: main.scrollTop,
+            gap: edge - footer.getBoundingClientRect().bottom,
+            background: style.backgroundColor,
+            bottom: style.bottom,
+          };
+        }, fraction);
+        assert.ok(geometry.scroll > 0);
+        assert.ok(Math.abs(geometry.gap) <= 1, JSON.stringify(geometry));
+        assert.equal(geometry.bottom, '0px');
+        assert.match(geometry.background, /^rgb\(/);
+      }
+    }
     const order = async () =>
       cards.evaluateAll((nodes) =>
         nodes.map((n) => n.getAttribute('data-card-type')),
@@ -92,7 +118,7 @@ export async function replayBrowser(app, origins, t) {
     assert.deepEqual(errors, []);
     assert.equal(external.filter((u) => u.includes('ikawn')).length, 0);
     t.diagnostic(
-      'Chromium mobile · five tabs · reload · ' +
+      'Chromium footer gap ≤ 1px at 1280/390 · five tabs · reload · ' +
         types.join(' > ') +
         ' · 0 iKawn',
     );

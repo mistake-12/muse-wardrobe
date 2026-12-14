@@ -63,6 +63,11 @@ export class ManagedQoder extends QoderClient {
   listSessions(page) {
     return this.request('/sessions?limit=100' + pagination(page));
   }
+  listDreams(page) {
+    return this.request(
+      '/dreams?limit=100&include_archived=true' + pagination(page),
+    );
+  }
   listMemories(store, page) {
     return this.request(
       `/memory_stores/${id(store, 'memstore_')}/memories?limit=100` +

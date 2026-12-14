@@ -158,11 +158,12 @@ export class QoderClient {
     return this.#request(`/memory_stores/${identifier(memoryStoreId, 'memstore_')}/memories`, { method: 'POST', body: { path, content } });
   }
 
-  createDream(memoryStoreId, sessionIds) {
+  createDream(memoryStoreId, sessionIds, receiptTag) {
     if (!Array.isArray(sessionIds) || sessionIds.length < 1 || sessionIds.length > 100) throw new TypeError('Provide 1–100 verified same-owner Session IDs');
     return this.#request('/dreams', { method: 'POST', body: {
       inputs: [{ type: 'memory_store', memory_store_id: identifier(memoryStoreId, 'memstore_') }, { type: 'sessions', session_ids: sessionIds.map(id => identifier(id, 'sess_')) }],
-      instructions: '只整理本次指定用户的已确认偏好和真实穿着反馈。区分推测与事实，保留来源和时间。不要把生成试衣图当作尺码或真实穿过的证据。',
+      instructions: '只整理本次指定用户的已确认偏好和真实穿着反馈。区分推测与事实，保留来源和时间。不要把生成试衣图当作尺码或真实穿过的证据。' +
+        (receiptTag ? '\n对账标识，仅供追踪，请勿写入记忆：' + receiptTag : ''),
     } });
   }
 

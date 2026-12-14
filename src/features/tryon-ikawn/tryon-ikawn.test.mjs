@@ -81,7 +81,7 @@ test('hard zero-live-call guard defaults to mock mode, blocks live api.ikawn.com
       sdkImportAttempted = true;
       return {};
     }),
-    (err) => err instanceof IkawnQuotaGuardError && err.code === 'IKAWN_LIVE_CALLS_DISABLED',
+    (err) => err instanceof IkawnQuotaGuardError && err.code === 'IKAWN_LIVE_DISABLED',
   );
   assert.equal(sdkImportAttempted, false);
 
@@ -96,7 +96,7 @@ test('hard zero-live-call guard defaults to mock mode, blocks live api.ikawn.com
         return createMockCameraStream();
       },
     }),
-    (err) => err instanceof IkawnQuotaGuardError,
+    (err) => err instanceof IkawnQuotaGuardError && err.code === 'IKAWN_LIVE_DISABLED',
   );
   assert.equal(cameraRequested, false);
 

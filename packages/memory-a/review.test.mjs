@@ -4,6 +4,9 @@ import { U1, U2 } from '../domain/fixtures-i0.mjs';
 import { sqlTest, makeDb, provider, probes } from './test-db.mjs';
 import { prepareReview, verifyIsolation, profileDocument } from './review.mjs';
 import { first, rows } from './sql.mjs';
+import { ManagedQoder } from '../qoder/client.mjs';
+import { maintainMemory } from '../../apps/worker/main.mjs';
+import { runDreamCommand } from '../../apps/worker/memory-command.mjs';
 import {
   proposePreference,
   readContext,
@@ -16,13 +19,13 @@ import {
   cleanWithdrawn,
 } from '../qoder/memory.mjs';
 
-async function seed(db, count = 205) {
+async function seed(db, count = 205, owner = U1, store = 'store-a') {
   await db.query(
     `WITH t AS (INSERT INTO tasks(id,owner_id,type,status,input_snapshot,created_at,updated_at)
  SELECT gen_random_uuid(),$1,'styling','succeeded','{}','2020-01-01','2020-01-02' FROM generate_series(1,$2::int)
  RETURNING *) INSERT INTO agent_sessions(task_id,owner_id,qoder_session_id,agent_version,memory_store_id,store_generation,review_allowed)
- SELECT id,owner_id,'sess_'||id,1,'store-a',0,true FROM t`,
-    [U1, count],
+ SELECT id,owner_id,'sess_'||id,1,$3,0,true FROM t`,
+    [owner, count, store],
   );
 }
 const prepare = async (pool, client) => ({
@@ -55,6 +58,130 @@ test('U1/U2 positive canaries and injected cross-account reads, boolean bypass r
   });
   await assert.rejects(verifyIsolation(probes(client), []), /canary_leak/);
 });
+
+test(
+  'M26 worker and CLI recover lost batch 2 via ManagedQoder list, then release workspace',
+  sqlTest,
+  async (t) => {
+    const pool = await makeDb(t);
+    await pool.query(
+      "UPDATE memory_bindings SET active_store_id='memstore_a' WHERE owner_id=$1",
+      [U1],
+    );
+    await seed(pool, 205, U1, 'memstore_a');
+    await pool.query(
+      "UPDATE memory_bindings SET active_store_id='memstore_b' WHERE owner_id=$1",
+      [U2],
+    );
+    await seed(pool, 1, U2, 'memstore_b');
+    const accepted = [],
+      requests = [];
+    let visible,
+      reject = false;
+    const client = new ManagedQoder({
+      accessToken: 'offline',
+      fetchImpl: async (url, { method, body }) => {
+        const { pathname, search } = new URL(url);
+        requests.push(method + ' ' + pathname + search);
+        if (method === 'POST') {
+          if (reject) return new Response(null, { status: 409 });
+          const remote = {
+            id: 'drm_' + (accepted.length + 1),
+            ...JSON.parse(body),
+          };
+          accepted.push(remote);
+          if (accepted.length === 2) throw Error('lost receipt');
+          return Response.json(remote);
+        }
+        if (pathname.endsWith('/dreams'))
+          return Response.json({ data: visible });
+        const id = pathname.split('/').at(-1);
+        return Response.json({
+          id,
+          status: 'completed',
+          outputs: [
+            { type: 'memory_store', memory_store_id: 'memstore_' + id },
+          ],
+        });
+      },
+    });
+    const memory = provider();
+    for (const name of [
+      'listMemories',
+      'createMemory',
+      'getMemory',
+      'deleteMemory',
+    ])
+      client[name] = memory[name];
+    const accounts = probes(client);
+    const { id } = await prepareReview(pool, U1);
+    const run = (command, ownerOrJob, store) =>
+      runDreamCommand(command, { pool, client, accounts, ownerOrJob, store });
+    const tick = () =>
+      maintainMemory({
+        pool,
+        qoder: client,
+        probes: accounts,
+        config: { memoryEnabled: true, dreamEnabled: true },
+      });
+    const batch = () =>
+      first(
+        pool,
+        'SELECT status,provider_id FROM dream_jobs WHERE review_id=$1 AND batch_index=2',
+        [id],
+      );
+    assert.equal((await run('dream', U1, id)).batch, 1);
+    await tick();
+    await tick();
+    assert.deepEqual(await batch(), {
+      status: 'unconfirmed',
+      provider_id: null,
+    });
+    const second = accepted[1];
+    const wrong = structuredClone(second);
+    wrong.inputs[1].session_ids.pop();
+    visible = [wrong, { ...second, instructions: accepted[0].instructions }];
+    assert.equal((await run('reconcile-dream', id)).status, 'unconfirmed');
+    visible = [second, { ...second, id: 'drm_duplicate' }];
+    await tick();
+    assert.equal((await batch()).provider_id, null);
+    visible = [second, accepted[0]];
+    await tick();
+    assert.deepEqual(await batch(), {
+      status: 'running',
+      provider_id: 'drm_2',
+    });
+    await tick();
+    await tick();
+    await tick();
+    assert.equal(
+      (await first(pool, 'SELECT state FROM memory_reviews WHERE id=$1', [id]))
+        .state,
+      'promoted',
+    );
+    const batches = accepted.map((x) => x.inputs[1].session_ids);
+    assert.deepEqual(
+      batches.map((x) => x.length),
+      [100, 100, 5],
+    );
+    assert.equal(new Set(batches.flat()).size, 205);
+    assert.equal(
+      requests.filter((r) => r.startsWith('GET /api/v1/cloud/dreams?')).length,
+      3,
+    );
+    const next = await prepareReview(pool, U2);
+    reject = true;
+    assert.deepEqual(await run('dream', U2, next.id), {
+      status: 'failed',
+      reason: 'remote_rejected',
+    });
+    reject = false;
+    assert.equal(
+      (await run('dream', U2, (await prepareReview(pool, U2)).id)).batch,
+      1,
+    );
+  },
+);
 
 test(
   'M26 S09 frozen, isolated 205 sessions, uncertain batch two and concurrent resume',
