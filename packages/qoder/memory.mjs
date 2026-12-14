@@ -391,6 +391,40 @@ export async function reconcileDream({
       if (live.status !== job.status) return { status: live.status };
       return fn(db);
     });
+  const conflict = async (db) => {
+    await db.query(
+      "UPDATE dream_jobs SET status='unconfirmed',error=$2 WHERE id=$1",
+      [job.id, { code: 'provider_id_conflict' }],
+    );
+    return { status: 'unconfirmed', reason: 'provider_id_conflict' };
+  };
+  const bindProvider = async (providerId, result) => {
+    try {
+      return await tick(async (db) => {
+        if (
+          await one(
+            db,
+            'SELECT id FROM dream_jobs WHERE provider_id=$1 AND id<>$2',
+            [providerId, job.id],
+          )
+        )
+          return conflict(db);
+        await db.query(
+          "UPDATE dream_jobs SET provider_id=$2,status='running',error=NULL WHERE id=$1",
+          [job.id, providerId],
+        );
+        return result;
+      });
+    } catch (error) {
+      if (
+        error.code !== '23505' ||
+        error.constraint !== 'single_provider_dream'
+      )
+        throw error;
+      // The failed transaction has rolled back. Re-lock and check status again.
+      return tick(conflict);
+    }
+  };
   if (job.status === 'queued') {
     const claim = await tick(async (db) => {
       if (!(await validInputs(db, m, [job])))
@@ -402,18 +436,14 @@ export async function reconcileDream({
     });
     if (!claim.claimed) return claim;
     job.status = 'dispatching';
+    let remote;
     try {
-      const remote = await client.createDream(
+      remote = await client.createDream(
         job.input_store_id,
         job.session_ids,
         receiptTag(job),
       );
       if (!remote?.id) throw Error('missing_provider_id');
-      await pool.query(
-        "UPDATE dream_jobs SET status='running',provider_id=$2 WHERE id=$1 AND status='dispatching'",
-        [job.id, remote.id],
-      );
-      return { status: 'running', batch: job.batch_index };
     } catch (error) {
       if (error.code === 'upstream_rejected' && error.uncertain === false)
         return tick((db) => stopReview(db, r.id, 'remote_rejected'));
@@ -423,6 +453,10 @@ export async function reconcileDream({
       );
       return { status: 'unconfirmed' };
     }
+    return bindProvider(remote.id, {
+      status: 'running',
+      batch: job.batch_index,
+    });
   }
   if (!job.provider_id) {
     let match;
@@ -438,15 +472,21 @@ export async function reconcileDream({
       match.reviewId !== r.id
     )
       return { status: 'unconfirmed' };
-    return tick(async (db) => {
-      await db.query(
-        "UPDATE dream_jobs SET provider_id=$2,status='running' WHERE id=$1",
-        [job.id, match.id],
-      );
-      return { status: 'running' };
-    });
+    return bindProvider(match.id, { status: 'running' });
   }
-  const remote = await client.getDream(job.provider_id);
+  let remote;
+  try {
+    remote = await client.getDream(job.provider_id);
+  } catch (error) {
+    if (
+      error.status &&
+      ![408, 429].includes(error.status) &&
+      error.status < 500
+    )
+      throw error;
+    // Keep the receipt and stage intact. Only retry GET on the next tick.
+    return { status: job.status, reason: 'poll_unavailable' };
+  }
   if (['failed', 'cancelled', 'canceled', 'terminated'].includes(remote.status))
     return tick((db) => stopReview(db, r.id, 'remote_failed'));
   if (!['succeeded', 'completed', 'success'].includes(remote.status))

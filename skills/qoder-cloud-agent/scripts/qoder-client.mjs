@@ -10,6 +10,11 @@ export class QoderError extends Error {
   }
 }
 
+// Only explicit rejections prove that a write was not accepted.
+export function isUnconfirmedWrite(write, status) {
+  return write && ![400, 401, 403, 404, 409, 422].includes(status);
+}
+
 const identifier = (value, prefix) => {
   if (typeof value !== 'string' || !new RegExp(`^${prefix}[a-zA-Z0-9_-]{1,200}$`).test(value)) {
     throw new TypeError(`Invalid ${prefix} identifier`);
@@ -88,7 +93,7 @@ export class QoderClient {
     const details = { status: response.status, requestId: response.headers.get('x-request-id') };
     if (!response.ok) {
       // No generic POST retry. Persist the intent and reconcile before resubmitting.
-      const uncertain = write && ![400, 401, 403, 404, 409].includes(response.status);
+      const uncertain = isUnconfirmedWrite(write, response.status);
       await response.body?.cancel().catch(() => {});
       throw new QoderError(uncertain ? 'write_unconfirmed' : 'upstream_rejected', { ...details, uncertain });
     }

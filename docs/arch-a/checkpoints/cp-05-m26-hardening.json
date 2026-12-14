@@ -1,0 +1,73 @@
+{
+  "checkpoint": "cp-05-m26-hardening",
+  "workOrder": "WO-11-K-M26-HARDENING",
+  "archId": "arch-a",
+  "branch": "arch-a/integration",
+  "baseSha": "fe8e48b58f426a5a493eda4d92ef2092edcee174",
+  "reports": ["#54 Codex QA"],
+  "scope": "Three M26 regressions reproduced before the fix and passed afterward using ManagedQoder with offline HTTP responses, PGlite and the worker maintenance entry point.",
+  "fixes": [
+    {
+      "case": "M26",
+      "priority": "P1",
+      "sources": [
+        "skills/qoder-cloud-agent/scripts/qoder-client.mjs:14,96",
+        "packages/qoder/client.mjs:42",
+        "packages/qoder/memory.mjs:449"
+      ],
+      "test": "packages/memory-a/review.test.mjs:251",
+      "result": "HTTP 422 failed the review and both batches with remote_rejected. A new U1 review started immediately. Two POSTs across two reviews."
+    },
+    {
+      "case": "M26",
+      "priority": "P1",
+      "sources": [
+        "packages/qoder/memory.mjs:394-427,456,475",
+        "apps/worker/main.mjs:19-34,43,117-123"
+      ],
+      "test": "packages/memory-a/review.test.mjs:285",
+      "result": "The pre-check and a forced stale read followed by a real single_provider_dream 23505 both preserved batch 1. Batch 2 remained unconfirmed with provider_id_conflict and no provider ID. An injected maintenance exception emitted one sanitized metric. The next valid receipt bound batch 2 without a third POST."
+    },
+    {
+      "case": "M26",
+      "priority": "P2",
+      "sources": ["packages/qoder/memory.mjs:477-489"],
+      "test": "packages/memory-a/review.test.mjs:365",
+      "result": "A 502 POST remained unconfirmed until lookup. The first status GET returned 503 and left the job running. The next GET completed and promoted the review. One POST, two status GETs, no worker exception."
+    }
+  ],
+  "verification": {
+    "node --test packages/memory-a/review.test.mjs": {
+      "exitCode": 0, "pass": 11, "fail": 0, "skipped": 0
+    },
+    "npm test": {
+      "exitCode": 0, "pass": 288, "fail": 0, "skipped": 0,
+      "environment": "Disposable PostgreSQL 19.0 on 127.0.0.1:56631, muse_test_a_wo11, WO08_ISOLATED_PG=1. Stopped and removed."
+    },
+    "node scripts/check-arch-a-e2e.mjs": {
+      "exitCode": 0, "skills": 9, "declared": 25, "settled": 6,
+      "attempts": { "network": 0, "ikawn": 0 }
+    },
+    "npx tsc --noEmit": { "exitCode": 0 },
+    "npm run build": {
+      "exitCode": 0, "modules": 2633, "warning": "Vite chunk size warning",
+      "cleanDist": true, "filesScanned": 48, "staleCodeHits": 0,
+      "configuredSecretValuesChecked": 7, "secretHits": 0
+    },
+    "node scripts/arch-a-selfcheck.mjs": {
+      "exitCode": 0, "distSecretScan": "pass", "offlinePass": 255,
+      "offlineSkipped": 33, "fail": 0,
+      "note": "The offline child strips database URLs. The default A database port was unavailable. The separate npm test run exercised all 288 tests."
+    },
+    "node docs/arch-a/validate-ledger.mjs": {
+      "exitCode": 0, "negativeSelfTestsPassed": 4, "errors": 0
+    },
+    "offlineWriteClassification": {
+      "pass": 28, "automaticRetries": 0,
+      "explicitRejection": [400, 401, 403, 404, 409, 422],
+      "unconfirmed": [408, 429, 500, 502, 503, 504, "timeout", "truncated JSON"]
+    }
+  },
+  "liveCalls": { "ikawn": 0, "justoneapi": 0, "qoder": 0 },
+  "limits": "Independent dual-model acceptance remains with QA. Conflicting receipts keep the workspace reserved until a unique matching receipt can be verified."
+}

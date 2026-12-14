@@ -15,6 +15,24 @@ import {
 import { Worker } from './runtime.mjs';
 import { SeedreamAdapter } from '../../packages/seedream/index.mjs';
 import { verifyBindings } from '../../packages/qoder/skill-publisher.mjs';
+
+async function maintenanceStep(step, run) {
+  try {
+    await run();
+  } catch (error) {
+    // Never log provider payloads, SQL parameters, account IDs or credentials.
+    console.error(
+      JSON.stringify({
+        metric: 'worker_maintenance_errors_total',
+        step,
+        delta: 1,
+        status: Number.isInteger(error?.status) ? error.status : undefined,
+        sqlState: /^\d{5}$/.test(error?.code) ? error.code : undefined,
+      }),
+    );
+  }
+}
+
 export async function maintainMemory({ pool, qoder, config, probes }) {
   if (!qoder || !config.memoryEnabled) return;
   if (config.dreamEnabled && probes.every(Boolean)) {
@@ -22,13 +40,15 @@ export async function maintainMemory({ pool, qoder, config, probes }) {
       "SELECT DISTINCT r.id FROM memory_reviews r JOIN dream_jobs j ON j.review_id=r.id WHERE r.state IN ('running','withdrawn') AND j.status IN ('queued','dispatching','unconfirmed','running','reconciling')",
     );
     for (const { id } of active.rows)
-      await reconcileDream({
-        pool,
-        client: qoder,
-        jobId: id,
-        accounts: probes,
-        lookupDream: createDreamLookup(qoder),
-      });
+      await maintenanceStep('reconcileDream', () =>
+        reconcileDream({
+          pool,
+          client: qoder,
+          jobId: id,
+          accounts: probes,
+          lookupDream: createDreamLookup(qoder),
+        }),
+      );
   }
   const pending = await pool.query(
     'SELECT owner_id FROM memory_bindings WHERE cleanup_pending',
@@ -94,9 +114,13 @@ if (
     while (!worker.stopping) {
       const ran = await worker.runOnce();
       if (Date.now() - lastMaintenance > 30000) {
-        await worker.integration.scheduler.tick();
-        await worker.cleanupMedia();
-        await maintainMemory({ pool, qoder, config, probes });
+        await maintenanceStep('scheduler', () =>
+          worker.integration.scheduler.tick(),
+        );
+        await maintenanceStep('cleanupMedia', () => worker.cleanupMedia());
+        await maintenanceStep('maintainMemory', () =>
+          maintainMemory({ pool, qoder, config, probes }),
+        );
         lastMaintenance = Date.now();
       }
       if (!ran) await new Promise((r) => setTimeout(r, 500));

@@ -2,7 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { U1, U2 } from '../domain/fixtures-i0.mjs';
 import { sqlTest, makeDb, provider, probes } from './test-db.mjs';
-import { prepareReview, verifyIsolation, profileDocument } from './review.mjs';
+import {
+  activate,
+  prepareReview,
+  verifyIsolation,
+  profileDocument,
+} from './review.mjs';
 import { first, rows } from './sql.mjs';
 import { ManagedQoder } from '../qoder/client.mjs';
 import { maintainMemory } from '../../apps/worker/main.mjs';
@@ -36,6 +41,72 @@ const prepare = async (pool, client) => ({
   reviewId: (await prepareReview(pool, U1)).id,
 });
 const advance = (args) => reconcileDream({ ...args, jobId: args.reviewId });
+
+function stubMemory(client) {
+  const memory = provider();
+  for (const name of [
+    'listMemories',
+    'createMemory',
+    'getMemory',
+    'deleteMemory',
+  ])
+    client[name] = memory[name];
+}
+
+async function dreamWorker(t, count, onPost, onPoll) {
+  const pool = await makeDb(t);
+  await pool.query(
+    "UPDATE memory_bindings SET active_store_id='memstore_a' WHERE owner_id=$1",
+    [U1],
+  );
+  await seed(pool, count, U1, 'memstore_a');
+  const posts = [],
+    polls = [];
+  const qoder = new ManagedQoder({
+    accessToken: 'offline',
+    fetchImpl: async (url, { method, body }) => {
+      const { pathname } = new URL(url);
+      if (method === 'POST') {
+        const remote = { id: 'drm_' + (posts.length + 1), ...JSON.parse(body) };
+        posts.push(remote);
+        return onPost(remote);
+      }
+      if (pathname.endsWith('/dreams')) return Response.json({ data: posts });
+      const id = pathname.split('/').at(-1);
+      polls.push(id);
+      return (
+        onPoll?.(polls.length) ??
+        Response.json({
+          id,
+          status: 'completed',
+          outputs: [
+            { type: 'memory_store', memory_store_id: 'memstore_' + id },
+          ],
+        })
+      );
+    },
+  });
+  stubMemory(qoder);
+  const start = async () => {
+    const { id } = await prepareReview(pool, U1);
+    await activate(pool, U1, id);
+    return id;
+  };
+  const tick = () =>
+    maintainMemory({
+      pool,
+      qoder,
+      probes: probes(qoder),
+      config: { memoryEnabled: true, dreamEnabled: true },
+    });
+  const jobs = (id) =>
+    rows(
+      pool,
+      'SELECT status,provider_id,error FROM dream_jobs WHERE review_id=$1 ORDER BY batch_index',
+      [id],
+    );
+  return { pool, start, tick, posts, polls, jobs };
+}
 
 test('M23 M25 temporary wedding and ephemeral requests do not touch any store', async () => {
   assert.deepEqual(proposePreference('这次出席婚礼穿正式点'), {
@@ -105,14 +176,7 @@ test(
         });
       },
     });
-    const memory = provider();
-    for (const name of [
-      'listMemories',
-      'createMemory',
-      'getMemory',
-      'deleteMemory',
-    ])
-      client[name] = memory[name];
+    stubMemory(client);
     const accounts = probes(client);
     const { id } = await prepareReview(pool, U1);
     const run = (command, ownerOrJob, store) =>
@@ -180,6 +244,151 @@ test(
       (await run('dream', U2, (await prepareReview(pool, U2)).id)).batch,
       1,
     );
+  },
+);
+
+test(
+  'M26 createDream 422 stops every batch and frees the workspace for U1',
+  sqlTest,
+  async (t) => {
+    const { pool, start, tick, posts, jobs } = await dreamWorker(
+      t,
+      101,
+      (remote) =>
+        remote.id === 'drm_1'
+          ? new Response(null, { status: 422 })
+          : Response.json(remote),
+    );
+    const id = await start();
+    await tick();
+    assert.equal(
+      (await first(pool, 'SELECT state FROM memory_reviews WHERE id=$1', [id]))
+        .state,
+      'failed',
+    );
+    assert.deepEqual(
+      await jobs(id),
+      Array(2).fill({
+        status: 'failed',
+        provider_id: null,
+        error: { code: 'remote_rejected' },
+      }),
+    );
+    const next = await start();
+    await tick();
+    assert.equal((await jobs(next))[0].provider_id, 'drm_2');
+    assert.equal(posts.length, 2);
+  },
+);
+
+test(
+  'M26 lookupDream rejects a reused provider ID even on a 23505 race and worker survives',
+  sqlTest,
+  async (t) => {
+    const { pool, start, tick, posts, polls, jobs } = await dreamWorker(
+      t,
+      101,
+      (remote) => {
+        if (remote.id === 'drm_1') return Response.json(remote);
+        remote.id = 'drm_1';
+        throw Error('lost receipt');
+      },
+    );
+    const id = await start();
+    await tick();
+    await tick();
+    await tick();
+    const expected = [
+      { status: 'checked', provider_id: 'drm_1', error: null },
+      {
+        status: 'unconfirmed',
+        provider_id: null,
+        error: { code: 'provider_id_conflict' },
+      },
+    ];
+    await tick();
+    assert.deepEqual(await jobs(id), expected);
+
+    // Simulate a stale pre-check. The real unique index must reject the UPDATE.
+    const connect = pool.connect.bind(pool);
+    let race,
+      injectFailure = false;
+    const log = t.mock.method(console, 'error', () => {});
+    const hook = t.mock.method(pool, 'connect', async () => {
+      const db = await connect();
+      const query = db.query;
+      db.query = async (sql, args) => {
+        if (sql.includes('FOR UPDATE') && injectFailure)
+          throw Error('private upstream payload');
+        if (sql.startsWith('SELECT') && sql.includes('WHERE provider_id='))
+          return { rows: [] };
+        try {
+          return await query(sql, args);
+        } catch (error) {
+          race = error.code;
+          throw error;
+        }
+      };
+      return db;
+    });
+    await pool.query('UPDATE dream_jobs SET error=NULL WHERE batch_index=2');
+    await tick();
+    assert.equal(race, '23505');
+    assert.deepEqual(await jobs(id), expected);
+    assert.equal(log.mock.callCount(), 0);
+    injectFailure = true;
+    await tick();
+    assert.equal(log.mock.callCount(), 1);
+    assert.deepEqual(JSON.parse(log.mock.calls[0].arguments[0]), {
+      metric: 'worker_maintenance_errors_total',
+      step: 'reconcileDream',
+      delta: 1,
+    });
+    assert.doesNotMatch(
+      JSON.stringify(log.mock.calls[0].arguments),
+      /private upstream payload/,
+    );
+    hook.mock.restore();
+    posts[1].id = 'drm_2';
+    await tick();
+    assert.deepEqual((await jobs(id))[1], {
+      status: 'running',
+      provider_id: 'drm_2',
+      error: null,
+    });
+    assert.deepEqual(polls, ['drm_1']);
+    assert.equal(posts.length, 2);
+  },
+);
+
+test(
+  'M26 getDream 503 after reconciliation retries only GET and completes on next tick',
+  sqlTest,
+  async (t) => {
+    const log = t.mock.method(console, 'error', () => {});
+    const { pool, start, tick, posts, polls, jobs } = await dreamWorker(
+      t,
+      1,
+      () => new Response(null, { status: 502 }),
+      (n) => (n === 1 ? new Response(null, { status: 503 }) : undefined),
+    );
+    const id = await start();
+    await tick();
+    assert.equal((await jobs(id))[0].status, 'unconfirmed');
+    await tick();
+    assert.equal((await jobs(id))[0].provider_id, 'drm_1');
+    await tick();
+    assert.equal((await jobs(id))[0].status, 'running');
+    assert.deepEqual(polls, ['drm_1']);
+    await tick();
+    assert.equal(
+      (await first(pool, 'SELECT state FROM memory_reviews WHERE id=$1', [id]))
+        .state,
+      'promoted',
+    );
+    assert.deepEqual(polls, ['drm_1', 'drm_1']);
+    assert.equal(posts.length, 1);
+    assert.equal(log.mock.callCount(), 0);
   },
 );
 

@@ -1,6 +1,7 @@
 import {
   QoderClient,
   QoderError,
+  isUnconfirmedWrite,
 } from '../../skills/qoder-cloud-agent/scripts/qoder-client.mjs';
 export {
   QoderError,
@@ -38,16 +39,14 @@ export class ManagedQoder extends QoderClient {
       });
     }
     if (!response.ok) {
-      await response.body?.cancel();
+      const uncertain = isUnconfirmedWrite(write, response.status);
+      await response.body?.cancel().catch(() => {});
       throw new QoderError(
-        write && ![400, 401, 403, 404, 409, 422].includes(response.status)
-          ? 'write_unconfirmed'
-          : 'upstream_rejected',
+        uncertain ? 'write_unconfirmed' : 'upstream_rejected',
         {
           status: response.status,
           requestId: response.headers.get('x-request-id'),
-          uncertain:
-            write && ![400, 401, 403, 404, 409, 422].includes(response.status),
+          uncertain,
         },
       );
     }
