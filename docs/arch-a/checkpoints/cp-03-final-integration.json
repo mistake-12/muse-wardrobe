@@ -1,0 +1,133 @@
+{
+  "checkpoint": "cp-03-final-integration",
+  "workOrder": "WO-08-K-FINAL-INTEGRATION",
+  "archId": "arch-a",
+  "branch": "arch-a/integration",
+  "baseSha": "c9c05da968dafc84c7d868ae05c6a08461423eee",
+  "merges": [
+    {
+      "branch": "no_mistake/arch-a-p-justoneapi",
+      "source": "37fca45868fbc609fd70672dfe1aa3d925ebf36c",
+      "merge": "dd7b0020cb4b961bcf6a647bae4c7b8efe6827d9"
+    },
+    {
+      "branch": "no_mistake/arch-a-t-ikawn-fit",
+      "source": "6d8e53796be819b98ab1316c4b6dae6e2aa9d87a",
+      "merge": "3b9527b7d78579dd690d31790102d5bc59ca6ab4"
+    },
+    {
+      "branch": "no_mistake/arch-a-r-memory-schedule",
+      "source": "6bf0d4e832804de73834c3bd3525af3f304c204f",
+      "merge": "7d04a728ba4f5a3c88ed36285874c5031abb8645"
+    }
+  ],
+  "commitSha": "0fa6cdc41fdf62b23008c127f3b532b9418a5d25",
+  "verification": {
+    "npm test": {
+      "total": 284,
+      "pass": 284,
+      "fail": 0,
+      "skipped": 0,
+      "exitCode": 0,
+      "environment": "Disposable loopback PostgreSQL 16.16 on 56583, role muse_a, database muse_test_a_wo08, WO08_ISOLATED_PG=1. Instance stopped and removed."
+    },
+    "node scripts/check-arch-a-e2e.mjs": {
+      "exitCode": 0,
+      "backend": "Fastify inject + PGlite. Also passed against isolated PostgreSQL in npm test.",
+      "migrations": 2,
+      "skills": 9,
+      "tools": 25,
+      "skillToolNames": 25,
+      "blackTrousersLocked": true,
+      "spendMinor": [
+        0,
+        28900,
+        21900
+      ],
+      "excludedMinor": 35900,
+      "revision": 2,
+      "savedMinor": 7000,
+      "mirror": "mirror-1 mock",
+      "photo": "queued with owner-scoped originals",
+      "referenceChestCm": 112,
+      "merchantLChestCm": 114,
+      "deltaCm": 2,
+      "verifiedWear": 1,
+      "savedOnly": 1,
+      "afterDeletion": 0,
+      "staleReportReplay": 410,
+      "morningProductSearches": 0,
+      "inbox": 3,
+      "sameSkuDropMinor": 3000,
+      "crossOwner": "404, no new provider calls or mock operations",
+      "attempts": {
+        "ikawn": 0,
+        "network": 0
+      }
+    },
+    "JustOneAPI": {
+      "scope": "One shared instance per pool. Separate API and worker processes share the PostgreSQL cache and ledger.",
+      "fixtureDispatches": {
+        "search_inspirations": 1,
+        "read_inspiration_note": 1,
+        "search_products": 1,
+        "get_product_description_images": 1,
+        "get_product_detail": 2
+      },
+      "settled": 6,
+      "cacheHits": [
+        "search_inspirations",
+        "search_products",
+        "get_product_description_images",
+        "search_products",
+        "get_product_detail"
+      ],
+      "productBudget": 4,
+      "blocked": "local_limit",
+      "everyInfraCalls": 0
+    },
+    "npm run build": {
+      "exitCode": 0,
+      "warning": "Vite chunk size >500 kB"
+    },
+    "npx tsc --noEmit": {
+      "exitCode": 0
+    },
+    "node scripts/arch-a-selfcheck.mjs": {
+      "exitCode": 0,
+      "offlinePassed": 251,
+      "skippedWithoutTestDatabase": 33,
+      "failed": 0,
+      "distSecretScan": true,
+      "ports": [
+        5279,
+        8887,
+        56432
+      ]
+    },
+    "node docs/arch-a/validate-ledger.mjs": {
+      "exitCode": 0,
+      "capabilities": 24,
+      "M": 37,
+      "S": 21,
+      "skills": 9,
+      "cards": 11,
+      "negativeSelfTests": 4,
+      "errors": 0
+    },
+    "qoder": "Local agent, environment, Skill and pinned Skill version match cp-02. muse-arch-a-* namespace checked offline. No cloud changes.",
+    "ikawnLiveCallsEnabled": false,
+    "ikawnLiveRequests": 0
+  },
+  "unverified": [
+    "Docker PostgreSQL 56432 unavailable",
+    "Live iKawn API forbidden by user",
+    "External JustOneAPI, Qoder, Seedream, OCR, weather, calendar and push services were not exercised. Source responses and chart recognition were fixtures.",
+    "No browser or device acceptance in this work order. Mock sessions and consent handles are process-local."
+  ],
+  "rollback": [
+    "Stop only A API and A worker. On a clean branch revert the checkpoint commit, then git revert 0fa6cdc41fdf62b23008c127f3b532b9418a5d25.",
+    "For a full return to cp-02 run git revert -m 1 on 7d04a72, 3b9527b and dd7b002 in that order.",
+    "No persistent database was migrated here. For a deployed A database, restore its pre-upgrade backup before starting the old worker. Git revert alone retains the new triggers."
+  ]
+}
