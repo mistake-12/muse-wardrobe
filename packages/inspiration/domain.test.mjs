@@ -22,7 +22,7 @@ test('12 editorial definitions are complete and only editorial queries share a c
     inspirationInput(body, 'bob').cache_key,
   );
   assert.equal(inspirationInput(body, 'alice').cache_hours, 168);
-  const custom = { ...body, keyword: '我的特殊搜索' };
+  const custom = { ...body, keyword: '山系穿搭' };
   assert.notEqual(
     inspirationInput(custom, 'alice').cache_key,
     inspirationInput(custom, 'bob').cache_key,

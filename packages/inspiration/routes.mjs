@@ -2,6 +2,7 @@ import { one, emitEvent } from '../db/index.mjs';
 import { owned, fail } from '../domain/index.mjs';
 import { styles, inspirationInput } from './domain.mjs';
 import { enqueueInspiration } from './enqueue.mjs';
+import { taskResult } from '../products/integration-manifest.mjs';
 export function registerInspirationRoutes({
   route,
   pool,
@@ -14,22 +15,27 @@ export function registerInspirationRoutes({
     const input = inspirationInput(
       { action: 'search', style_id: req.query.style_id ?? 'city' },
       req.user.id,
+      config,
     );
     const cache = await one(
       pool,
       'SELECT data,expires_at FROM inspiration_cache WHERE cache_key=$1',
       [input.cache_key],
     );
+    const result =
+      cache?.data?.status === 'ok'
+        ? taskResult(cache.data, input)
+        : cache?.data;
     return {
-      data: cache?.data?.data ?? [],
-      fetched_at: cache?.data?.fetched_at ?? null,
+      data: result?.data ?? [],
+      fetched_at: result?.fetched_at ?? null,
       stale: !cache?.data || new Date(cache.expires_at) <= new Date(),
       next_cursor: null,
     };
   });
   route('POST', '/inspiration-tasks', async (req, reply) => {
     validate('/inspiration-tasks', 'post', req.body);
-    const input = inspirationInput(req.body, req.user.id);
+    const input = inspirationInput(req.body, req.user.id, config);
     return idempotent(
       req,
       reply,

@@ -1,6 +1,11 @@
 import styles from './styles.json' with { type: 'json' };
 import { AppError } from '../domain/index.mjs';
 import { digest } from '../db/index.mjs';
+import {
+  sourceIntent,
+  filters,
+  requireInput,
+} from '../products/source-intent.mjs';
 export { styles };
 export const UNIT_PRICE_USD = 0.005556;
 export function noteURL(value) {
@@ -43,7 +48,27 @@ export function noteURL(value) {
   // Access-token query parameters are required by the source; preserve them.
   return u.href;
 }
-export function inspirationInput(body, owner) {
+export function inspirationInput(body, owner, config = {}) {
+  if (config.manualEveryInfra === true)
+    return legacyInspirationInput(body, owner);
+  const search = body?.action === 'search';
+  const allowed = search
+    ? ['keyword', 'page', ...Object.keys(filters)]
+    : ['url', 'noteId'];
+  requireInput(
+    (search || body?.action === 'note') &&
+      Object.keys(body).every((k) =>
+        ['action', 'style_id', ...allowed].includes(k),
+      ),
+  );
+  const intent = sourceIntent(
+    search ? 'search_inspirations' : 'read_inspiration_note',
+    body,
+    owner,
+  );
+  return { ...intent, action: body.action, style_id: body.style_id ?? null };
+}
+export function legacyInspirationInput(body, owner) {
   if (
     !body ||
     typeof body !== 'object' ||

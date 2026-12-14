@@ -1,8 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import { one, emitEvent } from '../db/index.mjs';
 import { fail } from '../domain/index.mjs';
+import { taskResult } from '../products/integration-manifest.mjs';
+import { hash } from '../products/source-intent.mjs';
 // Call inside a transaction; UI and Agent use identical quota and cache rules.
 export async function enqueueInspiration(db, input, owner, config) {
+  const unified = input.provider === 'justoneapi';
+  if (!unified && !config.manualEveryInfra)
+    fail(400, 'unknown_source', '来源不可用');
+  if (unified)
+    input = {
+      ...input,
+      intentKey: hash([
+        input.cache_key,
+        input.local ?? null,
+        input.parent_task_id ?? null,
+      ]),
+    };
   await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
     'inspiration-request:' + owner,
   ]);
@@ -13,7 +27,15 @@ export async function enqueueInspiration(db, input, owner, config) {
   );
   const fresh = cache?.data && new Date(cache.expires_at) > new Date();
   if (!fresh) {
-    if (!config.inspirationEnabled)
+    if (
+      !config.inspirationEnabled &&
+      !(
+        unified &&
+        config.justOneApiLiveEnabled &&
+        process.env.JUSTONEAPI_LIVE_ENABLED === 'true' &&
+        process.env.JUSTONEAPI_TOKEN
+      )
+    )
       fail(
         503,
         'inspiration_unconfigured',
@@ -21,8 +43,8 @@ export async function enqueueInspiration(db, input, owner, config) {
       );
     const pending = await one(
       db,
-      "SELECT id,status FROM tasks WHERE owner_id=$1 AND type='inspiration' AND input_snapshot->>'cache_key'=$2 AND status IN ('queued','running','unconfirmed') ORDER BY created_at DESC LIMIT 1",
-      [owner, input.cache_key],
+      "SELECT id,status FROM tasks WHERE owner_id=$1 AND type='inspiration' AND COALESCE(input_snapshot->>'intentKey',input_snapshot->>'cache_key')=$2 AND status IN ('queued','running','unconfirmed') ORDER BY created_at DESC LIMIT 1",
+      [owner, input.intentKey ?? input.cache_key],
     );
     if (pending) return { task_id: pending.id, status: pending.status };
     const count = await one(
@@ -39,7 +61,12 @@ export async function enqueueInspiration(db, input, owner, config) {
   }
   const id = randomUUID(),
     status = fresh ? 'succeeded' : 'queued';
-  const result = fresh ? { ...cache.data, cached: true } : null;
+  const result = fresh
+    ? {
+        ...(unified ? taskResult(cache.data, input) : cache.data),
+        cached: true,
+      }
+    : null;
   await db.query(
     "INSERT INTO tasks(id,owner_id,type,input_snapshot,status,result) VALUES($1,$2,'inspiration',$3,$4,$5)",
     [id, owner, input, status, result],

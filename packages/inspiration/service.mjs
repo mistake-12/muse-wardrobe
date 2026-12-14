@@ -3,6 +3,7 @@ import { one, fenced } from '../db/index.mjs';
 import { AppError } from '../domain/index.mjs';
 import { normalizeResult, UNIT_PRICE_USD } from './domain.mjs';
 import { sourceReceipt } from './everyinfra.mjs';
+import { runUnifiedTask } from '../products/integration-manifest.mjs';
 import {
   normalizeProducts,
   TAOBAO_SEARCH_PRICE_USD,
@@ -16,6 +17,10 @@ const delay = (worker, task, stage, seconds = 5) =>
   });
 export async function runInspirationTask(worker, task) {
   const { pool, inspiration: provider, config } = worker;
+  if (task.input_snapshot.provider === 'justoneapi')
+    return runUnifiedTask(worker, task);
+  if (!config.manualEveryInfra && !provider)
+    throw new AppError(409, 'write_unconfirmed', '历史来源任务等待管理员核对');
   if (!provider)
     throw new AppError(
       503,
@@ -140,6 +145,12 @@ export async function runInspirationTask(worker, task) {
     }
     let payload;
     if (op.state === 'pending') {
+      if (config.manualEveryInfra !== true)
+        throw new AppError(
+          409,
+          'write_unconfirmed',
+          '历史请求仅可核对，不自动提交',
+        );
       // One global month bucket (Asia/Shanghai), charged attempts bounded even under concurrency.
       await fenced(pool, task, async (db, t) => {
         if (t.cancel_requested_at)
