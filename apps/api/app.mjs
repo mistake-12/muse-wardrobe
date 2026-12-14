@@ -1,3 +1,4 @@
+import { registerPhase } from './phase.mjs';
 import { registerRealtime } from './realtime.mjs';
 import {
   identity,
@@ -24,7 +25,7 @@ import {
   fail,
   owned,
   validAsset,
-  validateSlots,
+  validateSlots as validateReferences,
   publicTask,
   publicDraft,
   publicGarment,
@@ -241,6 +242,8 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
   });
   route('GET', '/capabilities', async () => ({
     mode: 'live',
+    phase1: true,
+    sample_looks: Boolean(config.devAuth && !config.production),
     ai_styling: Boolean(config.stylingEnabled),
     image_tryon: Boolean(config.tryonEnabled),
     realtime_tryon: false,
@@ -570,6 +573,7 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
       reply,
       async (db) => {
         const d = await draftSnapshot(db, req.user.id, req.body);
+        await validateSlots(db, d.slots, req.user.id);
         return publicOutfit(
           await one(
             db,
@@ -1042,6 +1046,7 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
     ),
   );
   route('GET', '/products', async () => ({ data: [], next_cursor: null }));
+  registerPhase({ route, pool, config, idempotent, validate });
   registerRealtime({ route, pool, config, idempotent, validate });
   registerInspirationRoutes({ route, pool, config, idempotent, validate });
   route('POST', '/garment-extraction-tasks', async () =>
@@ -1052,6 +1057,21 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
   );
   app.decorate('media', media);
   return app;
+}
+async function validateSlots(db, slots, owner) {
+  await validateReferences(db, slots, owner);
+  const ids = Object.values(slots)
+    .filter((s) => s?.source === 'wardrobe')
+    .map((s) => s.ref_id);
+  if (
+    ids.length &&
+    (await one(
+      db,
+      "SELECT id FROM garments WHERE owner_id=$1 AND id=ANY($2::uuid[]) AND availability<>'available' FOR SHARE",
+      [owner, ids],
+    ))
+  )
+    fail(422, 'garment_unavailable', '衣物不可用');
 }
 async function draftSnapshot(db, owner, body) {
   const d = await owned(db, 'outfit_drafts', body.draft_id, owner);

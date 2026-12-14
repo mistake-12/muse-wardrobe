@@ -54,10 +54,10 @@ export async function loadStyleSkill() {
         "Skill file too large or contains a credential-like value",
       );
   }
-  return { name, files, fingerprint: fingerprint(files) };
+  return pack(name, files);
 }
 export function skillForm(pkg, create = false) {
-  assertResource(pkg.name, resourceNames().skill);
+  checkPackage(pkg);
   const body = new FormData();
   for (const f of pkg.files)
     body.append(
@@ -72,6 +72,7 @@ export function skillForm(pkg, create = false) {
       JSON.stringify({ muse_app: "muse-mobile", muse_skill: pkg.name }),
     );
   }
+  forms.set(body, { name: pkg.name, files: body.getAll("files") });
   return body;
 }
 export function archiveMatches(bytes, pkg) {
@@ -110,20 +111,24 @@ function allowPath(client, path, body) {
     throw new Error("arch-a unverified Qoder target");
   if (body === undefined) return;
   if (kind === "skills") {
+    const form = forms.get(body);
     if (
-      !(body instanceof FormData) ||
-      !body.getAll("files").length ||
-      body
-        .getAll("files")
-        .some((f) => !paths.some((p) => f.name === names.skill + "/" + p)) ||
-      (!id && body.get("display_title") !== names.skill)
+      !form ||
+      (id && skillOwners.get(client)?.get(id) !== form.name) ||
+      (!id && body.get("display_title") !== form.name) ||
+      body.getAll("files").length !== form.files.length ||
+      body.getAll("files").some((f, i) => f !== form.files[i])
     )
       throw new Error("arch-a invalid Skill upload");
   } else if (kind === "agents") {
     if (!id || body.name !== undefined) assertResource(body.name, names.agent);
     if (
-      body.skills?.length !== 1 ||
-      !inventory.has("skills/" + body.skills[0].skill_id)
+      !Array.isArray(body.skills) ||
+      ![1, 9].includes(body.skills.length) ||
+      body.skills.some(
+        (b) =>
+          !inventory.has("skills/" + b.skill_id) || !/^\d+$/.test(b.version),
+      )
     )
       throw new Error("arch-a unverified Agent Skill");
   } else if (kind === "environments" && !id)
@@ -133,6 +138,7 @@ function allowPath(client, path, body) {
 export class PublishClient {
   constructor(token, fetchImpl = globalThis.fetch) {
     inventories.set(this, new Set());
+    skillOwners.set(this, new Map());
     this.token = token;
     this.fetch = fetchImpl;
   }
@@ -204,7 +210,8 @@ export class PublishClient {
       if (kind === "skills") {
         skillId(row.id);
         if (row.name !== undefined)
-          assertResource(row.name, resourceNames().skill);
+          assertResource(row.name, forms.get(body).name);
+        skillOwners.get(this).set(row.id, forms.get(body).name);
       } else checkResource(kind, row, body.name);
       inventories.get(this).add(kind + "/" + row.id);
     }
@@ -251,7 +258,7 @@ export async function publishStyleSkill({
   persist,
   configuredId,
 }) {
-  assertResource(pkg.name, resourceNames().skill);
+  checkPackage(pkg);
   const state = journal.skill;
   if (state?.status === "dispatching" && state.fingerprint !== pkg.fingerprint)
     throw new Error(
@@ -386,7 +393,7 @@ export async function selectResource(client, kind, name, id) {
   const expected = {
     agents: resourceNames().agent,
     environments: resourceNames().environment,
-    skills: resourceNames().skill,
+    skills: allowedNames().includes(name) ? name : resourceNames().skill,
   };
   assertResource(name, expected[kind]);
   const list = await client.list(
@@ -404,7 +411,10 @@ export async function selectResource(client, kind, name, id) {
   if (!matches.length) return null;
   const item = checkResource(kind, matches[0], name, id);
   inventories.get(client)?.add(kind + "/" + item.id);
-  if (kind === "skills") return item;
+  if (kind === "skills") {
+    skillOwners.get(client)?.set(item.id, name);
+    return item;
+  }
   const result = await client.request("/" + kind + "/" + item.id);
   return checkResource(kind, result.data ?? result, name, item.id);
 }
@@ -468,4 +478,171 @@ export async function verifyBindings(
     agent.skills[0].version !== env.QODER_STYLE_SKILL_VERSION
   )
     throw new Error("arch-a Qoder version mismatch");
+}
+
+import { checkSkillTools } from "./tool-registry.mjs";
+const logicalSkills =
+  "fashion-discovery outfit-composition personal-stylist proactive-stylist shopping-advisor size-consultant style-intelligence trend-research virtual-tryon".split(
+    " ",
+  );
+const allowedNames = () => [
+  resourceNames().skill,
+  ...[...logicalSkills, "router"].map((n) => "muse-arch-a-" + n),
+];
+const forms = new WeakMap(),
+  skillOwners = new WeakMap(),
+  verified = new Map();
+function checkPackage(pkg) {
+  if (
+    !allowedNames().includes(pkg.name) ||
+    pkg.fingerprint !== fingerprint(pkg.files) ||
+    verified.get(pkg.name) !== pkg.fingerprint
+  )
+    throw Error("arch-a unverified Skill package");
+}
+function pack(name, files) {
+  if (
+    new Set(files.map((f) => f.path)).size !== files.length ||
+    !files[0].bytes.toString().startsWith("---\nname: " + name + "\n")
+  )
+    throw Error("Invalid Skill tree");
+  for (const f of files)
+    if (
+      f.bytes.length > 256000 ||
+      /\b(?:ei|sk|pat|sat)[-_][A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9_.-]{12,}|(?:password|api[_-]?key|token)\s*[:=]\s*["']?[\w-]{12,}/i.test(
+        f.bytes.toString(),
+      )
+    )
+      throw Error("Unsafe Skill content");
+  const pkg = { name, files, fingerprint: fingerprint(files) };
+  verified.set(name, pkg.fingerprint);
+  return pkg;
+}
+export async function archPackages(mode = "single") {
+  const packages = [];
+  for (const key of logicalSkills) {
+    const base = new URL("./skills-a/" + key + "/", import.meta.url),
+      name = "muse-arch-a-" + key;
+    const m = JSON.parse(
+      await readFile(new URL("manifest.json", base), "utf8"),
+    );
+    const files = [];
+    for (const entry of m.uploadFiles ?? m.uploadAllowlist) {
+      const path = entry.path ?? entry;
+      if (!/^(SKILL|references\/[a-z0-9-]+)\.md$/.test(path))
+        throw Error("Invalid allowlist");
+      const url = new URL(path, base);
+      if (
+        !(await lstat(url)).isFile() ||
+        (await lstat(base)).isSymbolicLink() ||
+        (await lstat(new URL(".", url))).isSymbolicLink()
+      )
+        throw Error("Invalid file");
+      const source = normalize(await readFile(url));
+      const expected =
+        entry.sha256 ?? m.readFiles?.find((x) => x.path === path)?.sha256;
+      if (!expected || hash(source) !== expected)
+        throw Error("Manifest hash mismatch " + key + "/" + path);
+      const text = source.toString();
+      checkSkillTools(m, text);
+      files.push({
+        path: name + "/" + path,
+        bytes: Buffer.from(
+          text.replace("name: " + key + "\n", "name: " + name + "\n"),
+        ),
+      });
+    }
+    packages.push(pack(name, files));
+  }
+  if (mode === "multi") return packages;
+  if (mode !== "single") throw Error("Unknown routing mode");
+  const name = "muse-arch-a-router";
+  const index = [
+    "---",
+    "name: " + name,
+    "description: MUSE 搭配、选购、发现、试穿与个人风格服务",
+    "---",
+    "按本轮目标仅读取匹配的入口及必要参考。未声明的工具不可用，禁止绕行。",
+  ];
+  const refs = [];
+  for (const pkg of packages) {
+    const key = pkg.name.slice("muse-arch-a-".length);
+    index.push(
+      "- [ " +
+        key +
+        " ](references/" +
+        key +
+        "/SKILL.md) " +
+        pkg.files[0].bytes.toString().match(/^description: (.+)/m)?.[1],
+    );
+    for (const f of pkg.files)
+      refs.push({
+        path: f.path.replace(pkg.name + "/", name + "/references/" + key + "/"),
+        bytes: f.bytes,
+      });
+  }
+  return [
+    pack(name, [
+      { path: name + "/SKILL.md", bytes: Buffer.from(index.join("\n") + "\n") },
+      ...refs,
+    ]),
+  ];
+}
+
+// Only return an activatable group after every immutable archive has passed readback.
+// Callers persist the entire journal; an interrupted group never changes the active pointer.
+export async function publishArchGroup({
+  client,
+  mode = "single",
+  journal,
+  persist,
+}) {
+  const packages = await archPackages(mode);
+  const bindings = [];
+  journal.archPackages ??= {};
+  for (const pkg of packages) {
+    const part = (journal.archPackages[pkg.name] ??= {});
+    const binding = await publishStyleSkill({
+      client,
+      pkg,
+      journal: part,
+      persist: () => persist(journal),
+    });
+    bindings.push({ ...binding, name: pkg.name, fingerprint: pkg.fingerprint });
+  }
+  const release = { mode, bindings };
+  journal.previousRelease = journal.activeRelease;
+  journal.activeRelease = release;
+  await persist(journal);
+  return structuredClone(release);
+}
+export async function verifyArchRelease(client, release) {
+  const names = release.mode === "multi" ? logicalSkills : ["router"];
+  if (
+    !["single", "multi"].includes(release.mode) ||
+    release.bindings.length !== names.length
+  )
+    throw Error("Incomplete Skill release");
+  for (const [i, b] of release.bindings.entries()) {
+    assertResource(b.name, "muse-arch-a-" + names[i]);
+    await selectResource(client, "skills", b.name, skillId(b.skill_id));
+    const path = "/skills/" + b.skill_id + "/versions/" + version(b.version);
+    const meta = await client.request(path);
+    if (
+      meta.name !== b.name ||
+      meta.directory !== b.name ||
+      meta.version !== b.version ||
+      meta.skill_id !== b.skill_id ||
+      !archiveMatches(
+        await client.request(path + "/content", undefined, true),
+        b,
+      )
+    )
+      throw Error("Skill snapshot mismatch");
+  }
+  return release.bindings.map(({ skill_id, version }) => ({
+    type: "custom",
+    skill_id,
+    version,
+  }));
 }

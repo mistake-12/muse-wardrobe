@@ -1,3 +1,4 @@
+import { PhaseWorkspace } from './api/PhaseWorkspace';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@lenso/ui/button';
 import {
@@ -103,7 +104,29 @@ const localWrite = (key: string, value: unknown) => {
 const today = () => new Date().toLocaleDateString('en-CA');
 const isSame = (a: Draft, b: Draft) => draftContent(a) === draftContent(b);
 
-export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
+export default function LiveApp(props: Props) {
+  const [classic, setClassic] = useState(false);
+  if (props.capabilities.phase1 && !classic)
+    return (
+      <PhaseWorkspace
+        api={props.api}
+        me={props.me}
+        allowSample={!!props.capabilities.sample_looks}
+        onClassic={() => setClassic(true)}
+      />
+    );
+  return (
+    <>
+      <ClassicLiveApp {...props} />
+      {props.capabilities.phase1 && (
+        <button className="live-demo-switch" onClick={() => setClassic(false)}>
+          返回 MUSE-A
+        </button>
+      )}
+    </>
+  );
+}
+function ClassicLiveApp({ api, me, capabilities, onDemo }: Props) {
   const prefix = `muse-live:${me.id}`;
   const [page, setPage] = useState<Page>(() => {
       const value =

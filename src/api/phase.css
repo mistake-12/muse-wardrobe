@@ -1,0 +1,82 @@
+.wn-shell:has(.phase-page) {
+  height: 100dvh;
+  overflow: hidden;
+}
+.wn-shell:has(.phase-page) .wn-stage {
+  min-height: 0;
+}
+.phase-page {
+  margin: auto;
+  max-width: 880px;
+  overflow-wrap: anywhere;
+  padding-block: 12px;
+}
+.phase-page h1 {
+  font: 500 36px var(--wn-serif);
+  margin: 4px 0 16px;
+}
+.phase-page article {
+  margin: 24px auto;
+}
+.phase-question {
+  width: fit-content;
+  margin-left: auto;
+  border-radius: 20px 20px 4px 20px;
+  padding: 12px 18px;
+  background: #752c40;
+  color: white;
+}
+.phase-page footer {
+  background: var(--wn-canvas);
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  padding: 8px 0;
+}
+.phase-row,
+.phase-page form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: auto;
+  padding: 5px 0;
+}
+.phase-row button,
+.phase-page form button,
+.phase-page > button,
+.phase-page [role='status'] button {
+  white-space: nowrap;
+  min-height: 44px;
+  background: white;
+  border-radius: 22px;
+  border: 1px solid var(--wn-line-strong);
+  padding: 10px 15px;
+  color: var(--wn-ink);
+  cursor: pointer;
+}
+.phase-page form input {
+  border: 1px solid var(--wn-line-strong);
+  border-radius: 24px;
+  min-width: 0;
+  flex: 1;
+  padding: 13px;
+  font: inherit;
+  background: white;
+}
+.phase-page form button,
+.phase-row button[aria-pressed='true'] {
+  background: var(--wn-accent);
+  color: white;
+}
+.phase-page button:disabled {
+  opacity: 0.55;
+}
+@media (min-width: 820px) {
+  .phase-page .dc-reply-stream:has(.dc-card + .dc-card) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .phase-page .dc-reply-stream > :not(.dc-card) {
+    grid-column: 1/-1;
+  }
+}

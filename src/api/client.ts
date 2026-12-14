@@ -102,6 +102,8 @@ export type Task = {
   question?: string | null;
 };
 export type Capabilities = {
+  phase1?: boolean;
+  sample_looks?: boolean;
   mode: 'demo' | 'live';
   ai_styling: boolean;
   image_tryon: boolean;

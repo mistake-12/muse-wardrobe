@@ -1,3 +1,10 @@
+import { removeCommunityAccess } from "../../packages/community-a/service.mjs";
+import { phaseRoute, routeTool } from "../../packages/qoder/tool-registry.mjs";
+import {
+  executeLook,
+  catalog,
+  putSnapshot,
+} from "../../packages/looks/store.mjs";
 import { redactEvent, redactText } from "../../packages/domain/redact.mjs";
 import { randomUUID } from "node:crypto";
 import {
@@ -508,6 +515,19 @@ export class Worker {
               });
               return;
             }
+            const lookResult = await one(
+              this.pool,
+              "SELECT result FROM tool_calls WHERE session_id=$1 AND is_error=false AND state='returned' AND result->>'status'='ok' AND result ? 'refs' ORDER BY saved_at DESC LIMIT 1",
+              [session.qoder_session_id],
+            );
+            if (lookResult) {
+              await this.update(
+                task,
+                { status: "succeeded", stage: null, result: lookResult.result },
+                "look.ready",
+              );
+              return;
+            }
             const discovery = await one(
               this.pool,
               "SELECT result FROM tool_calls WHERE session_id=$1 AND is_error=false AND state='returned' AND name IN ('get_style_definition','search_inspirations','read_inspiration_note','search_products') ORDER BY (result->>'kind' IN ('inspiration_result','product_search_result')) DESC LIMIT 1",
@@ -636,7 +656,29 @@ export class Worker {
         try {
           if (current.cancel_requested_at)
             throw new AppError(409, "cancelled", "任务已取消");
-          if (inspirationToolNames.has(call.name)) {
+          const prompt = task.input_snapshot.message ?? "";
+          const plan = phaseRoute(prompt);
+          const route = routeTool(
+            call.name,
+            ["consult", "hold", "restricted"].includes(plan.intent)
+              ? plan.tools
+              : undefined,
+          );
+          if (route === "looks") {
+            const ctx = await catalog(db, task.owner_id);
+            for (const [slot, ref] of Object.entries(
+              task.input_snapshot.draft?.slots ?? {},
+            )) {
+              if (
+                ref?.locked &&
+                call.name === "compose_look" &&
+                (!call.input.lockedSlots?.includes(slot) ||
+                  call.input.slots?.[slot]?.garmentId !== ref.ref_id)
+              )
+                throw new Error("locked_item_changed");
+            }
+            result = await executeLook(db, ctx, call.name, call.input);
+          } else if (route === "source") {
             const prepared = await prepareInspirationTool(
               db,
               task,
@@ -647,12 +689,53 @@ export class Worker {
             );
             if (prepared.pending) return { pending: true };
             result = prepared.result;
+            if (
+              call.name === "search_products" &&
+              result.kind === "product_search_result"
+            ) {
+              for (const p of result.data) {
+                if (
+                  p.source !== "taobao" ||
+                  p.price_basis !== "page" ||
+                  p.currency !== "CNY" ||
+                  typeof p.price !== "number" ||
+                  p.price < 0 ||
+                  !Number.isSafeInteger(Math.round(p.price * 100))
+                )
+                  continue;
+                const category =
+                  p.category ??
+                  (/夹克|外套|大衣/.test(p.title) ? "coat" : null);
+                if (!CATEGORIES.includes(category)) continue;
+                p.snapshotId = randomUUID();
+                await putSnapshot(db, task.owner_id, {
+                  id: p.snapshotId,
+                  itemId: String(p.id),
+                  name: p.title,
+                  category,
+                  currency: p.currency,
+                  priceMinor: Math.round(p.price * 100),
+                  priceBasis: "page",
+                  sourceRef: p.url,
+                  fetchedAt: result.fetched_at,
+                  p4pLabel: p.p4pLabel,
+                });
+              }
+            }
           } else
             result = await executeReadOnlyTool(
               call,
               { userId: task.owner_id, taskId: task.id },
               garmentRepository(db),
             );
+          if (call.name === "read_wardrobe") {
+            const ctx = await catalog(db, task.owner_id);
+            result.garments = result.garments.map((g) => ({
+              ...g,
+              revision: ctx.garments.get(g.id)?.revision,
+              availability: ctx.garments.get(g.id)?.availability,
+            }));
+          }
           if (call.name === "propose_outfit") {
             const d = await one(
               db,
@@ -667,6 +750,8 @@ export class Worker {
             );
             const slots = {};
             for (const g of garments) {
+              if (g.availability !== "available")
+                throw new Error("garment_unavailable");
               if (slots[g.category]) throw new Error("duplicate_category");
               await validAsset(db, g.image_asset_id, task.owner_id, "garment");
               slots[g.category] = {
@@ -712,7 +797,7 @@ export class Worker {
         }
         return one(
           db,
-          "INSERT INTO tool_calls(session_id,call_event_id,owner_id,name,input,result,is_error,state,lease_token) VALUES($1,$2,$3,$4,$5,$6,$7,'return_pending',$8) ON CONFLICT(session_id,call_event_id) DO UPDATE SET result=EXCLUDED.result,is_error=EXCLUDED.is_error,state='return_pending',lease_token=EXCLUDED.lease_token RETURNING *",
+          "INSERT INTO tool_calls(session_id,call_event_id,owner_id,name,input,result,is_error,state,lease_token) VALUES($1,$2,$3,$4,$5,$6,$7,'return_pending',$8) ON CONFLICT(session_id,call_event_id) DO UPDATE SET result=EXCLUDED.result,saved_at=clock_timestamp(),is_error=EXCLUDED.is_error,state='return_pending',lease_token=EXCLUDED.lease_token RETURNING *",
           [
             session.qoder_session_id,
             call.id,
@@ -961,6 +1046,22 @@ export class Worker {
         "UPDATE media_assets SET status='deleted',sha256=NULL,upload_sha256=NULL WHERE owner_id=$1",
         [task.owner_id],
       );
+      for (const table of [
+        "a_turn_inputs",
+        "turn_replies",
+        "a_conversations",
+        "a_plans",
+        "realtime_mock_sessions",
+        "look_versions",
+        "a_snapshots",
+        "a_documents",
+        "a_ledger",
+      ]) {
+        await db.query("DELETE FROM " + table + " WHERE owner_id=$1", [
+          task.owner_id,
+        ]);
+      }
+      await removeCommunityAccess(db, task.owner_id);
       await db.query("DELETE FROM garments WHERE owner_id=$1", [task.owner_id]);
       await db.query(
         "UPDATE outfit_drafts SET slots='{}',canvas_layout='{}' WHERE owner_id=$1",

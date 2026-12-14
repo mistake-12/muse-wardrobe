@@ -1,3 +1,4 @@
+import { declarations } from './tool-registry.mjs';
 import { redactEvent, redactText } from '../domain/redact.mjs';
 // Public buffered Qoder events only. Never expose raw envelopes or memory reads.
 const fields = {
@@ -11,14 +12,7 @@ const fields = {
   'session.status_idle': ['stop_reason'],
   'session.status_terminated': [],
 };
-const businessTools = new Set([
-  'read_wardrobe',
-  'propose_outfit',
-  'get_style_definition',
-  'search_inspirations',
-  'read_inspiration_note',
-  'search_products',
-]);
+const businessTools = new Set(declarations().map((t) => t.name));
 const privateKey =
   /(?:authorization|credential|password|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|cookie|environment|thinking|reasoning)/i;
 const redact = (text) =>

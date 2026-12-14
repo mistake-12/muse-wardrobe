@@ -17,6 +17,37 @@ CREATE TABLE IF NOT EXISTS garments (
  id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id), name text NOT NULL, category text NOT NULL CHECK(category IN ('coat','top','bottom','shoes','bag')), color text, material text, garment_kind text, image_asset_id uuid NOT NULL REFERENCES media_assets(id), measurements jsonb NOT NULL DEFAULT '{}', source text NOT NULL, revision integer NOT NULL DEFAULT 0, deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS garments_owner_idx ON garments(owner_id,id) WHERE deleted_at IS NULL;
+ALTER TABLE garments ADD COLUMN IF NOT EXISTS availability text NOT NULL DEFAULT 'available'
+ CHECK(availability IN ('available','laundry','loaned','resale','unavailable'));
+
+-- Phase 1. I0 creates look_versions and turn_replies in the same migration.
+CREATE TABLE IF NOT EXISTS a_conversations (
+ id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id), sample boolean NOT NULL,
+ context jsonb NOT NULL DEFAULT '{}', seq integer NOT NULL DEFAULT 0,
+ UNIQUE(owner_id,sample), UNIQUE(owner_id,id)
+);
+CREATE TABLE IF NOT EXISTS a_snapshots (
+ owner_id uuid NOT NULL REFERENCES users(id), id text NOT NULL, data jsonb NOT NULL,
+ PRIMARY KEY(owner_id,id)
+);
+CREATE TABLE IF NOT EXISTS a_turn_inputs (
+ owner_id uuid NOT NULL, conversation_id uuid NOT NULL, turn_id uuid NOT NULL,
+ prompt text NOT NULL, visual_index_map jsonb NOT NULL, PRIMARY KEY(owner_id,turn_id),
+ FOREIGN KEY(owner_id,conversation_id) REFERENCES a_conversations(owner_id,id)
+);
+CREATE TABLE IF NOT EXISTS a_plans (
+ owner_id uuid NOT NULL REFERENCES users(id), day date NOT NULL, version_id uuid NOT NULL, sample boolean NOT NULL,
+ PRIMARY KEY(owner_id,day,sample)
+);
+CREATE TABLE IF NOT EXISTS a_documents (
+ kind text NOT NULL, id uuid NOT NULL, owner_id uuid NOT NULL REFERENCES users(id),
+ data jsonb NOT NULL, PRIMARY KEY(kind,id)
+);
+CREATE TABLE IF NOT EXISTS a_ledger (
+ id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id), kind text NOT NULL,
+ ref uuid NOT NULL, amount_minor integer NOT NULL DEFAULT 0, units integer NOT NULL DEFAULT 0,
+ occurred_at timestamptz NOT NULL DEFAULT now(), UNIQUE(owner_id,kind,ref)
+);
 CREATE TABLE IF NOT EXISTS outfit_drafts (
  id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id), scene text NOT NULL CHECK(scene IN ('daily','weekend','meeting')), revision integer NOT NULL DEFAULT 0, slots jsonb NOT NULL DEFAULT '{}', canvas_layout jsonb NOT NULL DEFAULT '{}', updated_at timestamptz NOT NULL DEFAULT now(), UNIQUE(owner_id,scene)
 );
@@ -41,6 +72,7 @@ CREATE TABLE IF NOT EXISTS memory_bindings (owner_id uuid PRIMARY KEY REFERENCES
 CREATE TABLE IF NOT EXISTS memory_sync_jobs (id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id), resource_key text NOT NULL, generation integer NOT NULL, state text NOT NULL DEFAULT 'queued', error jsonb, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(owner_id,resource_key,generation));
 CREATE TABLE IF NOT EXISTS dream_jobs (id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id), input_store_id text NOT NULL, input_generation integer NOT NULL, feedback_watermark bigint NOT NULL, session_ids jsonb NOT NULL, provider_id text, status text NOT NULL DEFAULT 'queued', output_store_id text, error jsonb, created_at timestamptz NOT NULL DEFAULT now());
 ALTER TABLE garments ADD COLUMN IF NOT EXISTS garment_kind text;
+ALTER TABLE tool_calls ADD COLUMN IF NOT EXISTS saved_at timestamptz NOT NULL DEFAULT clock_timestamp();
 ALTER TABLE tool_calls ADD COLUMN IF NOT EXISTS source_task_id uuid REFERENCES tasks(id);
 
 CREATE TABLE IF NOT EXISTS inspiration_cache (
