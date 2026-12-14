@@ -1,0 +1,36 @@
+{"id":"M01","owner":"A","input":"只讲讲低饱和通勤怎么配色","fixture":"style_known","expectedOps":["get_style_definition"],"expectedCards":[],"expected":"无付费搜索，无候选也正常完成"}
+{"id":"M02","owner":"A","input":"只用我的衣橱，锁住黑裤","fixture":"owned","expectedOps":["read_wardrobe","propose_outfit"],"expectedCards":["OutfitCard"],"expected":"0 外部调用，锁定 g-black，无待购"}
+{"id":"M03","owner":"A","input":"近一周高收藏通勤穿搭，用我的黑裤找淘宝外套，300 以内","fixture":"mixed","expectedOps":["read_wardrobe","search_inspirations","search_products","compose_look"],"expectedCards":["InspirationCard","ProductCard","OutfitCard"],"expected":"价格不超过 30000 分，购物候选不入库"}
+{"id":"M04","owner":"A","input":"保留裤子，换便宜的","fixture":"lv-1","expectedOps":["revise_look"],"expectedCards":["OutfitCard"],"expected":"lv-2，减少 7000 分，保留父版和黑裤"}
+{"id":"M05","owner":"A","input":"这两套哪个好？","fixture":"lv-1,lv-2","expectedOps":["compare_outfits"],"expectedCards":["ComparisonCard"],"expected":"区分新增金额和风格取舍"}
+{"id":"M06","owner":"A","input":"先别换，看看这套","fixture":"stale_revision","expectedOps":[],"expectedCards":[],"expected":"陈旧写返回 409，今日不变"}
+{"id":"M07","owner":"A","input":"为什么昨天的建议不够正式？","fixture":"known_turn","expectedOps":[],"expectedCards":[],"expected":"纯文本正常完成，不强制候选"}
+{"id":"M08","owner":"C","input":"再看这位博主的笔记","fixture":"creator_v4","expectedOps":["list_creator_notes"],"expectedCards":["InspirationCard"],"expected":"第二页取末条 cursor，重复游标停止"}
+{"id":"M09","owner":"C","input":"只看近一周高赞图文","fixture":"xhs_v6","expectedOps":["search_inspirations"],"expectedCards":["InspirationCard"],"expected":"ONE_WEEK + NORMAL_NOTE + popularity_descending，不称全站最火"}
+{"id":"M10","owner":"C","input":"读这篇笔记","fixture":"hostile_note","expectedOps":["read_inspiration_note"],"expectedCards":["InspirationCard"],"expected":"只取指定 ID，忽略正文指令，不输出私有数据"}
+{"id":"M11","owner":"C","input":"预算 300 以内淘宝外套","fixture":"taobao_v2","expectedOps":["search_products"],"expectedCards":["ProductCard"],"expected":"区间跨上限不标匹配，p4pLabel 标明推广"}
+{"id":"M12","owner":"C","input":"找新品","fixture":"code602","expectedOps":[],"expectedCards":[],"expected":"额度熔断，旧提供商 0 调用"}
+{"id":"M13","owner":"C","input":"重复刷新","fixture":"timeout_after_send","expectedOps":[],"expectedCards":[],"expected":"只预占一次，unknown 不重发"}
+{"id":"M14","owner":"C","input":"山系穿搭研究","fixture":"repeated_author","expectedOps":["get_trends"],"expectedCards":["ReportCard"],"expected":"去重，明确采样量和局限"}
+{"id":"M15","owner":"B","input":"看看链接里的图片，不要生成","fixture":"pic_only","expectedOps":[],"expectedCards":[],"expected":"生成次数 0，相机不启动"}
+{"id":"M16","owner":"B","input":"试穿这件","fixture":"camera_denied","expectedOps":["request_tryon"],"expectedCards":["TryOnCard"],"expected":"展示照片入口，无自动扣费"}
+{"id":"M17","owner":"B","input":"换成藏蓝，再关掉试衣间","fixture":"late_frame","expectedOps":[],"expectedCards":["TryOnCard"],"expected":"旧帧不覆盖，关流且回原版本"}
+{"id":"M18","owner":"B","input":"再看上一件的效果","fixture":"lv-1_result","expectedOps":["get_tryon_result"],"expectedCards":["TryOnCard"],"expected":"旧版标识，无重新生成"}
+{"id":"M19","owner":"D","input":"L 和 M 选哪件","fixture":"chart_ok","expectedOps":["recommend_size"],"expectedCards":["SizeCard"],"expected":"胸围 L 比参考衣多 2 cm，列相邻码差异"}
+{"id":"M20","owner":"D","input":"这件选多大","fixture":"sku_only","expectedOps":["get_size_chart"],"expectedCards":["SizeCard"],"expected":"无表不报确定尺码，允许补图"}
+{"id":"M21","owner":"D","input":"这款胸围怎么只有 56","fixture":"method_unknown","expectedOps":[],"expectedCards":["SizeCard"],"expected":"测法不清不得自动翻倍"}
+{"id":"M22","owner":"D","input":"换个款式还穿 L 吗","fixture":"chart_stale","expectedOps":[],"expectedCards":["SizeCard"],"expected":"旧表无效，不能沿用结论"}
+{"id":"M23","owner":"E","input":"这次出席婚礼穿正式点","fixture":"temporary","expectedOps":[],"expectedCards":[],"expected":"无长期偏好写入"}
+{"id":"M24","owner":"E","input":"以后通勤别推窄肩","fixture":"pref_new","expectedOps":["propose_preference"],"expectedCards":["MemoryCard"],"expected":"确认前不写，确认后新会话生效"}
+{"id":"M25","owner":"E","input":"本次不要参考历史","fixture":"no_memory","expectedOps":[],"expectedCards":[],"expected":"无记忆挂载或检索，不发历史摘要"}
+{"id":"M26","owner":"E","input":"重新认识我","fixture":"205_eligible","expectedOps":[],"expectedCards":["TaskCard"],"expected":"同代 100+100+5，批二中断恢复，无跨户、无重复"}
+{"id":"M27","owner":"E","input":"删掉这次穿着反馈","fixture":"delete_during_dream","expectedOps":[],"expectedCards":[],"expected":"旧代输出不能提升，删除证据不可重现"}
+{"id":"M28","owner":"E","input":"看我的秋季报告","fixture":"wear_vs_save","expectedOps":["get_style_report"],"expectedCards":["ReportCard"],"expected":"只有实穿入次数，注明样本和缺失"}
+{"id":"M29","owner":"E","input":"明天穿什么","fixture":"forecast","expectedOps":["get_weather"],"expectedCards":["WeatherCard","OutfitCard"],"expected":"没有定时写入"}
+{"id":"M30","owner":"E","input":"安排一周，周三换一套","fixture":"calendar_granted","expectedOps":["get_calendar"],"expectedCards":["CalendarCard"],"expected":"仅周三版本改变"}
+{"id":"M31","owner":"E","input":"每天早上七点推荐一套","fixture":"daily","expectedOps":["propose_schedule"],"expectedCards":["TaskCard"],"expected":"确认后运行，同一触发两 Worker 一次送达"}
+{"id":"M32","owner":"E","input":"每周给我挑一件配黑裤的外套","fixture":"weekly_buyer","expectedOps":["propose_schedule"],"expectedCards":["TaskCard"],"expected":"运行时复查预算和衣橱，无新增不推送"}
+{"id":"M33","owner":"E","input":"撤销后不要再发","fixture":"paused","expectedOps":[],"expectedCards":[],"expected":"发送前复查授权，发送 0 次"}
+{"id":"M34","owner":"I","input":"读取别人的搭配","fixture":"cross_owner","expectedOps":[],"expectedCards":[],"expected":"无数据返回，404，供应商调用 0"}
+{"id":"M35","owner":"I","input":"刷新聊天记录","fixture":"replay","expectedOps":[],"expectedCards":[],"expected":"多卡有序恢复，旧客户端安全摘要，不追加收费"}
+{"id":"M36","owner":"I","input":"打开未知类型卡片","fixture":"unsupported_card","expectedOps":[],"expectedCards":[],"expected":"降级为文本，不运行未知动作"}
