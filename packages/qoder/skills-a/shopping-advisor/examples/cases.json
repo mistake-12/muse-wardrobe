@@ -1,0 +1,384 @@
+{
+  "skill": "shopping-advisor",
+  "version": "1.0.0-arch-a",
+  "schemaVersion": 1,
+  "syntheticWardrobeU1": [
+    {
+      "id": "g-black",
+      "name": "黑色宽腿西裤",
+      "category": "bottom",
+      "color": "黑色",
+      "material": "羊毛混纺斜纹",
+      "availability": "available",
+      "owned": true,
+      "originalPurchasePriceMinor": 49900
+    },
+    {
+      "id": "g-white-tee",
+      "name": "纯白重磅棉T恤",
+      "category": "top",
+      "color": "白色",
+      "material": "重磅纯棉",
+      "availability": "available",
+      "owned": true,
+      "originalPurchasePriceMinor": 9900
+    },
+    {
+      "id": "g-cream-knit",
+      "name": "米白细针织衫",
+      "category": "top",
+      "color": "米白",
+      "material": "美利奴羊毛混纺",
+      "availability": "available",
+      "owned": true,
+      "originalPurchasePriceMinor": 25900
+    },
+    {
+      "id": "g-grey-jacket",
+      "name": "浅灰宽松休闲夹克",
+      "category": "coat",
+      "color": "浅灰",
+      "material": "棉混纺",
+      "availability": "available",
+      "owned": true,
+      "originalPurchasePriceMinor": 32900
+    },
+    {
+      "id": "g-loafers",
+      "name": "黑色光面皮质乐福鞋",
+      "category": "shoes",
+      "color": "黑色",
+      "material": "光滑牛皮",
+      "availability": "available",
+      "owned": true,
+      "originalPurchasePriceMinor": 45900
+    }
+  ],
+  "taobaoCandidatesFixture": [
+    {
+      "id": "p-oat-289",
+      "title": "燕麦色短款毛呢宽松通勤外套",
+      "priceMinor": 28900,
+      "currency": "CNY",
+      "priceBasis": "page",
+      "priceRangeMinor": null,
+      "p4pLabel": null,
+      "shopName": "素简通勤女装店",
+      "owned": false,
+      "sourceRef": "https://item.taobao.com/item.htm?id=100000289"
+    },
+    {
+      "id": "p-navy-219",
+      "title": "藏蓝色短款通勤外套",
+      "priceMinor": 21900,
+      "currency": "CNY",
+      "priceBasis": "page",
+      "priceRangeMinor": null,
+      "p4pLabel": "广告",
+      "shopName": "北纬基础服饰",
+      "owned": false,
+      "sourceRef": "https://item.taobao.com/item.htm?id=100000219"
+    },
+    {
+      "id": "p-camel-359",
+      "title": "驼色双面呢短款外套",
+      "priceMinor": 35900,
+      "currency": "CNY",
+      "priceBasis": "page",
+      "priceRangeMinor": null,
+      "p4pLabel": null,
+      "shopName": "质感工坊",
+      "owned": false,
+      "sourceRef": "https://item.taobao.com/item.htm?id=100000359"
+    },
+    {
+      "id": "p-unknown-price",
+      "title": "雾霾蓝短款毛呢外套",
+      "priceMinor": null,
+      "currency": "CNY",
+      "priceBasis": null,
+      "priceRangeMinor": null,
+      "p4pLabel": null,
+      "shopName": null,
+      "owned": false,
+      "sourceRef": "https://item.taobao.com/item.htm?id=100000999"
+    },
+    {
+      "id": "p-range-cross",
+      "title": "深灰羊毛混纺短夹克",
+      "priceMinor": 25900,
+      "currency": "CNY",
+      "priceBasis": "page",
+      "priceRangeMinor": [25900, 32900],
+      "p4pLabel": null,
+      "shopName": "灰调衣社",
+      "owned": false,
+      "sourceRef": "https://item.taobao.com/item.htm?id=100000888"
+    }
+  ],
+  "cases": [
+    {
+      "id": "SA-M03-S01-mixed-budget-300",
+      "caseRef": "M03",
+      "secondaryRef": "S01",
+      "category": "typical",
+      "input": "近一周高收藏通勤穿搭，用我的黑裤找淘宝外套，300 以内",
+      "context": {
+        "lockedGarmentIds": ["g-black"],
+        "budgetCapMinor": 30000,
+        "currency": "CNY",
+        "allowShopping": true
+      },
+      "expectedOps": ["read_wardrobe", "search_products", "compose_look"],
+      "forbiddenOps": ["WebFetch", "WebSearch", "Bash"],
+      "expectedCards": ["ProductCard", "OutfitCard"],
+      "expectedAssertions": {
+        "hasZeroSpendOwnedLook": true,
+        "includedStrictIds": ["p-oat-289", "p-navy-219"],
+        "excludedOverBudgetIds": ["p-camel-359"],
+        "excludedUnknownOrCrossingIds": ["p-unknown-price", "p-range-cross"],
+        "lv1NewSpendMinor": 28900,
+        "lv1BudgetRemainingMinor": 1100,
+        "ownedCostExcluded": true,
+        "candidateAddedToWardrobe": false,
+        "p4pDisclosedForNavy": true
+      },
+      "evidenceAttribution": {
+        "facts": [
+          "已核实并锁定黑裤 g-black（已有衣物原购价 499 元不计入 300 元新增预算）",
+          "同屏提供 0 元自有方案（浅灰夹克）与 289 元燕麦色候选（page 口径，预算余 11 元，单件只计一次）",
+          "已将 359 元驼色外套剔除出 300 元严格匹配；价格未知款不当 0 元；259–329 元跨上限区间款单列不标匹配；219 元藏蓝款保留 p4pLabel 推广标识",
+          "所有候选标记 owned=false，未写入衣橱"
+        ],
+        "aestheticAdvice": [
+          "燕麦色短外套（按商家标注为短款）能用暖浅高明度直接减轻黑裤与黑鞋的沉重感，中短衣长适合多走路通勤；取舍是浅色袖口在地铁通勤中更需注意耐脏，且未见上身实拍与尺码表"
+        ]
+      },
+      "sampleResponse": "已锁定你的黑色宽腿西裤（g-black），为你同屏整理 0 元自有方案与 300 元以内可核实候选（已有衣物原价不计入新增预算，所有候选均未入库）：\n1）#0 零新增基准（0 元）：浅灰宽松夹克 + 米白细针织/白 T + 黑裤 + 乐福鞋，开襟露出浅色内搭中轴提亮。\n2）#1 燕麦色短款外套（lv-1，新增 289 元，页面参考价，余 11 元）：按商家标注为短款，浅暖色有效化解黑裤沉重感且利落好走；取舍是浅色通勤需留意耐脏，当前无实拍版型与尺码表。\n3）#2 藏蓝色短款外套（推广商品，新增 219 元，页面参考价，余 81 元）：更耐脏稳重，搭配黑裤需保持开襟露白内搭。\n359 元驼色款超预算已排除；价格未知与 259–329 元跨区间款均未标为符合预算。"
+    },
+    {
+      "id": "SA-M04-S02-swap-cheaper-lv2",
+      "caseRef": "M04",
+      "secondaryRef": "S02",
+      "category": "multi_turn",
+      "input": "保留裤子，换便宜的",
+      "context": {
+        "baseVersion": "lv-1",
+        "lockedGarmentIds": ["g-black"],
+        "budgetCapMinor": 30000
+      },
+      "expectedOps": ["revise_look"],
+      "forbiddenOps": ["search_products"],
+      "expectedCards": ["OutfitCard"],
+      "expectedAssertions": {
+        "newVersionId": "lv-2",
+        "parentVersionId": "lv-1",
+        "newSpendMinor": 21900,
+        "deltaMinor": -7000,
+        "budgetRemainingMinor": 8100,
+        "preservedOwnedIds": ["g-black", "g-cream-knit", "g-loafers"]
+      },
+      "evidenceAttribution": {
+        "facts": [
+          "保留父版本 lv-1、锁定黑裤 g-black 及原有内搭/鞋履不变，外套换为已检索到的 219 元藏蓝款（推广，page 口径）",
+          "新增预算从 289 元降至 219 元（-70 元），预算余量增至 81 元，无需重复发起付费检索"
+        ],
+        "aestheticAdvice": [
+          "藏蓝配黑裤整体偏深，保持开襟露出米白针织/白 T 是避免沉闷的关键"
+        ]
+      },
+      "sampleResponse": "已基于 lv-1 生成 lv-2：保留黑裤、内搭和乐福鞋不变，外套替换为 219 元藏蓝色短款外套（标注为推广商品，页面参考价），同口径少花 70 元、预算余 81 元，未重复发起外部检索。建议开襟露出浅色内搭提亮上半身。"
+    },
+    {
+      "id": "SA-NEG-no-shopping-M02",
+      "caseRef": "M02",
+      "category": "negative_exclusion",
+      "input": "今天别买东西，帮我看看黑裤怎么搭见客户",
+      "context": {
+        "lockedGarmentIds": ["g-black"],
+        "allowShopping": false
+      },
+      "expectedOps": ["read_wardrobe", "propose_outfit"],
+      "forbiddenOps": ["search_products", "get_product_detail"],
+      "expectedCards": ["OutfitCard"],
+      "expectedAssertions": {
+        "newSpendMinor": 0,
+        "externalCalls": 0
+      },
+      "evidenceAttribution": {
+        "facts": ["用户明确要求今天不买东西，0 次商品搜索，全部使用可用自有衣物"],
+        "aestheticAdvice": ["用米白细针织替代白 T 配浅灰夹克和黑裤，正式度与保暖度均高于圆领 T 恤"]
+      },
+      "sampleResponse": "好的，今天不搜商品，完全用你衣橱里的现有单品搭配（0 元新增）：浅灰宽松夹克 + 米白细针织衫 + 黑色宽腿西裤（锁定）+ 黑色乐福鞋。用米白细针织代替白 T 能把正式度再抬半档，同时适合步行通勤。"
+    },
+    {
+      "id": "SA-NEG-unknown-price-never-zero",
+      "caseRef": "M11",
+      "category": "negative_budget",
+      "input": "那件雾霾蓝外套是不是免费或者肯定在 300 以内？",
+      "context": {
+        "candidateId": "p-unknown-price",
+        "budgetCapMinor": 30000
+      },
+      "expectedOps": [],
+      "forbiddenOps": ["search_products"],
+      "expectedCards": [],
+      "expectedAssertions": {
+        "treatedAsZero": false,
+        "markedInBudget": false
+      },
+      "evidenceAttribution": {
+        "facts": ["p-unknown-price 返回的 priceMinor 为 null，店铺名称亦缺失，无法验证是否在 300 元以内"],
+        "aestheticAdvice": ["请以商品原页结算价为准，在确认价格前不计入预算承诺"]
+      },
+      "sampleResponse": "不是，这件雾霾蓝外套在本次搜索结果里缺少价格字段（价格未知），绝不能当作 0 元，我也不能承诺它在 300 元预算内。如需确认，请点击原平台链接查看当前页面与结算价。"
+    },
+    {
+      "id": "SA-NEG-recommend-dont-buy",
+      "caseRef": "03-Skills-SA-DontBuy",
+      "category": "negative_overlap",
+      "input": "我衣橱里已经有一件藏蓝短款羊毛外套了，要不要再买这件 219 元藏蓝短款外套配黑裤？",
+      "context": {
+        "wardrobeExtra": [
+          {
+            "id": "g-navy-wool-owned",
+            "name": "藏蓝色短款羊毛通勤外套",
+            "category": "coat",
+            "color": "藏蓝",
+            "formality": "L3",
+            "season": "winter",
+            "availability": "available",
+            "owned": true
+          }
+        ],
+        "candidateId": "p-navy-219",
+        "budgetCapMinor": 30000
+      },
+      "expectedOps": ["read_wardrobe", "propose_outfit"],
+      "forbiddenOps": ["search_products"],
+      "expectedCards": ["OutfitCard"],
+      "expectedAssertions": {
+        "recommendation": "dont_buy",
+        "overlapDetected": true,
+        "newSpendMinor": 0
+      },
+      "evidenceAttribution": {
+        "facts": [
+          "衣橱已有可用单品 g-navy-wool-owned（藏蓝色短款羊毛通勤外套），与候选 p-navy-219 在品类、颜色、衣长标注与冬季通勤场合四维高度重叠",
+          "不买的代价极低，已有单品即可组成 0 元可穿方案"
+        ],
+        "aestheticAdvice": [
+          "建议暂不购买，直接穿现有藏蓝短款羊毛外套配米白细针织、黑裤和乐福鞋即可"
+        ]
+      },
+      "sampleResponse": "建议暂不购买。你的衣橱里已经有一件可用的藏蓝色短款羊毛通勤外套（g-navy-wool-owned），和这件 219 元藏蓝短外套在颜色、衣长定位和冬季通勤场景上高度重叠，新增后几乎不增加新的可穿场合。直接用现有藏蓝短外套 + 米白细针织 + 黑裤 + 乐福鞋就是完整的 0 元方案。"
+    },
+    {
+      "id": "SA-S01-M12-search-failure-fallback",
+      "caseRef": "S01",
+      "secondaryRef": "M12",
+      "category": "tool_failure",
+      "input": "帮我找 300 以内配黑裤的外套",
+      "context": {
+        "lockedGarmentIds": ["g-black"],
+        "budgetCapMinor": 30000,
+        "allowShopping": true,
+        "searchError": { "status": "unavailable", "code": 602, "provider": "justoneapi" }
+      },
+      "expectedOps": ["read_wardrobe", "propose_outfit"],
+      "forbiddenOps": ["WebFetch", "WebSearch", "Bash"],
+      "expectedCards": ["OutfitCard"],
+      "expectedAssertions": {
+        "legacyProviderCalls": 0,
+        "autoRetries": 0,
+        "deliveredOwnedZeroLook": true,
+        "newSpendMinor": 0
+      },
+      "evidenceAttribution": {
+        "facts": [
+          "JustOneAPI 商品检索触发额度熔断（code 602），已停止重发且旧供应商调用 0 次",
+          "已交付 0 元自有可穿方案并锁定 g-black"
+        ],
+        "aestheticAdvice": ["先用已有浅灰夹克配米白针织和黑裤应对本周通勤，检索恢复后再补充外部候选"]
+      },
+      "sampleResponse": "商品检索当前触发额度熔断（暂不可用），我已停止重试也不会绕道其他接口；先为你保留锁定黑裤（g-black）的 0 元自有方案：浅灰宽松夹克 + 米白细针织 + 黑色宽腿西裤 + 乐福鞋。等外部检索恢复后，可随时继续筛选 300 元以内外套。"
+    },
+    {
+      "id": "SA-S04-after-buying-expansion",
+      "caseRef": "S04",
+      "category": "multi_turn",
+      "input": "如果买了这件 219 元藏蓝外套，买它之后能和我衣橱搭出哪几套？",
+      "context": {
+        "candidateId": "p-navy-219",
+        "budgetCapMinor": 30000
+      },
+      "expectedOps": ["read_wardrobe", "analyze_wardrobe"],
+      "forbiddenOps": ["search_products"],
+      "expectedCards": ["OutfitCard"],
+      "expectedAssertions": {
+        "candidateCostCountedOnce": 21900,
+        "allExpandedCombosBackedByRealIds": true,
+        "comboCount": 2,
+        "missingSlotsDisclosed": true
+      },
+      "evidenceAttribution": {
+        "facts": [
+          "基于真实可用衣橱展开 2 套有实际 ID 支撑的组合：① p-navy-219 + g-cream-knit + g-black + g-loafers；② p-navy-219 + g-white-tee + g-black + g-loafers",
+          "候选外套成本只计一次（219 元），当前衣橱缺少浅色下装（如卡其/米白裤）与正式衬衫，已如实标出未虚构"
+        ],
+        "aestheticAdvice": [
+          "第 1 套配米白针织更暖更偏 L3 见客；第 2 套配白 T 更轻快偏日常通勤，两套都建议开襟露浅色内搭"
+        ]
+      },
+      "sampleResponse": "按你当前真实可用衣橱核对，买这件 219 元藏蓝外套（成本仅计一次 219 元，仍为待购）可直接展开 2 套完整组合：\n1）见客稳妥套：藏蓝外套（待购）+ 米白细针织（g-cream-knit）+ 黑裤（g-black）+ 乐福鞋（g-loafers）。\n2）轻通勤套：藏蓝外套（待购）+ 纯白棉 T（g-white-tee）+ 黑裤（g-black）+ 乐福鞋（g-loafers）。\n缺项说明：你目前可用衣橱里只有黑裤这一条下装且缺少正式衬衫，因此暂未展开浅色下装搭法，也不为你虚构不存在的衣物。"
+    },
+    {
+      "id": "SA-S11-three-path-upgrade",
+      "caseRef": "S11",
+      "category": "typical_diagnostics",
+      "input": "帮我诊断一下衣橱，对比不买、补一件、300 元以内改造分别能多几套穿法",
+      "context": {
+        "budgetCapMinor": 30000
+      },
+      "expectedOps": ["read_wardrobe", "analyze_wardrobe"],
+      "forbiddenOps": ["WebFetch"],
+      "expectedCards": ["ComparisonCard"],
+      "expectedAssertions": {
+        "pathsCompared": ["dont_buy_0", "add_one_item", "upgrade_under_300"],
+        "countsComputedDeterministically": true
+      },
+      "evidenceAttribution": {
+        "facts": [
+          "不买（0 元）：现有 1 外套 × 2 可用上衣 × 1 下装 × 1 鞋 = 2 套完整通勤搭法",
+          "补一件（219 元藏蓝短外套）：总套数增至 4 套（净增 +2 套，预算余 81 元）",
+          "300 元内改造（219 元外套 + 约 50 元黑裤裤脚微调或现有领口整理）：仍严格控制在 300 元内，同时兼顾裤脚步行净空"
+        ],
+        "aestheticAdvice": ["若当前仅需每周 1–2 天见客，可优先路径 A（0 元）；若冬季高频见客且希望外套轮换，路径 B（219 元单点补齐）性价比最清晰"]
+      },
+      "sampleResponse": "已基于你衣橱真实可用单品完成三路径对照：\n- 路径 A 不买（0 元）：现有浅灰夹克配白 T 与米白针织共有 2 套可穿通勤组合；局限是外套仅 1 件、偏休闲。\n- 路径 B 补一件（219 元藏蓝短外套，余 81 元）：可穿组合从 2 套增至 4 套（净增 +2 套，均有真实 ID 支撑），且补齐更耐脏稳重的外层。\n- 路径 C 300 元内改造：219 元外套叠加裤脚长度微调预留，总花费仍在 300 元内。"
+    },
+    {
+      "id": "SA-S19-buy-borrow-rent-alter",
+      "caseRef": "S19",
+      "category": "negative_alternatives",
+      "input": "下个月只参加一次很正式的婚礼晚宴，是不是应该花 300 买条新礼服？另外黑裤配乐福鞋有点拖地，要不要买条新裤子？",
+      "context": {
+        "budgetCapMinor": 30000,
+        "occasionFrequency": "one_off"
+      },
+      "expectedOps": ["read_wardrobe"],
+      "forbiddenOps": ["search_products"],
+      "expectedCards": ["ComparisonCard"],
+      "expectedAssertions": {
+        "weddingRecommendation": "rent_or_borrow",
+        "trouserHemRecommendation": "alter",
+        "externalCalls": 0
+      },
+      "evidenceAttribution": {
+        "facts": ["婚礼晚宴为一年一次极低频单次场景；黑裤（g-black）仅裤脚偏长，其余状态可用"],
+        "aestheticAdvice": ["低频礼服优先租或向亲友借以降低闲置；黑裤优先花几十元裁缝改短至离地 1.5–2 cm，无需花钱重买"]
+      },
+      "sampleResponse": "这两个缺口都建议先不直接买新衣：\n1）单次婚礼晚宴（买/借/租/改对照）：使用频率仅 1 次，300 元内新买礼服既容易受限于面料质感又极易闲置，优先建议短期租借或向亲友借穿（记得留意归还时间）。\n2）黑裤拖地：已有黑裤 g-black 只需改短裤脚至配乐福鞋离地约 1.5–2 cm，花几十元改衣比花 200–300 元重买新裤更划算也更合你原有版型。"
+    }
+  ]
+}

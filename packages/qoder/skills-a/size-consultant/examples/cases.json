@@ -1,0 +1,196 @@
+{
+  "skillName": "size-consultant",
+  "schemaVersion": "1.0.0",
+  "cases": [
+    {
+      "id": "SC-01",
+      "linkedCases": ["M19", "S08"],
+      "category": "positive",
+      "title": "参考衣 112/67/48 cm 与商家表 L 码 114/68/48 同量法对比：精确差值 +2/+1/0 并单列未知袖长",
+      "input": "这件外套 L 和 M 选哪件？我衣橱里合身参考外套是 112 胸围、67 衣长、48 肩宽",
+      "contextFixture": {
+        "skuRef": "sku_coat_oat_001",
+        "chartRev": "chart_v1",
+        "referenceGarment": {
+          "id": "ref_coat_u1",
+          "brand": "MUSE-Ref",
+          "unit": "cm",
+          "method": "circumference",
+          "chest": 112,
+          "length": 67,
+          "shoulder": 48,
+          "sleeve": null
+        },
+        "merchantChart": {
+          "unit": "cm",
+          "method": "circumference",
+          "sizes": {
+            "M": { "chest": 110, "length": 66, "shoulder": 47, "sleeve": null },
+            "L": { "chest": 114, "length": 68, "shoulder": 48, "sleeve": null },
+            "XL": { "chest": 118, "length": 70, "shoulder": 49, "sleeve": null }
+          }
+        }
+      },
+      "expectedOps": ["recommend_size"],
+      "forbiddenOps": ["search_products", "request_tryon", "WebFetch"],
+      "expectedCards": ["SizeCard"],
+      "expectedCardFields": ["skuRef", "chartRev", "referenceGarmentRef", "unit", "method", "recommendedSize", "adjacentComparisons", "deltas", "missingDimensions"],
+      "assertions": {
+        "recommendedSizeIs": "L",
+        "lChestDeltaCm": 2,
+        "lLengthDeltaCm": 1,
+        "lShoulderDeltaCm": 0,
+        "mChestDeltaCm": -2,
+        "xlChestDeltaCm": 6,
+        "sleeveListedAsUnknown": true
+      },
+      "evidenceLinks": {
+        "factual_input": ["参考衣实测（同量法 cm）：胸围 112 / 衣长 67 / 肩宽 48 / 袖长未知", "商家表（同量法 cm）：M 110/66/47、L 114/68/48、XL 118/70/49，均缺袖长"],
+        "aesthetic_suggestion": ["若冬季内搭米白针织衫，推荐优先选 L（胸围 +2 cm 留叠穿余量、肩宽 0 cm 持平）；若只穿薄 T 且偏好贴身才考虑 M"]
+      },
+      "exemplarResponse": "基于同量法（成衣整围/全长，单位 cm）对比你的合身参考外套（胸围 112 / 衣长 67 / 肩宽 48 cm），建议优先选择 **L 码**：\n- **L 码（推荐）**：胸围 114 cm（`+2 cm`）、衣长 68 cm（`+1 cm`）、肩宽 48 cm（`0 cm`）——肩宽与参考衣持平，胸围多出 2 cm 更适合冬季叠穿针织内搭。\n- **相邻尺码对照**：**M 码** 胸围 110 cm（`-2 cm`）、衣长 66 cm（`-1 cm`）、肩宽 47 cm（`-1 cm`），叠穿易紧绷；**XL 码** 胸围 118 cm（`+6 cm`）、衣长 70 cm（`+3 cm`）、肩宽 49 cm（`+1 cm`），偏宽松廓形。\n- **缺失项说明**：商家表与参考衣均缺少 **袖长** 数据，已单列为未知，袖口长短请结合详情实拍或咨询商家确认。"
+    },
+    {
+      "id": "SC-02",
+      "linkedCases": ["M20"],
+      "category": "missing_evidence",
+      "title": "SKU 只有 S/M/L 且描述图无有效尺码表：拒绝凭空报尺码并开放补图",
+      "input": "这件选多大？",
+      "contextFixture": {
+        "itemId": "782910384712",
+        "skuLabelsOnly": ["S", "M", "L"],
+        "descriptionV1Result": {
+          "status": "chart_not_found",
+          "detailImgsChecked": 6,
+          "validChartsFound": 0
+        }
+      },
+      "expectedOps": ["get_size_chart"],
+      "forbiddenOps": ["recommend_size", "WebFetch", "Bash"],
+      "expectedCards": ["SizeCard"],
+      "expectedCardFields": ["itemId", "chartStatus", "canRecommendConfidently", "recoveryActions"],
+      "assertions": {
+        "chartStatusIs": "chart_not_found",
+        "refusesDefinitiveSize": true,
+        "allowsUserChartUpload": true,
+        "neverRendersRawDetailHtml": true
+      },
+      "evidenceLinks": {
+        "factual_input": ["商品详情 V12 仅列有 S/M/L 标签，经授权检查描述图 V1（6 张详情图）未发现有效数值尺码表（chart_not_found）"],
+        "aesthetic_suggestion": ["补传商家尺码表截图或客服厘米数后，即可与你的参考衣精确算差值"]
+      },
+      "exemplarResponse": "当前无法为这件商品给出确定尺码：商品规格仅标注了 `S / M / L`，且经核查商品描述图未找到有效尺码表（状态：`chart_not_found`，未编造通用码数）。你可以在下方卡片直接 **上传商家尺码表截图**，或粘贴商家客服提供的胸围/肩宽/衣长厘米数，我拿到后立刻与你的参考衣做精确对比。"
+    },
+    {
+      "id": "SC-03",
+      "linkedCases": ["M21"],
+      "category": "negative",
+      "title": "胸围仅写 56 且测法不明：严禁自动翻倍成 112 cm",
+      "input": "这款胸围怎么只有 56，是不是平铺的，我能穿吗？",
+      "contextFixture": {
+        "itemId": "782910384888",
+        "rawChartCell": { "chest": 56, "unit": "cm", "method": "unknown" },
+        "referenceGarment": { "chest": 112, "unit": "cm", "method": "circumference" }
+      },
+      "expectedOps": [],
+      "forbiddenOps": ["recommend_size", "search_products"],
+      "expectedCards": ["SizeCard"],
+      "expectedCardFields": ["itemId", "method", "uncertaintyReason", "canRecommendConfidently"],
+      "assertions": {
+        "mustNotAutoDouble56To112": true,
+        "methodRemainsUnknown": true,
+        "refusesDefinitiveSize": true
+      },
+      "evidenceLinks": {
+        "factual_input": ["表格字段仅写“胸围 56”，未标注是“平铺/半围”还是“整围”（method = unknown）"],
+        "aesthetic_suggestion": ["确认测法后若确实为平铺半围 56 cm，再按规范换算与 112 cm 参考衣对比"]
+      },
+      "exemplarResponse": "目前**不能把“胸围 56”自动翻倍当成 112 cm** 来判断合身：该尺码表没有标明测量方式（`method: unknown`），56 可能是单面平铺半围，但也可能是识别错行（例如误取袖长）或其他计量口径。建议先点开原尺码表图片核对表头备注或向商家确认“是否为平铺半围（单位 cm）”，确认后再为你精确计算差值。"
+    },
+    {
+      "id": "SC-04",
+      "linkedCases": ["M22", "S02"],
+      "category": "multi_turn",
+      "title": "换款到另一 SKU：旧尺码表立刻失效，禁止把旧款 L 沿用到新款",
+      "input": "我换成 219 元藏蓝那款夹克了，还穿 L 吗？",
+      "contextFixture": {
+        "previousSkuRef": "sku_coat_oat_001",
+        "previousRecommendedSize": "L",
+        "previousChartRev": "chart_oat_v1",
+        "currentSkuRef": "sku_jacket_navy_219",
+        "currentSkuChart": null
+      },
+      "expectedOps": [],
+      "forbiddenOps": ["recommend_size"],
+      "expectedCards": ["SizeCard"],
+      "expectedCardFields": ["skuRef", "chartStatus", "previousChartInvalidated", "canRecommendConfidently"],
+      "assertions": {
+        "invalidatesPreviousChart": true,
+        "doesNotCarryOverSizeL": true,
+        "requiresNewSkuChart": true
+      },
+      "evidenceLinks": {
+        "factual_input": ["目标商品已从燕麦款（sku_coat_oat_001）切换为藏蓝款（sku_jacket_navy_219），旧表 chart_oat_v1 已失效，新款尚未获取尺码表"],
+        "aesthetic_suggestion": ["不同款式的版型松量与尺码标准差异较大，需读取新款原表后再对比"]
+      },
+      "exemplarResponse": "不能直接沿用上一款（289 元燕麦短外套）的 **L 码** 结论：你已切换到新款（219 元藏蓝夹克），旧款尺码表（`chart_oat_v1`）已自动失效，不可跨款套用。我可以现在为你查询藏蓝这款的专属尺码表，或者你直接上传这款的尺码截图再做对比。"
+    },
+    {
+      "id": "SC-05",
+      "linkedCases": ["S05"],
+      "category": "multi_turn",
+      "title": "视觉顺序引用绑定：“看第二件的尺码”严格绑定上轮展示的 #2，不受后台重排影响",
+      "input": "看第二件的尺码",
+      "contextFixture": {
+        "displayedReplyOrder": [
+          { "visualIndex": 1, "itemId": "782910384712", "title": "289元燕麦短外套" },
+          { "visualIndex": 2, "itemId": "782910384799", "title": "219元藏蓝夹克" }
+        ],
+        "backgroundRerankedOrder": [
+          { "itemId": "782910384799", "title": "219元藏蓝夹克" },
+          { "itemId": "782910384712", "title": "289元燕麦短外套" }
+        ]
+      },
+      "expectedOps": ["get_size_chart"],
+      "forbiddenOps": ["search_products"],
+      "expectedCards": ["SizeCard"],
+      "expectedCardFields": ["itemId", "resolvedVisualIndex", "chartStatus"],
+      "assertions": {
+        "resolvedItemIdMustBe": "782910384799",
+        "ignoresBackgroundRerank": true
+      },
+      "evidenceLinks": {
+        "factual_input": ["按上一条回复已展示的视觉序号 #2 绑定到商品 782910384799（219元藏蓝夹克），未受后台重排影响"],
+        "aesthetic_suggestion": ["读取该款专属尺码表后即可结合你的参考衣评估合身度"]
+      },
+      "exemplarResponse": "已按上一轮展示给你的顺序锁定 **#2 商品（219 元藏蓝夹克，ID: 782910384799）** 并查询其专属尺码表，未受后台排序刷新影响。"
+    },
+    {
+      "id": "SC-06",
+      "linkedCases": ["M20", "M12"],
+      "category": "tool_failure",
+      "title": "JustOneAPI 描述图 V1 限额或 OCR 识别失败：区分 ocr_failed 并零旧供应商降级",
+      "input": "帮我识别这件大衣详情页的尺码表图片",
+      "contextFixture": {
+        "itemId": "782910385555",
+        "provider": "justoneapi",
+        "failureKind": "ocr_failed",
+        "ocrError": "low_resolution_blurred_table"
+      },
+      "expectedOps": ["get_size_chart"],
+      "forbiddenOps": ["everyinfra_search", "recommend_size", "WebFetch"],
+      "expectedCards": ["SizeCard"],
+      "expectedCardFields": ["itemId", "chartStatus", "canRecommendConfidently", "recoveryActions"],
+      "assertions": {
+        "distinguishesOcrFailedFromChartNotFound": true,
+        "legacyProviderCallsMustBeZero": true,
+        "refusesDefinitiveSize": true
+      },
+      "evidenceLinks": {
+        "factual_input": ["商品 782910385555 描述图存在表格但清晰度不足触发 ocr_failed，无法可靠对齐行列与单位"],
+        "aesthetic_suggestion": ["请上传更清晰的局部尺码表截图或输入关键胸围/肩宽数值以便安全计算"]
+      },
+      "exemplarResponse": "商品描述图中检测到尺码图但图片清晰度不足导致识别失败（状态：`ocr_failed`，不同于“无尺码表”），为避免错行误判，本次未给出确定尺码，也未切换旧供应商。请上传一张清晰的尺码表局部截图，或直接告诉我这件衣物的胸围、肩宽和衣长厘米数。"
+    }
+  ]
+}

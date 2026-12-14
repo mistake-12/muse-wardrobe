@@ -1,0 +1,30 @@
+{
+    "checkpoint":  "cp-00-baseline",
+    "archId":  "arch-a",
+    "repoRoot":  "C:\\Users\\Vance\\Codex-Mac\\Projects\\整合创新\\muse-a",
+    "branch":  "arch-a/integration",
+    "baselineSha":  "5a4209d2fcb9f621a1c787ca326dd5bfa8bc3332",
+    "headSha":  "d7279683053f51d0c8f3d8c2cfc32f642e46ef1f",
+    "mergeBaseMatchesBaseline":  true,
+    "gitRemotesCount":  0,
+    "versions":  {
+                     "node":  "v24.11.1",
+                     "npm":  "11.6.2",
+                     "git":  "git version 2.52.0.windows.1"
+                 },
+    "npmTest":  {
+                    "passed":  false,
+                    "exitCode":  1,
+                    "total":  131,
+                    "pass":  98,
+                    "fail":  1,
+                    "skipped":  32,
+                    "baselineNotes":  "packages/qoder/skill-publisher.test.mjs fails on Windows CRLF checkout (addressed in WO-01-K-A00-I0)"
+                },
+    "npmBuild":  {
+                     "passed":  true,
+                     "exitCode":  0
+                 },
+    "ikawnLiveCallsEnabled":  false,
+    "recordedAt":  "2026-12-14T18:59:40.9619077Z"
+}

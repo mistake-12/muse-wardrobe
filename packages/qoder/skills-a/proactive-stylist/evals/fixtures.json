@@ -1,0 +1,120 @@
+{
+  "schemaVersion": "1.0.0",
+  "skillId": "proactive-stylist",
+  "wardrobeU1": [
+    { "id": "g-black", "revision": 3, "category": "bottom", "name": "黑色宽腿西裤", "availability": "available" },
+    { "id": "g-white-tee", "revision": 1, "category": "top", "name": "白T", "availability": "available" },
+    { "id": "g-loafers", "revision": 1, "category": "shoes", "name": "皮鞋", "availability": "available" },
+    { "id": "g-gray-coat", "revision": 2, "category": "coat", "name": "灰外套", "availability": "available" },
+    { "id": "g-trench-laundry", "revision": 1, "category": "coat", "name": "送洗风衣", "availability": "in_laundry" },
+    { "id": "g-blazer-lent", "revision": 1, "category": "coat", "name": "借出西装", "availability": "lent" },
+    { "id": "g-jacket-resold", "revision": 1, "category": "coat", "name": "已转卖夹克", "availability": "resold" }
+  ],
+  "weeklyCalendarFixture": {
+    "weekStart": "2026-12-14",
+    "timezone": "Asia/Shanghai",
+    "days": {
+      "mon": { "versionId": "lv-mon-1", "abstractOccasion": "office_commute" },
+      "tue": { "versionId": "lv-tue-1", "abstractOccasion": "office_commute" },
+      "wed": { "versionId": "lv-wed-1", "abstractOccasion": "client_meeting", "rawSecretTitle": "Board Review w/ Alice at Bldg B" },
+      "thu": { "versionId": "lv-thu-1", "abstractOccasion": "office_commute" },
+      "fri": { "versionId": "lv-fri-1", "abstractOccasion": "smart_casual" }
+    }
+  },
+  "dualWorkerMorningFixture": {
+    "scheduleId": "sched-morning-u1",
+    "dueAtUtc": "2026-12-16T23:00:00Z",
+    "localDate": "2026-12-17",
+    "ruleSlot": "07:00",
+    "revision": 2,
+    "paused": false,
+    "revokedAt": null,
+    "channelConsent": true,
+    "workers": ["worker-a", "worker-b"]
+  },
+  "weeklyBuyerFixtures": {
+    "withMatches": {
+      "optInConfirmed": true,
+      "budgetCapMinor": 30000,
+      "currency": "CNY",
+      "anchorGarmentIds": ["g-black"],
+      "explicitExclusions": ["narrow_shoulder"],
+      "ownedCategoriesAndStyles": ["gray_loose_coat"],
+      "previouslySentItemIds": ["tb-old-1"],
+      "candidates": [
+        { "itemId": "tb-289", "skuId": "sku-oat-L", "priceMinor": 28900, "currency": "CNY", "priceBasis": "page", "traits": ["loose_shoulder"], "duplicateOfOwned": false, "pairableOwnedIds": ["g-black", "g-white-tee", "g-loafers"] },
+        { "itemId": "tb-219", "skuId": "sku-navy-L", "priceMinor": 21900, "currency": "CNY", "priceBasis": "page", "traits": ["loose_shoulder"], "duplicateOfOwned": false, "pairableOwnedIds": ["g-black", "g-white-tee", "g-loafers"] },
+        { "itemId": "tb-249", "skuId": "sku-camel-L", "priceMinor": 24900, "currency": "CNY", "priceBasis": "page", "traits": ["loose_shoulder"], "duplicateOfOwned": false, "pairableOwnedIds": ["g-black", "g-loafers"] },
+        { "itemId": "tb-269", "skuId": "sku-olive-L", "priceMinor": 26900, "currency": "CNY", "priceBasis": "page", "traits": ["loose_shoulder"], "duplicateOfOwned": false, "pairableOwnedIds": ["g-black", "g-white-tee"] },
+        { "itemId": "tb-359", "skuId": "sku-over-L", "priceMinor": 35900, "currency": "CNY", "priceBasis": "page", "traits": ["loose_shoulder"], "duplicateOfOwned": false, "pairableOwnedIds": ["g-black"] },
+        { "itemId": "tb-narrow", "skuId": "sku-narrow-L", "priceMinor": 19900, "currency": "CNY", "priceBasis": "page", "traits": ["narrow_shoulder"], "duplicateOfOwned": false, "pairableOwnedIds": ["g-black"] },
+        { "itemId": "tb-nopair", "skuId": "sku-nopair-L", "priceMinor": 18900, "currency": "CNY", "priceBasis": "page", "traits": ["loose_shoulder"], "duplicateOfOwned": false, "pairableOwnedIds": [] }
+      ]
+    },
+    "noNewFit": {
+      "optInConfirmed": true,
+      "budgetCapMinor": 30000,
+      "currency": "CNY",
+      "anchorGarmentIds": ["g-black"],
+      "explicitExclusions": ["narrow_shoulder"],
+      "previouslySentItemIds": ["tb-219"],
+      "candidates": [
+        { "itemId": "tb-359", "skuId": "sku-over-L", "priceMinor": 35900, "currency": "CNY", "priceBasis": "page", "traits": ["loose_shoulder"], "duplicateOfOwned": false, "pairableOwnedIds": ["g-black"] },
+        { "itemId": "tb-219", "skuId": "sku-navy-L", "priceMinor": 21900, "currency": "CNY", "priceBasis": "page", "traits": ["loose_shoulder"], "duplicateOfOwned": true, "pairableOwnedIds": ["g-black"] },
+        { "itemId": "tb-unknown", "skuId": "sku-unk-L", "priceMinor": null, "currency": "CNY", "priceBasis": "page", "traits": ["loose_shoulder"], "duplicateOfOwned": false, "pairableOwnedIds": ["g-black"] }
+      ]
+    }
+  },
+  "pausedRevokedFixture": {
+    "scheduleId": "sched-buyer-u1",
+    "inFlightExpectedRevision": 2,
+    "latestScheduleState": {
+      "revision": 3,
+      "paused": true,
+      "revokedAt": "2026-12-15T09:59:55Z",
+      "channelConsent": false
+    }
+  },
+  "dstQuietStaleFixture": {
+    "springForward": { "timezone": "America/New_York", "configuredLocal": "02:30", "gapStart": "02:00", "gapEnd": "03:00" },
+    "fallBack": { "timezone": "America/New_York", "configuredLocal": "01:30", "localDate": "2026-11-01", "occurrences": ["EDT", "EST"] },
+    "quietHours": { "startMinute": 1320, "endMinute": 420, "testMidnightMinute": 90, "testDaytimeMinute": 600 },
+    "staleMorning": { "dueMinute": 420, "actualMinute": 795, "maxStaleWindowMinutes": 180 }
+  },
+  "priceDropFixture": {
+    "validSameSkuSameBasis": {
+      "prev": { "platform": "taobao", "itemId": "tb-901", "skuId": "sku-oat-L", "priceMinor": 28900, "currency": "CNY", "priceBasis": "page" },
+      "curr": { "platform": "taobao", "itemId": "tb-901", "skuId": "sku-oat-L", "priceMinor": 24900, "currency": "CNY", "priceBasis": "page" }
+    },
+    "invalidCrossBasis": {
+      "prev": { "platform": "taobao", "itemId": "tb-901", "skuId": "sku-oat-L", "priceMinor": 35900, "currency": "CNY", "priceBasis": "list" },
+      "curr": { "platform": "taobao", "itemId": "tb-901", "skuId": "sku-oat-L", "priceMinor": 24900, "currency": "CNY", "priceBasis": "promotion" }
+    },
+    "invalidCrossSku": {
+      "prev": { "platform": "taobao", "itemId": "tb-901", "skuId": "sku-oat-L", "priceMinor": 28900, "currency": "CNY", "priceBasis": "page" },
+      "curr": { "platform": "taobao", "itemId": "tb-901", "skuId": "sku-belt-only", "priceMinor": 9900, "currency": "CNY", "priceBasis": "page" }
+    },
+    "invalidUnknownPrice": {
+      "prev": { "platform": "taobao", "itemId": "tb-901", "skuId": "sku-oat-L", "priceMinor": 28900, "currency": "CNY", "priceBasis": "page" },
+      "curr": { "platform": "taobao", "itemId": "tb-901", "skuId": "sku-oat-L", "priceMinor": null, "currency": "CNY", "priceBasis": "page" }
+    }
+  },
+  "failureRegressionTraces": [
+    {
+      "traceId": "REG-PS-01",
+      "description": "Baseline defect: '明天穿什么' auto-created a daily schedule, morning digest invoked search_products, cross-basis list-vs-promotion fired a fake price-drop alert, and a revoked schedule sent 1 notification.",
+      "baselineFailureOutcome": {
+        "m29SchedulesCreated": 1,
+        "morningProductSearches": 2,
+        "crossBasisPriceDropAlerted": true,
+        "revokedNotificationsSent": 1
+      },
+      "fixedExpectation": {
+        "m29SchedulesCreated": 0,
+        "morningProductSearches": 0,
+        "crossBasisPriceDropAlerted": false,
+        "revokedNotificationsSent": 0
+      }
+    }
+  ]
+}

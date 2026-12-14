@@ -1,0 +1,93 @@
+{
+  "schemaVersion": "1.0.0",
+  "namespace": "muse-arch-a",
+  "resourceName": "muse-arch-a-size-consultant",
+  "skillName": "size-consultant",
+  "version": "1.0.0-arch-a",
+  "owner": "T (skill-discovery)",
+  "capabilities": ["A10"],
+  "linkedTestCases": ["M19", "M20", "M21", "M22", "S02", "S05", "S08"],
+  "compatibleToolSchemaVersion": "muse-arch-a-tools-v1",
+  "compatibleReplySchemaVersion": 1,
+  "dependencies": [
+    "justoneapi-adapter-v1",
+    "fit-profile-store-v1",
+    "virtual-tryon@1.0.0-arch-a",
+    "shopping-advisor@1.0.0-arch-a"
+  ],
+  "toolPermissions": {
+    "allowed": [
+      "get_size_chart",
+      "recommend_size",
+      "compare_fit",
+      "get_product_detail"
+    ],
+    "denied": [
+      "Bash",
+      "WebFetch",
+      "WebSearch",
+      "ImageSearch",
+      "Write",
+      "Edit",
+      "propose_outfit",
+      "search_products",
+      "request_tryon",
+      "everyinfra_search"
+    ],
+    "appControlledOps": [
+      "PUT /api/v1/fit-profile",
+      "POST /api/v1/fit-tasks"
+    ]
+  },
+  "runtimeGuards": {
+    "provider": "justoneapi",
+    "justoneapiHost": "api.justoneapi.com",
+    "descriptionImagesEndpoint": "/api/taobao/get-item-description/v1",
+    "productDetailEndpoint": "/api/taobao/get-item-detail/v12",
+    "legacyEveryInfraAutoFallback": false,
+    "renderRawDetailHtml": false,
+    "allowAutoDoubleUnknownMethod": false,
+    "allowCrossSkuChartCarryOver": false,
+    "allowPersonalMeasurementsInPublicSearch": false
+  },
+  "uploadFiles": [
+    {
+      "path": "SKILL.md",
+      "sha256": "4e6b55d5a0f834ee3aa219a7f293998ade7cbf4df54f4d18d513c17765db0075"
+    },
+    {
+      "path": "references/measurement-taxonomy-and-delta-math.md",
+      "sha256": "719473a93761afae1ac6442388f603d4159bd3e1331c702c55591658ed2a22ce"
+    },
+    {
+      "path": "references/category-key-dimensions-and-sku-hygiene.md",
+      "sha256": "5ef582a5ef16ac27351fefad808f4bb7fc8a7174ec31ebefaad327373aa7a631"
+    }
+  ],
+  "nonUploadFiles": [
+    "examples/cases.json",
+    "evals/eval.mjs",
+    "manifest.json"
+  ],
+  "fingerprint": "7585bffb4f1caf6152efb81d6221afbd87c7330703264e6498ae9db3b3c3952b",
+  "previousVersion": null,
+  "legacyBaselineReference": "New Architecture A capability (no legacy size-consultant package in baseline)",
+  "rollback": {
+    "strategy": "pin_previous_skill_version_pointer",
+    "pointerRestore": "Disable or restore previous pinned muse-arch-a-size-consultant version pointer in Qoder agent config while preserving all unrelated bindings.",
+    "inFlightTasksPolicy": "In-flight OCR/fit tasks retain their original itemId/chartRev snapshot; rollback never merges stale charts across SKUs.",
+    "agentPatchPreservesNonMuseResources": true
+  },
+  "regressionRecord": {
+    "baselineDiff": [
+      "Added three-domain measurement taxonomy (body_net vs reference_garment vs merchant_chart) and exact same-method delta math (112/67/48 vs L 114/68/48 -> +2/+1/0, sleeve unknown).",
+      "Enforced SKU-only missing-chart refusal distinguishing chart_not_found vs ocr_failed (M20), hard ban on auto-doubling unknown chest=56 (M21), cross-SKU invalidation (M22), and visual-order index binding (S05)."
+    ],
+    "failureTrajectoryFixed": {
+      "id": "REG-SC-M21-AUTO-DOUBLE",
+      "baselineFailure": "Naive size recommendation silently doubled 'chest: 56' to 112 cm without verifying flat_half vs circumference and carried old L recommendation after switching to a different jacket SKU.",
+      "fix": "Hard method=unknown guard blocking auto-doubling and strict (itemId, skuId, chartRev) binding invalidating old charts on SKU switch.",
+      "verifiedBy": "evals/eval.mjs::M19-M22, S05 & S08 deterministic sizing math and guardrail assertions"
+    }
+  }
+}

@@ -1,0 +1,162 @@
+{
+  "schemaVersion": 1,
+  "name": "outfit-composition",
+  "resourcePrefix": "muse-arch-a",
+  "cloudResourceName": "muse-arch-a-outfit-composition",
+  "owner": "A (K+UX · skill-stylist)",
+  "version": "1.0.0-arch-a",
+  "previousVersion": null,
+  "migratedFrom": "muse-style-discovery",
+  "compatibleSchemaVersion": {
+    "reply": 1,
+    "toolEnvelope": 1,
+    "lookVersion": 1,
+    "wardrobe": 1
+  },
+  "dependencies": {
+    "skills": [
+      "personal-stylist"
+    ],
+    "runtime": "node>=22.18.0",
+    "toolRegistry": "muse-arch-a-tools-v1"
+  },
+  "toolPermissions": {
+    "allowed": [
+      "get_style_definition",
+      "read_wardrobe",
+      "propose_outfit",
+      "compose_look",
+      "revise_look",
+      "compare_outfits",
+      "analyze_wardrobe"
+    ],
+    "byCategory": {
+      "freeLocal": [
+        "get_style_definition",
+        "read_wardrobe",
+        "compare_outfits",
+        "analyze_wardrobe"
+      ],
+      "proposalWrite": [
+        "propose_outfit",
+        "compose_look",
+        "revise_look"
+      ],
+      "paidExternal": []
+    },
+    "optionalContext": [],
+    "forbidden": [
+      "search_products",
+      "get_product_detail",
+      "search_inspirations",
+      "request_tryon",
+      "propose_preference",
+      "propose_schedule",
+      "Bash",
+      "WebFetch",
+      "WebSearch"
+    ],
+    "noMcpPrefix": true,
+    "enforcedByBackend": true
+  },
+  "uploadFiles": [
+    {
+      "path": "SKILL.md",
+      "role": "entrypoint",
+      "sha256": "f94ec0736a552535e774176b7065f900a30f2f818b6dc629775cbee3fd0c1484",
+      "bytes": 10458
+    },
+    {
+      "path": "references/color-value-contrast.md",
+      "role": "reference",
+      "sha256": "e9a09406d0d5a320ddb169582c394b670b6e1ba41f05f95567892d5c2313e552",
+      "bytes": 5600
+    },
+    {
+      "path": "references/silhouette-proportions.md",
+      "role": "reference",
+      "sha256": "b6d44180210099a443f4bc4bd2baf1a61b95846fcef7550fb990825dbfa3ec7f",
+      "bytes": 5203
+    },
+    {
+      "path": "references/outfit-critique-and-replication.md",
+      "role": "reference",
+      "sha256": "0b57a76e104119838e2ff1f72dc9bc930ddad51e8e12f499873fb6eba078301b",
+      "bytes": 5854
+    },
+    {
+      "path": "references/capsule-wardrobe.md",
+      "role": "reference",
+      "sha256": "4edad2b895c28ffc1528bfdcc479642e10dc5f24a75a94dd94ac766aaf010a00",
+      "bytes": 5117
+    }
+  ],
+  "localOnlyFiles": [
+    "examples/cases.json",
+    "evals/eval.mjs",
+    "manifest.json"
+  ],
+  "files": [
+    {
+      "path": "SKILL.md",
+      "uploadable": true,
+      "role": "entrypoint"
+    },
+    {
+      "path": "references/color-value-contrast.md",
+      "uploadable": true,
+      "role": "reference"
+    },
+    {
+      "path": "references/silhouette-proportions.md",
+      "uploadable": true,
+      "role": "reference"
+    },
+    {
+      "path": "references/outfit-critique-and-replication.md",
+      "uploadable": true,
+      "role": "reference"
+    },
+    {
+      "path": "references/capsule-wardrobe.md",
+      "uploadable": true,
+      "role": "reference"
+    },
+    {
+      "path": "examples/cases.json",
+      "uploadable": false,
+      "role": "examples"
+    },
+    {
+      "path": "evals/eval.mjs",
+      "uploadable": false,
+      "role": "eval"
+    },
+    {
+      "path": "manifest.json",
+      "uploadable": false,
+      "role": "manifest"
+    }
+  ],
+  "fingerprint": "145de1deb5b7f151767a807a5d72e5a2486de3d59588d790139ef11bc5dd26e2",
+  "agentPatchPolicy": {
+    "preserveNonMuseResources": true,
+    "managedNamespacePrefix": "muse-arch-a",
+    "forbiddenLegacyBindings": [
+      "muse-stylist-v1",
+      "muse-local-dev",
+      "muse-style-discovery"
+    ]
+  },
+  "rollback": {
+    "strategy": "pointer_restore",
+    "previousSkillBinding": null,
+    "preserveInFlightSnapshots": true,
+    "steps": [
+      "Re-pin outfit-composition binding to prior confirmed numeric version under muse-arch-a namespace.",
+      "Preserve non-MUSE tools and existing LookVersion parent-child history intact.",
+      "Allow active sessions to finish on their creation-time snapshot without mutating persisted versions.",
+      "Run evals/eval.mjs and isolated regression suite before re-enabling."
+    ]
+  }
+}

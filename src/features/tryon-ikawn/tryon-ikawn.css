@@ -1,0 +1,976 @@
+/*
+ * MUSE-A iKawn Mirror Realtime Virtual Try-On & Virtual Shortlist Stylesheet
+ * Aligned with MUSE editorial lookbook palette (--paper, --ink, --olive, --accent, --line).
+ * Mobile-first + desktop responsive, WCAG AA contrast, >=44px touch targets, non-color-only badges.
+ */
+
+.tik-shell {
+  --tik-ink: var(--ink, #242224);
+  --tik-muted: var(--muted, #6e696d);
+  --tik-paper: var(--paper, #fafaf5);
+  --tik-surface: #ffffff;
+  --tik-mat: #f4f3ee;
+  --tik-line: var(--line, #e4e2dc);
+  --tik-line-strong: #ccc8bf;
+  --tik-olive: var(--olive, #515b39);
+  --tik-owned-bg: #eff2ea;
+  --tik-owned-border: #c5ceb8;
+  --tik-owned-ink: #38442b;
+  --tik-accent: var(--accent, #7b283c);
+  --tik-accent-soft: #f7eff1;
+  --tik-accent-border: #c68a98;
+  --tik-warn-bg: #fcf5ea;
+  --tik-warn-border: #dec39a;
+  --tik-warn-ink: #784b17;
+  --tik-danger-bg: #fdf0f2;
+  --tik-danger-border: #dfaab2;
+  --tik-danger-ink: #842231;
+  --tik-serif: var(--serif, 'Playfair Display', Georgia, 'Songti SC', serif);
+
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 16px 26px;
+  background: var(--tik-paper);
+  color: var(--tik-ink);
+  font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  line-height: 1.55;
+  position: relative;
+}
+
+.tik-shell *,
+.tik-shell *::before,
+.tik-shell *::after {
+  box-sizing: border-box;
+}
+
+.tik-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.tik-header-title {
+  flex: 1;
+  min-width: 160px;
+}
+
+.tik-eyebrow {
+  display: block;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.9px;
+  text-transform: uppercase;
+  color: var(--tik-muted);
+}
+
+.tik-header-title h2 {
+  margin: 2px 0 0;
+  font-family: var(--tik-serif);
+  font-size: 21px;
+  font-weight: 500;
+  letter-spacing: -0.4px;
+}
+
+.tik-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tik-icon-btn {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 10px;
+  border: 1px solid var(--tik-line);
+  background: var(--tik-surface);
+  color: var(--tik-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.tik-icon-btn--sm {
+  min-width: 36px;
+  min-height: 36px;
+}
+
+.tik-mode-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background: #eaeae2;
+}
+
+.tik-mode-tab {
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 0;
+  background: transparent;
+  color: #55524e;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.tik-mode-tab[aria-selected='true'] {
+  background: var(--tik-surface);
+  color: var(--tik-ink);
+  box-shadow: 0 1px 4px rgba(36, 34, 36, 0.08);
+}
+
+.tik-sku-ledger {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 600px) {
+  .tik-sku-ledger {
+    grid-template-columns: 1fr;
+  }
+}
+
+.tik-sku-cell {
+  background: var(--tik-surface);
+  border: 1px solid var(--tik-line);
+  border-radius: 11px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tik-sku-label {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--tik-muted);
+}
+
+.tik-sku-cell strong {
+  font-size: 13px;
+  color: var(--tik-ink);
+}
+
+.tik-sku-cell small {
+  font-size: 11px;
+  color: var(--tik-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tik-stage {
+  position: relative;
+  border-radius: 16px;
+  border: 1px solid var(--tik-line-strong);
+  background: linear-gradient(180deg, #f7f6f0 0%, #ecebe2 100%);
+  min-height: 360px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.tik-stage-top {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.tik-stage-badge {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--tik-line-strong);
+  color: var(--tik-ink);
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tik-stage-live {
+  position: relative;
+  width: 100%;
+  min-height: 360px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tik-video,
+.tik-preview-img {
+  width: 100%;
+  max-height: 440px;
+  object-fit: contain;
+  display: block;
+}
+
+.tik-video {
+  transform: scaleX(-1);
+}
+
+.tik-swap-lock-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(36, 34, 36, 0.62);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  z-index: 4;
+}
+
+.tik-old-version-banner {
+  position: absolute;
+  top: 48px;
+  left: 12px;
+  right: 12px;
+  z-index: 3;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--tik-warn-bg);
+  border: 1.5px dashed var(--tik-warn-border);
+  color: var(--tik-warn-ink);
+  font-size: 12px;
+}
+
+.tik-stage-caption {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: rgba(36, 34, 36, 0.8);
+  color: #fafaf5;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tik-stage-caption span {
+  font-size: 10px;
+  opacity: 0.88;
+}
+
+.tik-stage-caption strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.tik-stage-idle,
+.tik-stage-degraded {
+  padding: 58px 20px 26px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.tik-stage-idle-icon {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: var(--tik-owned-bg);
+  color: var(--tik-olive);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tik-stage-idle h3,
+.tik-stage-degraded h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.tik-stage-idle p,
+.tik-stage-degraded p {
+  margin: 0;
+  max-width: 460px;
+  font-size: 12px;
+  color: var(--tik-muted);
+  line-height: 1.65;
+}
+
+.tik-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.tik-section {
+  background: var(--tik-surface);
+  border: 1px solid var(--tik-line);
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.tik-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tik-section-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tik-section-head small {
+  display: block;
+  font-size: 11px;
+  color: var(--tik-muted);
+  margin-top: 2px;
+}
+
+.tik-garment-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+}
+
+.tik-garment-card {
+  border: 1px solid var(--tik-line);
+  border-radius: 12px;
+  padding: 11px;
+  background: var(--tik-mat);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tik-garment-card--accepted {
+  border-color: var(--tik-owned-border);
+  box-shadow: inset 0 0 0 1px var(--tik-olive);
+  background: #f5f7f0;
+}
+
+.tik-garment-card--requested {
+  border: 1.5px dashed var(--tik-accent-border);
+  background: #fcf7f8;
+}
+
+.tik-garment-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.tik-version-chip {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--tik-line-strong);
+  background: var(--tik-surface);
+  font-family: var(--tik-serif);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.tik-price-chip {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--tik-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.tik-garment-name {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.tik-garment-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-height: 22px;
+}
+
+.tik-garment-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+}
+
+.tik-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--tik-line-strong);
+}
+
+.tik-pill--owned {
+  background: var(--tik-owned-bg);
+  border-color: var(--tik-owned-border);
+  color: var(--tik-owned-ink);
+}
+
+.tik-pill--accent {
+  background: var(--tik-accent-soft);
+  border-color: var(--tik-accent-border);
+  border-style: dashed;
+  color: var(--tik-accent);
+}
+
+.tik-pill--warn {
+  background: var(--tik-warn-bg);
+  border-color: var(--tik-warn-border);
+  border-style: dashed;
+  color: var(--tik-warn-ink);
+}
+
+.tik-pill--neutral {
+  background: var(--tik-surface);
+  color: var(--tik-muted);
+}
+
+.tik-btn {
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--tik-line-strong);
+  background: var(--tik-surface);
+  color: var(--tik-ink);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.tik-btn--compact {
+  min-height: 40px;
+  padding: 6px 12px;
+}
+
+.tik-btn--sm {
+  min-height: 38px;
+  padding: 6px 10px;
+  font-size: 11px;
+}
+
+.tik-btn--xs {
+  min-height: 34px;
+  padding: 4px 10px;
+  font-size: 11px;
+}
+
+.tik-btn--primary {
+  background: var(--tik-ink);
+  border-color: var(--tik-ink);
+  color: #ffffff;
+}
+
+.tik-btn--accent {
+  background: var(--tik-accent);
+  border-color: var(--tik-accent);
+  color: #ffffff;
+}
+
+.tik-btn--danger {
+  background: var(--tik-danger-bg);
+  border-color: var(--tik-danger-border);
+  color: var(--tik-danger-ink);
+}
+
+.tik-btn:disabled,
+.tik-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.tik-btn:focus-visible,
+.tik-icon-btn:focus-visible,
+.tik-input:focus-visible,
+.tik-select:focus-visible,
+.tik-chip-btn:focus-visible {
+  outline: 2px solid var(--tik-accent);
+  outline-offset: 2px;
+}
+
+.tik-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  border: 1px solid var(--tik-line);
+}
+
+.tik-banner--info {
+  background: var(--tik-surface);
+  color: var(--tik-ink);
+}
+
+.tik-banner--owned {
+  background: var(--tik-owned-bg);
+  border-color: var(--tik-owned-border);
+  color: var(--tik-owned-ink);
+}
+
+.tik-banner--warn {
+  background: var(--tik-warn-bg);
+  border-color: var(--tik-warn-border);
+  color: var(--tik-warn-ink);
+}
+
+.tik-banner--danger {
+  background: var(--tik-danger-bg);
+  border-color: var(--tik-danger-border);
+  color: var(--tik-danger-ink);
+}
+
+.tik-voice-form {
+  display: flex;
+  gap: 8px;
+}
+
+.tik-input,
+.tik-select {
+  flex: 1;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--tik-line-strong);
+  background: var(--tik-paper);
+  color: var(--tik-ink);
+  font-size: 13px;
+}
+
+.tik-voice-chips,
+.tik-history-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.tik-chip-btn,
+.tik-history-chip {
+  min-height: 36px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--tik-line-strong);
+  background: var(--tik-mat);
+  color: var(--tik-ink);
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.tik-history-chip--active {
+  border-color: var(--tik-ink);
+  background: var(--tik-ink);
+  color: #ffffff;
+}
+
+.tik-old-tag {
+  font-style: normal;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--tik-warn-bg);
+  color: var(--tik-warn-ink);
+  border: 1px dashed var(--tik-warn-border);
+}
+
+.tik-retained-tag {
+  font-style: normal;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--tik-owned-bg);
+  color: var(--tik-owned-ink);
+}
+
+.tik-footer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Comparison Panel */
+.tik-compare-panel {
+  background: var(--tik-surface);
+  border: 1px solid var(--tik-line-strong);
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tik-compare-selectors {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.tik-compare-selectors label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--tik-muted);
+}
+
+.tik-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 540px) {
+  .tik-compare-grid,
+  .tik-compare-selectors {
+    grid-template-columns: 1fr;
+  }
+}
+
+.tik-compare-card {
+  border: 1px solid var(--tik-line);
+  border-radius: 12px;
+  padding: 10px;
+  background: var(--tik-mat);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tik-compare-card--old {
+  border-style: dashed;
+  border-color: var(--tik-warn-border);
+  background: #fffdf8;
+}
+
+.tik-compare-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tik-compare-frame {
+  border-radius: 8px;
+  overflow: hidden;
+  background: #ffffff;
+  border: 1px solid var(--tik-line);
+  aspect-ratio: 3 / 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tik-compare-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.tik-compare-info strong {
+  display: block;
+  font-size: 13px;
+}
+
+.tik-compare-sub {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--tik-muted);
+  margin-top: 2px;
+}
+
+.tik-ai-note {
+  display: block;
+  font-size: 10px;
+  color: var(--tik-muted);
+  margin-top: 3px;
+}
+
+/* Consent Modal & Shortlist Drawer */
+.tik-modal-backdrop,
+.tik-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(25, 24, 25, 0.56);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.tik-drawer-backdrop {
+  justify-content: flex-end;
+  padding: 0;
+}
+
+.tik-modal {
+  width: 100%;
+  max-width: 480px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: var(--tik-surface);
+  border-radius: 16px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.22);
+}
+
+.tik-drawer {
+  width: min(420px, 100%);
+  height: 100%;
+  background: var(--tik-surface);
+  padding: 18px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  box-shadow: -12px 0 36px rgba(0, 0, 0, 0.18);
+}
+
+.tik-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tik-modal-head h3 {
+  margin: 2px 0 0;
+  font-size: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tik-consent-facts {
+  margin: 0;
+  border-top: 1px solid var(--tik-line);
+}
+
+.tik-consent-facts > div {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--tik-line);
+}
+
+.tik-consent-facts dt {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--tik-muted);
+}
+
+.tik-consent-facts dd {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--tik-ink);
+  line-height: 1.6;
+}
+
+.tik-checkbox {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: left;
+}
+
+.tik-checkbox input {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--tik-accent);
+  flex-shrink: 0;
+}
+
+.tik-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tik-shortlist-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tik-shortlist-item {
+  border: 1px solid var(--tik-line);
+  border-radius: 12px;
+  padding: 11px;
+  background: var(--tik-mat);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.tik-shortlist-item--active {
+  border-color: var(--tik-olive);
+  background: var(--tik-owned-bg);
+}
+
+.tik-shortlist-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.tik-rank-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--tik-ink);
+  color: #ffffff;
+  font-family: var(--tik-serif);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.tik-shortlist-title-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.tik-shortlist-title-wrap strong {
+  display: block;
+  font-size: 13px;
+}
+
+.tik-shortlist-title-wrap small {
+  display: block;
+  font-size: 11px;
+  color: var(--tik-muted);
+  margin-top: 2px;
+}
+
+.tik-shortlist-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tik-priority-group,
+.tik-reorder-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tik-tier-btn {
+  min-height: 32px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--tik-line-strong);
+  background: var(--tik-surface);
+  color: var(--tik-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.tik-tier-btn--selected {
+  background: var(--tik-ink);
+  border-color: var(--tik-ink);
+  color: #ffffff;
+}
+
+.tik-empty-box {
+  padding: 28px 16px;
+  border: 1px dashed var(--tik-line-strong);
+  border-radius: 12px;
+  text-align: center;
+  color: var(--tik-muted);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.tik-drawer-footer {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--tik-line);
+}
+
+.tik-no-order-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--tik-mat);
+  border: 1px dashed var(--tik-line-strong);
+  color: var(--tik-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tik-shell * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

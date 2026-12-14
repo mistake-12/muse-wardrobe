@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "1.0.0",
+  "namespace": "muse-arch-a",
+  "resourceName": "muse-arch-a-virtual-tryon",
+  "skillName": "virtual-tryon",
+  "version": "1.0.0-arch-a",
+  "owner": "T (skill-discovery)",
+  "capabilities": ["A09", "A17"],
+  "linkedTestCases": ["M15", "M16", "M17", "M18", "S02", "S16"],
+  "compatibleToolSchemaVersion": "muse-arch-a-tools-v1",
+  "compatibleReplySchemaVersion": 1,
+  "dependencies": [
+    "ikawn-mirror-adapter-v1",
+    "seedream-tryon-v1",
+    "size-consultant@1.0.0-arch-a",
+    "outfit-composition@1.0.0-arch-a"
+  ],
+  "toolPermissions": {
+    "allowed": [
+      "request_tryon",
+      "get_tryon_result"
+    ],
+    "denied": [
+      "Bash",
+      "WebFetch",
+      "WebSearch",
+      "ImageSearch",
+      "ImageGen",
+      "Write",
+      "Edit",
+      "propose_outfit",
+      "decart_client_token"
+    ],
+    "appControlledOps": [
+      "POST /api/v1/tryon-tasks",
+      "POST /api/v1/realtime-sessions",
+      "POST /api/v1/realtime-sessions/:id/heartbeat",
+      "POST /api/v1/realtime-sessions/:id/connection",
+      "DELETE /api/v1/realtime-sessions/:id",
+      "POST /api/v1/media/:id/retain",
+      "POST /api/v1/outfits"
+    ]
+  },
+  "runtimeGuards": {
+    "realtimeEngine": "ikawn-mirror",
+    "realtimeModel": "mirror-1",
+    "realtimeSdkUrl": "https://api.ikawn.com/sdk/mirror.js",
+    "staticEngine": "seedream",
+    "staticModel": "doubao-seedream-5-5-261028",
+    "staticPromptVersion": "seedream-tryon-v1",
+    "IKAWN_LIVE_CALLS_ENABLED": false,
+    "decartEnabled": false,
+    "requirePreStartConsent": true,
+    "virtualShortlistCanCreateRealOrder": false
+  },
+  "uploadFiles": [
+    {
+      "path": "SKILL.md",
+      "sha256": "731a2fc526347e49751680fe9384623ae1d714b39efadee592cbad9f46a90fae"
+    },
+    {
+      "path": "references/ikawn-mirror-and-seedream-modes.md",
+      "sha256": "333081907f7c5e69a944fee7a988fa16c40006c60fb7592f9cf9bd74893e26e8"
+    },
+    {
+      "path": "references/visual-roles-occlusion-and-fabric.md",
+      "sha256": "5a3d98bdf6a4b4c5af4982c3c23318bd1245a304403f81965c5844c11982d8e9"
+    },
+    {
+      "path": "references/version-binding-and-recovery.md",
+      "sha256": "3d764adac8516738814f0274d0693dfbcb9f41453db9cc552b510acd54ceeb21"
+    }
+  ],
+  "nonUploadFiles": [
+    "examples/cases.json",
+    "evals/eval.mjs",
+    "manifest.json"
+  ],
+  "fingerprint": "77f8da3232ffb76a1b90c51eebf0fe182e5811abe34c9a924b24e733dee50cd3",
+  "previousVersion": null,
+  "legacyBaselineReference": "skills/seedream-tryon (dev reference only; never uploaded directly as user styling skill)",
+  "rollback": {
+    "strategy": "pin_previous_skill_version_pointer_and_kill_switch",
+    "killSwitchEnv": "IKAWN_LIVE_CALLS_ENABLED=false",
+    "pointerRestore": "Restore previous pinned muse-arch-a-virtual-tryon version pointer in Qoder agent config while preserving all unrelated bindings.",
+    "inFlightTasksPolicy": "In-flight Seedream jobs keep frozen model/prompt snapshot and idempotency key; active realtime sessions disconnect cleanly and release all camera tracks.",
+    "agentPatchPreservesNonMuseResources": true
+  },
+  "regressionRecord": {
+    "baselineDiff": [
+      "Replaced legacy Decart realtime draft completely with iKawn Mirror (mirror-1 / mirror.js liveSession.set) alongside Seedream static photo try-on.",
+      "Added hard IKAWN_LIVE_CALLS_ENABLED=false dev/test guard, view-only M15 zero-generation gate, camera-denied M16 Seedream fallback, swapSeq late-frame drop M17, and historical lv-1 readback M18."
+    ],
+    "failureTrajectoryFixed": {
+      "id": "REG-VT-M17-LATE-FRAME",
+      "baselineFailure": "Out-of-order realtime frames from a previous garment overwrote the UI after swapping to navy and closing the try-on room, while leaving camera MediaStream tracks active.",
+      "fix": "Enforced isSwapping lock, monotonic swapSeq frame filtering, immediate closed-state frame drop, liveSession.disconnect(), MediaStreamTrack.stop(), and LookVersion restoration.",
+      "verifiedBy": "evals/eval.mjs::M15-M18 & S16 deterministic try-on safety assertions (0 live iKawn calls)"
+    }
+  }
+}

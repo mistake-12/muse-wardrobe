@@ -1,0 +1,90 @@
+{
+  "schemaVersion": "1.0.0",
+  "namespace": "muse-arch-a",
+  "resourceName": "muse-arch-a-trend-research",
+  "skillName": "trend-research",
+  "version": "1.0.0-arch-a",
+  "owner": "P (skill-discovery)",
+  "capabilities": ["A08", "A12", "A22"],
+  "linkedTestCases": ["M14", "M09", "M12", "M13", "S12"],
+  "compatibleToolSchemaVersion": "muse-arch-a-tools-v1",
+  "compatibleReplySchemaVersion": 1,
+  "dependencies": [
+    "justoneapi-adapter-v1",
+    "fashion-discovery@1.0.0-arch-a",
+    "style-intelligence@1.0.0-arch-a"
+  ],
+  "toolPermissions": {
+    "allowed": [
+      "get_trends",
+      "search_inspirations",
+      "list_creator_notes",
+      "search_products",
+      "get_style_definition"
+    ],
+    "denied": [
+      "Bash",
+      "WebFetch",
+      "WebSearch",
+      "ImageSearch",
+      "Write",
+      "Edit",
+      "propose_outfit",
+      "read_wardrobe",
+      "everyinfra_search"
+    ],
+    "appControlledOps": [
+      "POST /api/v1/source-tasks",
+      "POST /api/v1/tasks/:id/cancel",
+      "POST /api/v1/style-experiments"
+    ]
+  },
+  "runtimeGuards": {
+    "provider": "justoneapi",
+    "justoneapiHost": "api.justoneapi.com",
+    "legacyEveryInfraAutoFallback": false,
+    "requireAuthorDeduplication": true,
+    "minUniqueAuthorsForTrendClaim": 5,
+    "enterpriseAggregationBlockedByDefault": true
+  },
+  "uploadFiles": [
+    {
+      "path": "SKILL.md",
+      "sha256": "0276066c5f91e0b2839ea577b51568f78dadae5183c55b5548e2a4f1de6a9e85"
+    },
+    {
+      "path": "references/research-protocol-and-dedup.md",
+      "sha256": "6220774edc90385f33e6d107dd10e559e5b1b21d8980e7a7c740d9fb63e0df75"
+    },
+    {
+      "path": "references/sampling-bias-and-synthesis.md",
+      "sha256": "c63bf90d7e3848805288673b1d95cb4dbdf277745fc045088d45fadbba778867"
+    }
+  ],
+  "nonUploadFiles": [
+    "examples/cases.json",
+    "evals/eval.mjs",
+    "manifest.json"
+  ],
+  "fingerprint": "13cb52fe35ed5ad6e401566ed481dc5286bfe88fcd71846646dd15d87c720008",
+  "previousVersion": null,
+  "legacyBaselineReference": "New Architecture A capability (no legacy trend-research package in baseline)",
+  "rollback": {
+    "strategy": "pin_previous_skill_version_pointer",
+    "pointerRestore": "Disable or roll back pinned muse-arch-a-trend-research version pointer in Qoder agent config while preserving all unrelated bindings.",
+    "inFlightTasksPolicy": "Running async research tasks finish or cancel under their original snapshot and sampleBudget; never double-charge or switch provider on rollback.",
+    "agentPatchPreservesNonMuseResources": true
+  },
+  "regressionRecord": {
+    "baselineDiff": [
+      "Introduced dedicated trend-research skill separating systematic sampling plans from single-page fashion-discovery.",
+      "Added JustOneAPI XHS hot-inspiration-feed V1 seed filtering, mandatory unique-author deduplication (M14), and unknown-price exclusion from price bands."
+    ],
+    "failureTrajectoryFixed": {
+      "id": "REG-TR-M14-SAME-AUTHOR",
+      "baselineFailure": "Naive search summarization counted 4 posts from the same creator as 4 independent votes and cited V1 hot-feed score_text as proof of real sales.",
+      "fix": "Enforced unique-author deduplication, top-author concentration warning (>25%), minimum 5-author threshold, and explicit separation of V1 topic seeds from sales proof.",
+      "verifiedBy": "evals/eval.mjs::M14 deduplication, same-author counter-example, V1 seed filtering & unknown-price exclusion"
+    }
+  }
+}

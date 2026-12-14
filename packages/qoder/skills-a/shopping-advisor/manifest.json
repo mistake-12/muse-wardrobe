@@ -1,0 +1,145 @@
+{
+  "schemaVersion": 1,
+  "name": "shopping-advisor",
+  "resourcePrefix": "muse-arch-a",
+  "cloudResourceName": "muse-arch-a-shopping-advisor",
+  "owner": "A (K+UX · skill-stylist)",
+  "version": "1.0.0-arch-a",
+  "previousVersion": null,
+  "migratedFrom": "muse-style-discovery",
+  "compatibleSchemaVersion": {
+    "reply": 1,
+    "toolEnvelope": 1,
+    "lookVersion": 1,
+    "wardrobe": 1,
+    "productSnapshot": 1
+  },
+  "dependencies": {
+    "skills": [
+      "personal-stylist",
+      "outfit-composition"
+    ],
+    "runtime": "node>=22.18.0",
+    "toolRegistry": "muse-arch-a-tools-v1",
+    "productProvider": "justoneapi-taobao-v2"
+  },
+  "toolPermissions": {
+    "allowed": [
+      "read_wardrobe",
+      "propose_outfit",
+      "search_products",
+      "compose_look",
+      "revise_look",
+      "compare_outfits",
+      "analyze_wardrobe"
+    ],
+    "byCategory": {
+      "freeLocal": [
+        "read_wardrobe",
+        "compare_outfits",
+        "analyze_wardrobe"
+      ],
+      "proposalWrite": [
+        "propose_outfit",
+        "compose_look",
+        "revise_look"
+      ],
+      "paidExternal": [
+        "search_products"
+      ]
+    },
+    "optionalContext": [
+      "get_product_detail"
+    ],
+    "forbidden": [
+      "request_tryon",
+      "propose_preference",
+      "propose_schedule",
+      "manage_schedule",
+      "Bash",
+      "WebFetch",
+      "WebSearch"
+    ],
+    "noMcpPrefix": true,
+    "enforcedByBackend": true,
+    "maxPaidExternalCallsPerSession": 3
+  },
+  "uploadFiles": [
+    {
+      "path": "SKILL.md",
+      "role": "entrypoint",
+      "sha256": "35cb2d15dbd332667526c5990d08c5dcbd743759f47b6c7870dca8b67037a9d1",
+      "bytes": 11169
+    },
+    {
+      "path": "references/mixed-wardrobe-budget-scoring.md",
+      "role": "reference",
+      "sha256": "02ee1e705aa34873c3b3c9d1b0994d298e4ac0eef96d360066beb12e94c918f2",
+      "bytes": 7262
+    },
+    {
+      "path": "references/after-buying-and-alternatives.md",
+      "role": "reference",
+      "sha256": "ec4e4659cebca2f1f780c2dc11bbd5febba9aef3779d0c3df07af0b5dba49f96",
+      "bytes": 4599
+    }
+  ],
+  "localOnlyFiles": [
+    "examples/cases.json",
+    "evals/eval.mjs",
+    "manifest.json"
+  ],
+  "files": [
+    {
+      "path": "SKILL.md",
+      "uploadable": true,
+      "role": "entrypoint"
+    },
+    {
+      "path": "references/mixed-wardrobe-budget-scoring.md",
+      "uploadable": true,
+      "role": "reference"
+    },
+    {
+      "path": "references/after-buying-and-alternatives.md",
+      "uploadable": true,
+      "role": "reference"
+    },
+    {
+      "path": "examples/cases.json",
+      "uploadable": false,
+      "role": "examples"
+    },
+    {
+      "path": "evals/eval.mjs",
+      "uploadable": false,
+      "role": "eval"
+    },
+    {
+      "path": "manifest.json",
+      "uploadable": false,
+      "role": "manifest"
+    }
+  ],
+  "fingerprint": "9fda5fef58bae89c07302c099020bf38d37e5c2ea8b89b5bc08c5ed41b1b524f",
+  "agentPatchPolicy": {
+    "preserveNonMuseResources": true,
+    "managedNamespacePrefix": "muse-arch-a",
+    "forbiddenLegacyBindings": [
+      "muse-stylist-v1",
+      "muse-local-dev",
+      "muse-style-discovery"
+    ]
+  },
+  "rollback": {
+    "strategy": "pointer_restore",
+    "previousSkillBinding": null,
+    "preserveInFlightSnapshots": true,
+    "steps": [
+      "Disable shopping-advisor search_products capability flag or restore prior confirmed numeric version under muse-arch-a.",
+      "Do NOT fall back to legacy EveryInfra provider for new traffic; serve ¥0 owned wardrobe looks during incident.",
+      "Preserve in-flight JustOneAPI ledger reservations and existing ProductSnapshot records for reconciliation.",
+      "Re-run evals/eval.mjs and isolated budget/circuit-breaker checks before re-enabling."
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "schemaVersion": "1.0.0",
+  "skillId": "style-intelligence",
+  "namespace": "muse-arch-a",
+  "mode": "offline_deterministic",
+  "networkCallsAllowed": false,
+  "liveProviderCallsAllowed": false,
+  "excludedFromUploadArchive": true,
+  "baselineVsCandidateDiff": {
+    "baselineVersion": "0.0.0-legacy-muse-style-discovery",
+    "candidateVersion": "1.0.0-arch-a",
+    "changes": [
+      "Separated temporary single-occasion constraints (M23) from explicit long-term preference drafts (M24) with mandatory pre-confirmation isolation.",
+      "Enforced strict ephemeral no-memory gate (M25) blocking get_style_profile, get_style_report, and profile.md mounting.",
+      "Replaced single LIMIT 100 Dream assumption with deterministic 100-session batching, batch-2 resume reconciliation, and U1/U2 cross-owner isolation (M26, S09).",
+      "Added deletion_epoch + generation CAS gate blocking old-generation Dream promotion and preventing deleted feedback resurrection (M27).",
+      "Enforced code-computed seasonal wear metrics separating saved, confirmed_unworn, and unrecorded_feedback (M28).",
+      "Added 12-week single-variable growth plan rules (S12) and 5-state cold-start interest taxonomy (S11)."
+    ]
+  },
+  "verifiableActionSummaryPolicy": {
+    "includeModelInternalReasoning": false,
+    "requiredSummaryFields": ["caseId", "decision", "calledOps", "blockedOps", "cards", "passed"]
+  }
+}

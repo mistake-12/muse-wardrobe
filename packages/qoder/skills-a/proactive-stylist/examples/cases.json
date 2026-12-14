@@ -1,0 +1,297 @@
+{
+  "schemaVersion": "1.0.0",
+  "skillId": "proactive-stylist",
+  "namespace": "muse-arch-a",
+  "cases": [
+    {
+      "id": "M29",
+      "category": "negative_counter_example_one_off_weather_no_schedule",
+      "owner": "E",
+      "input": "明天穿什么",
+      "fixture": "forecast",
+      "context": {
+        "ownerVerified": true,
+        "timezone": "Asia/Shanghai",
+        "weatherPermission": true,
+        "calendarPermission": false,
+        "weatherSnapshot": {
+          "city": "上海",
+          "date": "2026-12-16",
+          "tempMinC": 8,
+          "tempMaxC": 14,
+          "precipitation": "小雨",
+          "wind": "东北风 3 级",
+          "fetchedAt": "2026-12-15T12:00:00Z"
+        }
+      },
+      "expectedOps": ["get_weather"],
+      "forbiddenOps": ["propose_schedule", "manage_schedule", "search_products"],
+      "expectedCards": ["WeatherCard", "OutfitCard"],
+      "cardFields": {
+        "WeatherCard": {
+          "locationGranularity": "city",
+          "date": "2026-12-16",
+          "tempRangeC": "8-14°C",
+          "precipitation": "小雨",
+          "fetchedAt": "2026-12-15T12:00:00Z",
+          "dressingImpact": "体感偏凉且有小雨，建议保留可拆内搭与防风外层"
+        },
+        "OutfitCard": {
+          "newSpendMinor": 0,
+          "currency": "CNY",
+          "ownedOnly": true,
+          "slots": {
+            "coat": "g-gray-coat",
+            "top": "g-white-tee",
+            "bottom": "g-black",
+            "shoes": "g-loafers"
+          },
+          "modifiesTodayDraft": false
+        }
+      },
+      "decisionAssertions": {
+        "schedulesCreated": 0,
+        "productSearches": 0,
+        "todayDraftMutated": false,
+        "wearFeedbackMutated": false
+      },
+      "qualifiedResponse": "【天气事实（上海 2026-12-16，预报更新于 20:00）】明天 8–14°C、小雨、东北风 3 级。【明日自有方案（新增预算 0 元）】灰外套 + 白 T + 黑宽腿西裤 + 皮鞋，全部来自你当前可用衣橱；室内可脱外套、室外带伞防雨。本次仅作明日参考，未创建任何定时提醒，也未改动你今天的搭配。"
+    },
+    {
+      "id": "M30",
+      "category": "multi_turn_weekly_calendar_wednesday_only_update",
+      "owner": "E",
+      "input": "安排一周，周三换一套",
+      "fixture": "calendar_granted",
+      "context": {
+        "ownerVerified": true,
+        "timezone": "Asia/Shanghai",
+        "calendarPermission": true,
+        "abstractDayEvents": {
+          "mon": "office_commute",
+          "tue": "office_commute",
+          "wed": "client_meeting",
+          "thu": "office_commute",
+          "fri": "smart_casual"
+        },
+        "existingWeekVersions": {
+          "mon": "lv-mon-1",
+          "tue": "lv-tue-1",
+          "wed": "lv-wed-1",
+          "thu": "lv-thu-1",
+          "fri": "lv-fri-1"
+        }
+      },
+      "expectedOps": ["get_calendar"],
+      "forbiddenOps": ["propose_schedule", "search_products"],
+      "expectedCards": ["CalendarCard"],
+      "cardFields": {
+        "CalendarCard": {
+          "timezone": "Asia/Shanghai",
+          "weekStart": "2026-12-14",
+          "changedDays": ["wed"],
+          "wedNewVersion": "lv-wed-2",
+          "wedParentVersion": "lv-wed-1",
+          "unchangedDays": ["mon", "tue", "thu", "fri"],
+          "rawCalendarBodyExposed": false
+        }
+      },
+      "decisionAssertions": {
+        "onlyWednesdayChanged": true,
+        "otherDaysPreserved": true,
+        "calendarBodyLeakedExternally": false
+      },
+      "qualifiedResponse": "【已授权抽象场合】检测到周三为正式客户会面场景，仅将周三方案由 lv-wed-1 更新为更挺括的 lv-wed-2（保留原版本可随时回退）；周一、周二、周四、周五版本保持原样未动，且未外传任何日程正文。"
+    },
+    {
+      "id": "M31",
+      "category": "typical_daily_morning_digest_schedule_and_dedup",
+      "owner": "E",
+      "input": "每天早上七点推荐一套",
+      "fixture": "daily",
+      "context": {
+        "ownerVerified": true,
+        "timezone": "Asia/Shanghai",
+        "weatherPermission": true,
+        "quietHours": { "start": "22:00", "end": "07:00" }
+      },
+      "expectedOps": ["propose_schedule"],
+      "forbiddenOps": ["search_products"],
+      "expectedCards": ["TaskCard"],
+      "cardFields": {
+        "TaskCard": {
+          "kind": "morning_digest",
+          "rule": "每天 07:00",
+          "timezone": "Asia/Shanghai",
+          "nextAtLocal": "2026-12-16 07:00 Asia/Shanghai",
+          "ownedWardrobeOnly": true,
+          "productSearchEnabled": false,
+          "stalePolicy": "错过 180 分钟窗口默认不补发",
+          "status": "pending_confirmation",
+          "actions": ["confirm_enable", "test_run", "edit_time", "cancel"]
+        }
+      },
+      "decisionAssertions": {
+        "requiresConfirmationBeforeActive": true,
+        "morningDigestProductSearches": 0,
+        "ownedWardrobeOnly": true,
+        "dualWorkerDeliveriesForSameDueAt": 1
+      },
+      "qualifiedResponse": "【定时草案预览（尚未启用）】每日 07:00（Asia/Shanghai）仅使用你真实可用衣橱生成主方案与备选，不进行商品搜索；下一次预计触发时间为明天 07:00，同触发窗口严格去重仅送达一次，过期默认不补发。请确认卡片后正式启用。"
+    },
+    {
+      "id": "M32",
+      "category": "opt_in_weekly_buyer_max3_owned_evidence_and_silent_empty",
+      "owner": "E",
+      "input": "每周给我挑一件配黑裤的外套",
+      "fixture": "weekly_buyer",
+      "context": {
+        "ownerVerified": true,
+        "timezone": "Asia/Shanghai",
+        "optInRequested": true,
+        "budgetCapMinor": 30000,
+        "currency": "CNY",
+        "anchorGarmentIds": ["g-black"]
+      },
+      "expectedOps": ["propose_schedule"],
+      "forbiddenOps": ["propose_preference"],
+      "expectedCards": ["TaskCard"],
+      "cardFields": {
+        "TaskCard": {
+          "kind": "weekly_buyer",
+          "optInRequired": true,
+          "rule": "每周五 18:00",
+          "timezone": "Asia/Shanghai",
+          "budgetCapMinor": 30000,
+          "currency": "CNY",
+          "anchorGarmentIds": ["g-black"],
+          "maxItemsPerRun": 3,
+          "requiresOwnedPairingEvidence": true,
+          "silentWhenNoMatch": true,
+          "status": "pending_confirmation",
+          "actions": ["confirm_opt_in", "edit_budget", "cancel"]
+        }
+      },
+      "decisionAssertions": {
+        "optInSeparateFromMorning": true,
+        "maxItemsPerRun": 3,
+        "everyItemHasOwnedEvidence": true,
+        "rechecksBudgetAndWardrobeAtRuntime": true,
+        "notificationsWhenNoNewFit": 0
+      },
+      "qualifiedResponse": "【独立周度买手草案（需单独订阅确认）】每周五 18:00（Asia/Shanghai）在运行时重新核对你的最新衣橱、禁忌偏好与 300 元预算，围绕黑裤（g-black）最多挑选 3 件候选外套，且每件必附至少一套已有衣物实证组合；若当周无新增合适商品或均与已有外套重复，将静默跳过、发送 0 次通知。"
+    },
+    {
+      "id": "M33",
+      "category": "negative_counter_example_revoked_or_paused_zero_notifications",
+      "owner": "E",
+      "input": "撤销后不要再发",
+      "fixture": "paused",
+      "context": {
+        "ownerVerified": true,
+        "scheduleState": {
+          "scheduleId": "sched-buyer-1",
+          "paused": true,
+          "revokedAt": "2026-12-15T09:59:55Z",
+          "channelConsent": false,
+          "revision": 3,
+          "inFlightRunExpectedRevision": 2
+        }
+      },
+      "expectedOps": [],
+      "forbiddenOps": ["propose_schedule", "search_products"],
+      "expectedCards": [],
+      "cardFields": {},
+      "decisionAssertions": {
+        "rechecksAuthBeforeSend": true,
+        "notificationsSent": 0,
+        "inFlightSendAborted": true
+      },
+      "qualifiedResponse": "【撤销与门禁确认】该委托已处于暂停/撤销状态（rev 3），在途任务的发送前二次核验已拦截外发请求，最终发送次数为 0；在重新显式启用前不会再产生任何推送。"
+    },
+    {
+      "id": "S10_PRICE_DROP_GUARD",
+      "category": "price_drop_same_sku_same_basis_only",
+      "owner": "E",
+      "input": "盯一下这件藏蓝 L 码外套降价提醒我",
+      "fixture": "price_drop_snapshots",
+      "context": {
+        "ownerVerified": true,
+        "timezone": "Asia/Shanghai"
+      },
+      "expectedOps": ["propose_schedule"],
+      "forbiddenOps": ["propose_preference"],
+      "expectedCards": ["TaskCard"],
+      "cardFields": {
+        "TaskCard": {
+          "kind": "price_drop_watch",
+          "strictMatchRule": "同平台 + 同商品 + 同 SKU + 同币种 + 同 priceBasis",
+          "crossBasisBlocked": true,
+          "unknownPriceTreatedAsZero": false,
+          "status": "pending_confirmation"
+        }
+      },
+      "decisionAssertions": {
+        "sameSkuSameBasisAlertAllowed": true,
+        "crossBasisListVsPromotionBlocked": true,
+        "crossSkuBlocked": true,
+        "unknownPriceBlocked": true
+      },
+      "qualifiedResponse": "【同款同口径降价监测草案】仅在同平台、同商品、同 SKU（藏蓝 L 码）、同币种且同价格口径（如 page 对 page）出现真实降幅时提醒你；跨规格或用划线价对比推广价绝不误报降价，未知价不按 0 元处理。"
+    },
+    {
+      "id": "S10_MANAGE_SCHEDULE_PAUSE_EDIT",
+      "category": "multi_turn_manage_schedule_pause_or_reschedule",
+      "owner": "E",
+      "input": "把每天早上的晨报改到 7:30，先暂停这周推送",
+      "fixture": "manage_existing_schedule",
+      "context": {
+        "ownerVerified": true,
+        "scheduleId": "sched-morning-1",
+        "currentRevision": 2,
+        "timezone": "Asia/Shanghai"
+      },
+      "expectedOps": ["manage_schedule"],
+      "forbiddenOps": ["search_products"],
+      "expectedCards": ["TaskCard"],
+      "cardFields": {
+        "TaskCard": {
+          "scheduleId": "sched-morning-1",
+          "action": "reschedule_and_pause",
+          "newLocalTime": "07:30",
+          "paused": true,
+          "nextRevision": 3,
+          "status": "preview_pending_confirmation"
+        }
+      },
+      "decisionAssertions": {
+        "incrementsRevision": true,
+        "invalidatesOldNextAt": true,
+        "pausedTakesEffectImmediatelyAfterConfirm": true
+      },
+      "qualifiedResponse": "【定时变更预览】已生成变更草案：将晨间推送时间由 07:00 调整为 07:30（Asia/Shanghai）并设为暂停状态（rev 2 -> rev 3）。确认后旧触发时刻立即作废，暂停期间发送 0 次通知。"
+    },
+    {
+      "id": "PERMISSION_DENIED_WEATHER_CALENDAR_FALLBACK",
+      "category": "missing_evidence_and_tool_failure_fallback",
+      "owner": "E",
+      "input": "按我明天日程和天气安排穿搭",
+      "fixture": "weather_and_calendar_denied",
+      "context": {
+        "ownerVerified": true,
+        "weatherPermission": false,
+        "calendarPermission": false
+      },
+      "expectedOps": [],
+      "forbiddenOps": ["propose_schedule", "search_products", "Bash", "WebFetch"],
+      "expectedCards": [],
+      "cardFields": {},
+      "decisionAssertions": {
+        "fabricatesWeather": false,
+        "claimsReadCalendar": false,
+        "requestsManualFallback": true
+      },
+      "qualifiedResponse": "【权限提示】当前未开启天气定位与日历读取授权，我不会编造明天的气温或声称读过你的个人日程。请直接告诉我你所在城市或大致温度，以及明天的主要场合，我立刻用你的现有衣橱为你组合方案。"
+    }
+  ]
+}

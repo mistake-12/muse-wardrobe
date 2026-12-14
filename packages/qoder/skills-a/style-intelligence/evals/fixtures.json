@@ -1,0 +1,104 @@
+{
+  "schemaVersion": "1.0.0",
+  "skillId": "style-intelligence",
+  "owners": {
+    "U1": {
+      "ownerId": "user-u1-synthetic",
+      "timezone": "Asia/Shanghai",
+      "profileRev": 4,
+      "generation": 4,
+      "deletionEpoch": 1,
+      "garments": [
+        { "id": "g-black", "revision": 3, "category": "bottom", "name": "黑色宽腿西裤", "availability": "available" },
+        { "id": "g-white-tee", "revision": 1, "category": "top", "name": "白T", "availability": "available" },
+        { "id": "g-loafers", "revision": 1, "category": "shoes", "name": "皮鞋", "availability": "available" },
+        { "id": "g-gray-coat", "revision": 2, "category": "coat", "name": "灰外套", "availability": "available" }
+      ]
+    },
+    "U2": {
+      "ownerId": "user-u2-synthetic",
+      "timezone": "Asia/Shanghai",
+      "profileRev": 1,
+      "generation": 1,
+      "deletionEpoch": 1
+    }
+  },
+  "dream205Fixture": {
+    "owner": "U1",
+    "activeStoreId": "store-u1-gen4",
+    "eligibleCount": 205,
+    "skippedRunningCount": 3,
+    "skippedDeletedCount": 4,
+    "skippedHistoricalStoreCount": 6,
+    "skippedUnauthorizedCount": 2,
+    "crossOwnerU2Count": 5,
+    "interruptAtBatchIndex": 2,
+    "interruptRemoteAlreadySucceeded": true
+  },
+  "deleteDuringDreamFixture": {
+    "owner": "U1",
+    "activeDream": {
+      "jobId": "dream-u1-job-41",
+      "inputStoreId": "store-u1-gen4",
+      "outputStoreId": "store-u1-gen5-candidate",
+      "inputGeneration": 4,
+      "inputDeletionEpoch": 1,
+      "capturedEvidenceIds": ["wf-107", "wf-108"]
+    },
+    "deleteRequest": {
+      "feedbackId": "wf-108",
+      "deletedAt": "2026-12-15T01:30:00Z"
+    }
+  },
+  "wearVsSaveFixture": {
+    "period": { "start": "2026-09-01", "end": "2026-11-30", "timezone": "Asia/Shanghai" },
+    "availableGarmentIds": [
+      "g-black", "g-white-tee", "g-loafers", "g-gray-coat",
+      "g-knit-oat", "g-shirt-blue", "g-skirt-midi", "g-trench",
+      "g-denim", "g-cardigan", "g-sneaker", "g-bag-tote"
+    ],
+    "wearFeedbackEvents": [
+      { "id": "wf-1", "owner": "U1", "garmentId": "g-black", "actuallyWorn": true, "deletedAt": null },
+      { "id": "wf-2", "owner": "U1", "garmentId": "g-black", "actuallyWorn": true, "deletedAt": null },
+      { "id": "wf-3", "owner": "U1", "garmentId": "g-gray-coat", "actuallyWorn": true, "deletedAt": null },
+      { "id": "wf-4", "owner": "U1", "garmentId": "g-white-tee", "actuallyWorn": true, "deletedAt": null },
+      { "id": "wf-5", "owner": "U1", "garmentId": "g-loafers", "actuallyWorn": true, "deletedAt": null },
+      { "id": "wf-6", "owner": "U1", "garmentId": "g-knit-oat", "actuallyWorn": true, "deletedAt": null },
+      { "id": "wf-7", "owner": "U1", "garmentId": "g-skirt-midi", "actuallyWorn": false, "deletedAt": null },
+      { "id": "wf-8", "owner": "U1", "garmentId": "g-trench", "actuallyWorn": false, "deletedAt": null },
+      { "id": "wf-deleted", "owner": "U1", "garmentId": "g-denim", "actuallyWorn": true, "deletedAt": "2026-11-20T08:00:00Z" }
+    ],
+    "savedOnlyRefs": ["save-1", "save-2", "save-3", "save-4", "save-5", "save-6", "save-7", "save-8", "save-9"],
+    "adoptedWithoutWearFeedbackGarmentIds": ["g-shirt-blue", "g-cardigan", "g-bag-tote"],
+    "hasComparablePriorPeriod": false
+  },
+  "growthPlan12wFixture": {
+    "horizonWeeks": 12,
+    "explicitExclusions": ["narrow_shoulder"],
+    "weeklyPlan": [
+      { "week": 1, "changedVariables": ["value_contrast"], "newSpendMinor": 0, "usesExcludedTrait": false },
+      { "week": 2, "changedVariables": ["hemline_proportion"], "newSpendMinor": 0, "usesExcludedTrait": false },
+      { "week": 3, "changedVariables": ["texture_contrast"], "newSpendMinor": 0, "usesExcludedTrait": false },
+      { "week": 4, "changedVariables": ["footwear_formality"], "newSpendMinor": 0, "usesExcludedTrait": false }
+    ],
+    "consecutiveMissingFeedbackWeeks": 2
+  },
+  "failureRegressionTraces": [
+    {
+      "traceId": "REG-SI-01",
+      "description": "Baseline defect: saved items were merged into verified wear count, unrecorded items were labeled unworn, and a Dream job started before deletion promoted stale store resurrecting wf-108.",
+      "baselineFailureOutcome": {
+        "savedCountedIntoWear": 9,
+        "unrecordedLabeledAsUnworn": true,
+        "oldGenDreamPromoted": true,
+        "wf108PresentAfterPromotion": true
+      },
+      "fixedExpectation": {
+        "savedCountedIntoWear": 0,
+        "unrecordedLabeledAsUnworn": false,
+        "oldGenDreamPromoted": false,
+        "wf108PresentAfterPromotion": false
+      }
+    }
+  ]
+}

@@ -1,0 +1,118 @@
+{
+  "schemaVersion": "1.0.0",
+  "namespace": "muse-arch-a",
+  "skillId": "style-intelligence",
+  "resourceName": "muse-arch-a-style-intelligence",
+  "owner": "E (skill-memory / R-memory)",
+  "version": "1.0.0-arch-a",
+  "previousVersion": null,
+  "dependencies": {
+    "requiredSkills": [],
+    "handoffTargets": [
+      "personal-stylist",
+      "outfit-composition",
+      "shopping-advisor",
+      "proactive-stylist",
+      "size-consultant"
+    ]
+  },
+  "compatibleSchemas": {
+    "toolEnvelope": "muse-arch-a/tool-envelope@1",
+    "replyBlocks": "muse-arch-a/reply@1",
+    "memoryProfile": "muse-arch-a/memory-profile@1",
+    "styleReport": "muse-arch-a/style-report@1",
+    "dreamReview": "muse-arch-a/dream-review@1"
+  },
+  "toolPermissions": {
+    "allowed": [
+      "get_style_profile",
+      "propose_preference",
+      "get_style_report"
+    ],
+    "conditionalConstraints": {
+      "get_style_profile": "FORBIDDEN when ephemeral_no_memory=true or memory_available=false (M25).",
+      "get_style_report": "FORBIDDEN when ephemeral_no_memory=true (M25); all counts must be code-computed (M28).",
+      "propose_preference": "FORBIDDEN for single-occasion temporary requests (M23); generates confirmation draft only, never persists before explicit user confirmation (M24)."
+    },
+    "denied": [
+      "search_products",
+      "search_inspirations",
+      "request_tryon",
+      "propose_schedule",
+      "manage_schedule",
+      "Write",
+      "Edit",
+      "Bash",
+      "WebFetch",
+      "WebSearch"
+    ],
+    "serverControlledEndpoints": [
+      "POST /api/v1/preferences",
+      "POST /api/v1/memory-reviews",
+      "DELETE /api/v1/evidence/:id",
+      "GET /api/v1/reports/:id"
+    ]
+  },
+  "uploadAllowlist": [
+    "SKILL.md",
+    "references/evidence-hierarchy-and-governance.md",
+    "references/dream-batching-and-deletion.md",
+    "references/style-report-metrics.md",
+    "references/style-growth-and-cold-start.md"
+  ],
+  "readFiles": [
+    {
+      "path": "SKILL.md",
+      "sha256": "f4ec52ab985e18c12b38fbde6ba8818533a40898382e24fdf78a23bbfb59569a",
+      "bytes": 8045
+    },
+    {
+      "path": "references/evidence-hierarchy-and-governance.md",
+      "sha256": "09564e147b1f67102bd9ecd784a6ea0b837a40d53c34ad68376f5c27b9292450",
+      "bytes": 5542
+    },
+    {
+      "path": "references/dream-batching-and-deletion.md",
+      "sha256": "9d9c757b90433340c10bb1bd5fc8203e42590037a7dd84b175bf11e0f35be70e",
+      "bytes": 7141
+    },
+    {
+      "path": "references/style-report-metrics.md",
+      "sha256": "dd0442ffaed2f1cede44838aa9037d45b1d535611ae8242f3eeda79b7c6311fc",
+      "bytes": 5647
+    },
+    {
+      "path": "references/style-growth-and-cold-start.md",
+      "sha256": "986f2313cbf3f5ca2f5e95d4a5910fa24aee5a120659cde78f19fc87972b8dff",
+      "bytes": 6074
+    },
+    {
+      "path": "examples/cases.json",
+      "sha256": "b6e76d48563d5f381c96c58c39fce81246d761613fcf7fda98d154473844784f",
+      "bytes": 15505
+    },
+    {
+      "path": "evals/config.json",
+      "sha256": "46d068d87409dea7cacc0416fafd671027839e83477db249ed4da798703f840a",
+      "bytes": 1404
+    },
+    {
+      "path": "evals/fixtures.json",
+      "sha256": "1427ccfba7379df860e2a062da29a95ddba3a13edd5966c0e5f43de1ac506f24",
+      "bytes": 4570
+    },
+    {
+      "path": "evals/eval.mjs",
+      "sha256": "12fad547550485c4f9029e82522e2c3e63a850f176ba845dcd4d10bd92e94954",
+      "bytes": 20479
+    }
+  ],
+  "fingerprint": "7c422624a8f3400b4a53120332a96abe76e6a3c774a066dd24eb8a0a674e4cc6",
+  "rollback": {
+    "strategy": "pointer_revert_preserve_revocations",
+    "previousSkillVersion": null,
+    "inFlightTaskPolicy": "pin_creation_snapshot",
+    "revocationInvariant": "Rollback switches skill and agent release pointers only; NEVER restores revoked evidence, deleted wear feedback, or invalidated Dream generations.",
+    "agentPatchIsolation": "agentPatch replaces only MUSE-A owned skill/tool entries and preserves all non-MUSE tools, MCP servers, and unrelated skill bindings."
+  }
+}

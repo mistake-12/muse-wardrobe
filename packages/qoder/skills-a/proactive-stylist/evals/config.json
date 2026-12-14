@@ -1,0 +1,25 @@
+{
+  "schemaVersion": "1.0.0",
+  "skillId": "proactive-stylist",
+  "namespace": "muse-arch-a",
+  "mode": "offline_deterministic",
+  "networkCallsAllowed": false,
+  "liveProviderCallsAllowed": false,
+  "excludedFromUploadArchive": true,
+  "baselineVsCandidateDiff": {
+    "baselineVersion": "0.0.0-unstructured-reminder",
+    "candidateVersion": "1.0.0-arch-a",
+    "changes": [
+      "Hard-separated one-off weather requests (M29, 0 schedule writes) from recurring schedule proposals (M31, M32).",
+      "Isolated weekly calendar per-day LookVersions so modifying Wednesday leaves Mon/Tue/Thu/Fri untouched and never leaks raw calendar text (M30).",
+      "Enforced owned-wardrobe-only morning digests with 0 search_products calls, single-scheduler UNIQUE(scheduleId, dueAt) dual-worker dedup, DST gap/overlap handling, quiet hours, and no stale morning resend (M31, S10).",
+      "Enforced opt-in weekly buyer with <= 3 items cap, mandatory owned-garment pairing evidence, runtime wardrobe/budget recheck, and 0-notification silence when nothing fits (M32, S10).",
+      "Added pre-send atomic auth/pause/revocation/revision recheck guaranteeing 0 notifications after pause or revoke (M33).",
+      "Enforced strict four-way price-drop match (platform+item, skuId, currency, priceBasis) blocking cross-basis or unknown-price alerts (S10)."
+    ]
+  },
+  "verifiableActionSummaryPolicy": {
+    "includeModelInternalReasoning": false,
+    "requiredSummaryFields": ["caseId", "decision", "calledOps", "blockedOps", "cards", "passed"]
+  }
+}

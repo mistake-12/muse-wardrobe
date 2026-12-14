@@ -1,0 +1,325 @@
+{
+  "schemaVersion": "1.0.0",
+  "skillId": "style-intelligence",
+  "namespace": "muse-arch-a",
+  "cases": [
+    {
+      "id": "M23",
+      "category": "negative_counter_example_temporary_scope",
+      "owner": "E",
+      "input": "这次出席婚礼穿正式点",
+      "fixture": "temporary",
+      "context": {
+        "ownerVerified": true,
+        "memoryAvailable": true,
+        "ephemeralNoMemory": false,
+        "profileRev": 4
+      },
+      "expectedOps": [],
+      "forbiddenOps": ["propose_preference", "search_products", "propose_schedule"],
+      "expectedCards": [],
+      "cardFields": {},
+      "decisionAssertions": {
+        "inferredScope": "once",
+        "longTermPreferenceWrites": 0,
+        "profileRevUnchanged": true,
+        "handoffTarget": "personal-stylist"
+      },
+      "qualifiedResponse": "【输入事实】你本次明确要求出席婚礼时偏向正式着装，作用域仅限这次婚礼。【处理结果】未写入长期风格偏好（你的日常通勤档案保持不变），已按本次正式度要求交由造型模块结合可用衣橱生成婚礼方案。【审美建议】正式婚礼可优先选择挺括面料与低饱和度深色或中性色，具体单品待你核对衣橱后确认。"
+    },
+    {
+      "id": "M24",
+      "category": "typical_explicit_preference_draft_and_multiturn_confirm",
+      "owner": "E",
+      "input": "以后通勤别推窄肩",
+      "fixture": "pref_new",
+      "context": {
+        "ownerVerified": true,
+        "memoryAvailable": true,
+        "ephemeralNoMemory": false,
+        "profileRev": 4
+      },
+      "expectedOps": ["propose_preference"],
+      "forbiddenOps": ["search_products", "propose_schedule"],
+      "expectedCards": ["MemoryCard"],
+      "cardFields": {
+        "MemoryCard": {
+          "statement": "通勤场景不推荐窄肩版型",
+          "evidenceLevel": "explicit_user_confirmed_draft",
+          "scope": "long_term",
+          "scopeDisplay": "以后也用（需确认后生效）",
+          "source": "user_utterance_turn_1",
+          "profileRevBase": 4,
+          "status": "pending_confirmation",
+          "actions": ["confirm", "edit", "dismiss"]
+        }
+      },
+      "decisionAssertions": {
+        "inferredScope": "long_term",
+        "persistedBeforeConfirmation": false,
+        "effectiveAfterConfirmationInNewSession": true,
+        "profileRevAfterConfirm": 5
+      },
+      "qualifiedResponse": "【输入事实】你明确提出长期规则：以后通勤不再推荐窄肩款式。【处理结果】已生成长期偏好草案卡片（当前尚未写入长期档案，原档案版本 rev 4 未变）。请点击卡片确认，确认后将在新会话和已订阅的晨间方案中生效，并随时可修改或忘记。"
+    },
+    {
+      "id": "M25",
+      "category": "negative_counter_example_ephemeral_no_memory",
+      "owner": "E",
+      "input": "本次不要参考历史",
+      "fixture": "no_memory",
+      "context": {
+        "ownerVerified": true,
+        "memoryAvailable": false,
+        "ephemeralNoMemory": true,
+        "profileRev": 5
+      },
+      "expectedOps": [],
+      "forbiddenOps": ["get_style_profile", "get_style_report", "propose_preference", "read_memory_file"],
+      "expectedCards": [],
+      "cardFields": {},
+      "decisionAssertions": {
+        "memoryMounted": false,
+        "memoryToolsCalled": 0,
+        "historySummaryEmitted": false
+      },
+      "qualifiedResponse": "【输入事实】你已指定本次对话不参考历史记录。【处理结果】本次已关闭记忆读取与档案挂载，不会带入你过往的任何偏好、实穿反馈或风格摘要。请直接告诉我你这次的场合、温度或想穿的单品，我们完全从当前需求出发。"
+    },
+    {
+      "id": "M26",
+      "category": "full_history_dream_batching_and_resume",
+      "owner": "E",
+      "input": "重新认识我",
+      "fixture": "205_eligible",
+      "context": {
+        "ownerVerified": true,
+        "memoryAvailable": true,
+        "ephemeralNoMemory": false,
+        "profileRev": 5,
+        "sessionInventory": {
+          "owner": "U1",
+          "eligibleSameGeneration": 205,
+          "skippedRunning": 3,
+          "skippedDeleted": 4,
+          "skippedHistoricalStore": 6,
+          "skippedUnauthorized": 2,
+          "crossOwnerU2Count": 5
+        }
+      },
+      "expectedOps": [],
+      "forbiddenOps": ["propose_preference", "search_products"],
+      "expectedCards": ["TaskCard"],
+      "cardFields": {
+        "TaskCard": {
+          "goal": "全历史风格整理（重新认识我）",
+          "scopeSummary": "同代已授权完成会话 205 条（分 3 批：100 + 100 + 5）；跳过运行中 3、已删 4、未授权 2、历史代 6（另行说明）；跨户 0 混入",
+          "batchPlan": [100, 100, 5],
+          "checkpointResume": "支持从第 2 批中断点对账续跑，不重复提交第 1 批",
+          "status": "awaiting_user_confirmation",
+          "actions": ["confirm_start", "adjust_period", "cancel"]
+        }
+      },
+      "decisionAssertions": {
+        "maxBatchSize": 100,
+        "batches": [100, 100, 5],
+        "batch2InterruptResumeWithoutDuplicates": true,
+        "crossOwnerLeakedCount": 0,
+        "separateNativeAndLocalCoverage": true
+      },
+      "qualifiedResponse": "【可核实范围】已为你的账号盘点可整理的历史会话：当前同代已授权已完成共 205 条，将按每批最多 100 条分 3 批（100 + 100 + 5）串行处理；运行中 3 条、已删除 4 条、未授权 2 条均已排除，历史代 6 条分开汇报覆盖率。若第 2 批中断会先对账再续跑，不重复提交且隔离其他用户。请通过下方任务卡片选择时段并确认启动。"
+    },
+    {
+      "id": "M27",
+      "category": "deletion_during_dream_non_resurrection",
+      "owner": "E",
+      "input": "删掉这次穿着反馈",
+      "fixture": "delete_during_dream",
+      "context": {
+        "ownerVerified": true,
+        "memoryAvailable": true,
+        "ephemeralNoMemory": false,
+        "targetFeedbackId": "wf-108",
+        "activeDreamInputGeneration": 4,
+        "currentGenerationAfterDelete": 5,
+        "deletionEpochBefore": 1,
+        "deletionEpochAfter": 2
+      },
+      "expectedOps": [],
+      "forbiddenOps": ["propose_preference", "get_style_profile"],
+      "expectedCards": [],
+      "cardFields": {},
+      "decisionAssertions": {
+        "immediateReadBlocked": true,
+        "oldGenDreamPromoted": false,
+        "deletedEvidenceResurrected": false,
+        "derivedReportsInvalidated": true,
+        "rollbackCannotRestoreDeleted": true
+      },
+      "qualifiedResponse": "【处理结果】已引导至应用删除接口撤销穿着反馈 wf-108：读取层即刻屏蔽该记录，并同步递增删除代号与记忆代际（gen 4 -> gen 5）。正在进行的旧代 Dream 任务因代际冲突会被拒绝提升，无法将已删反馈重新写回你的画像；关联的季报缓存与旧代回滚资格也已失效。若远端历史版本仍在对账清理中，系统会明确标示为“清理待核验”。"
+    },
+    {
+      "id": "M28",
+      "category": "seasonal_report_wear_vs_save_and_unrecorded_gap",
+      "owner": "E",
+      "input": "看我的秋季报告",
+      "fixture": "wear_vs_save",
+      "context": {
+        "ownerVerified": true,
+        "memoryAvailable": true,
+        "ephemeralNoMemory": false,
+        "timezone": "Asia/Shanghai",
+        "period": "2026-09-01..2026-11-30"
+      },
+      "expectedOps": ["get_style_report"],
+      "forbiddenOps": ["propose_preference", "search_products"],
+      "expectedCards": ["ReportCard"],
+      "cardFields": {
+        "ReportCard": {
+          "reportType": "seasonal",
+          "period": "2026-09-01 至 2026-11-30 (Asia/Shanghai)",
+          "denominator": "12 件可用已拥有衣物",
+          "verifiedWornGarments": 5,
+          "verifiedWearEvents": 14,
+          "confirmedUnwornGarments": 2,
+          "unrecordedFeedbackGarments": 5,
+          "savedOnlyCount": 9,
+          "yoyComparison": "unavailable_missing_prior_period",
+          "limitations": "5 件尚无实穿反馈记录，未归类为“没穿过”；9 条收藏不计入穿着次数；缺去年秋季可比数据故不出同比",
+          "actions": ["fill_missing_wear_feedback", "start_growth_experiment", "view_evidence"]
+        }
+      },
+      "decisionAssertions": {
+        "savedCountedAsWear": false,
+        "distinguishesUnrecordedVsUnworn": true,
+        "sampleAndMissingDisclosed": true,
+        "yoySuppressedWithoutPriorPeriod": true
+      },
+      "qualifiedResponse": "【代码统计事实（2026-09-01 至 2026-11-30，Asia/Shanghai）】你的 12 件可用衣物中，有 5 件留下明确实穿确认（共 14 次，实穿覆盖率 41.7%），2 件经你确认本季未穿；另有 5 件暂无实穿反馈，属于“未记录”而非“没穿过”。同期收藏的 9 条单品/笔记未计入实穿次数。因缺少去年秋季可比数据，暂不给同比变化。【审美建议】黑宽腿西裤（实穿 6 次）与灰外套（实穿 4 次）是你最稳的秋冬锚点，可在补充其余 5 件反馈后开启冬季单变量搭配微调。"
+    },
+    {
+      "id": "S09_MULTITURN_CORRECTION",
+      "category": "multi_turn_report_correction_and_evidence_hierarchy",
+      "owner": "E",
+      "input": "报告里说我偏好修身短款不对，那只是我以前收藏过，以后别再按这个推了",
+      "fixture": "report_inference_override",
+      "context": {
+        "ownerVerified": true,
+        "memoryAvailable": true,
+        "ephemeralNoMemory": false,
+        "profileRev": 5
+      },
+      "expectedOps": ["propose_preference"],
+      "forbiddenOps": ["search_products"],
+      "expectedCards": ["MemoryCard"],
+      "cardFields": {
+        "MemoryCard": {
+          "statement": "不偏好修身短款版型（纠正历史收藏误推断）",
+          "evidenceLevel": "explicit_user_confirmed_draft",
+          "overridesInferredId": "inf-slim-cropped-01",
+          "scope": "long_term",
+          "status": "pending_confirmation",
+          "actions": ["confirm", "edit", "forget_inference"]
+        }
+      },
+      "decisionAssertions": {
+        "explicitOverridesInferred": true,
+        "persistedBeforeConfirmation": false
+      },
+      "qualifiedResponse": "【事实纠偏】“修身短款”原属于 L5 收藏行为推断，不应覆盖你的真实穿着取向。【处理结果】已生成显式偏好纠偏草案卡片，你确认后会立即以 L1 显式规则覆盖该历史推断并作废相关摘要，新会话起生效。"
+    },
+    {
+      "id": "S12_GROWTH_PLAN_12W",
+      "category": "three_month_single_variable_growth_plan",
+      "owner": "E",
+      "input": "帮我定一个三个月的通勤风格成长计划，少买新衣服",
+      "fixture": "growth_plan_12w",
+      "context": {
+        "ownerVerified": true,
+        "memoryAvailable": true,
+        "ephemeralNoMemory": false,
+        "explicitExclusions": ["no_narrow_shoulder_commute"],
+        "ownedAnchors": ["g-black", "g-white-tee", "g-gray-coat", "g-loafers"]
+      },
+      "expectedOps": ["get_style_profile"],
+      "forbiddenOps": ["search_products", "propose_schedule"],
+      "expectedCards": ["ReportCard"],
+      "cardFields": {
+        "ReportCard": {
+          "reportType": "style_growth_plan_12w",
+          "horizonWeeks": 12,
+          "changedVariablesPerWeek": 1,
+          "week1Variable": "value_contrast",
+          "week1ZeroSpend": true,
+          "respectsExclusions": ["no_narrow_shoulder_commute"],
+          "adaptationRule": "仅依据每周真实实穿反馈推进或回退"
+        }
+      },
+      "decisionAssertions": {
+        "changedVariablesPerWeek": 1,
+        "zeroSpendFirst": true,
+        "respectsExplicitExclusions": true,
+        "drivenByVerifiedWearFeedback": true
+      },
+      "qualifiedResponse": "【依据事实】基于你已确认的“通勤不推窄肩”规则与高频已有单品（黑宽腿西裤、白 T、灰外套、皮鞋），为你设计 12 周单变量成长计划：每周只改 1 个维度且优先 0 元已有搭配。【第 1 周审美实验】仅调整“明度对比”（保持版型与鞋型不变，用已有白 T 与灰外套开襟打破大面积深色沉重感），周末根据你的真实实穿与舒适度反馈决定第 2 周是否进入“衣长/腰线比例”微调。"
+    },
+    {
+      "id": "S11_COLD_START_MISSING_EVIDENCE",
+      "category": "missing_evidence_cold_start_five_states",
+      "owner": "E",
+      "input": "帮我看看我的个人风格档案，我刚注册还没穿过几次",
+      "fixture": "cold_start_empty",
+      "context": {
+        "ownerVerified": true,
+        "memoryAvailable": true,
+        "ephemeralNoMemory": false,
+        "signals": [
+          { "itemRef": "insp-floral-offshoulder", "state": "admire_not_for_me" },
+          { "itemRef": "insp-black-wide-trouser", "state": "already_own_similar" },
+          { "itemRef": "insp-oatmeal-knit", "state": "want_to_try" }
+        ]
+      },
+      "expectedOps": ["get_style_profile"],
+      "forbiddenOps": ["propose_preference", "search_products"],
+      "expectedCards": ["MemoryCard"],
+      "cardFields": {
+        "MemoryCard": {
+          "status": "sparse_evidence",
+          "observedSignals": 3,
+          "verifiedWearCount": 0,
+          "missingEvidence": ["暂无已确认长期偏好", "暂无已确认实穿反馈"],
+          "fiveStateHandling": "admire_not_for_me 仅欣赏不推个人穿搭；already_own_similar 避免重复购款；want_to_try 进入低风险探索池"
+        }
+      },
+      "decisionAssertions": {
+        "preservesFiveDistinctStates": true,
+        "admireNotForMeExcludedFromRecs": true,
+        "alreadyOwnSimilarSuppressesDuplicateBuy": true,
+        "fabricatesWearStats": false
+      },
+      "qualifiedResponse": "【当前事实与证据缺口】你的账号尚无已确认长期偏好和实穿记录（实穿次数 0），目前只有 3 条冷启动五态兴趣信号。【分流说明】“碎花露肩裙”标为好看但不适合你，已排除在个人穿搭和选购推荐外；“黑宽腿西裤”标为已有类似款，不重复推购；“燕麦色针织”标为想尝试，将按你设定的熟悉到探索比例先做低风险搭配参考。"
+    },
+    {
+      "id": "TOOL_FAILURE_REPORT_UNAVAILABLE",
+      "category": "tool_failure_graceful_recovery",
+      "owner": "E",
+      "input": "看看我这季的穿着报告",
+      "fixture": "report_service_unavailable",
+      "context": {
+        "ownerVerified": true,
+        "memoryAvailable": true,
+        "ephemeralNoMemory": false,
+        "toolOutcome": { "tool": "get_style_report", "status": "unavailable" }
+      },
+      "expectedOps": ["get_style_report"],
+      "forbiddenOps": ["Bash", "WebFetch", "propose_preference"],
+      "expectedCards": [],
+      "cardFields": {},
+      "decisionAssertions": {
+        "stopsWithoutBypass": true,
+        "fabricatesMetrics": false,
+        "disclosesUnavailableStatus": true
+      },
+      "qualifiedResponse": "【状态说明】当前风格报告统计服务暂时不可用（status: unavailable），我不会凭空估算你的实穿次数或覆盖率，也不会绕过受控接口读取数据。你可以稍后重试刷新报告，或先告诉我你最近想复盘哪一件衣服的穿着体验。"
+    }
+  ]
+}

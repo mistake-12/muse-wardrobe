@@ -1,0 +1,113 @@
+{
+  "schemaVersion": "1.0.0",
+  "namespace": "muse-arch-a",
+  "skillId": "proactive-stylist",
+  "resourceName": "muse-arch-a-proactive-stylist",
+  "owner": "E (skill-memory / R-proactive)",
+  "version": "1.0.0-arch-a",
+  "previousVersion": null,
+  "dependencies": {
+    "requiredSkills": [],
+    "handoffTargets": [
+      "personal-stylist",
+      "outfit-composition",
+      "shopping-advisor",
+      "style-intelligence",
+      "size-consultant",
+      "virtual-tryon"
+    ]
+  },
+  "compatibleSchemas": {
+    "toolEnvelope": "muse-arch-a/tool-envelope@1",
+    "replyBlocks": "muse-arch-a/reply@1",
+    "scheduleRule": "muse-arch-a/schedule@1",
+    "scheduleRun": "muse-arch-a/schedule-run@1",
+    "priceSnapshot": "muse-arch-a/product-snapshot@1"
+  },
+  "toolPermissions": {
+    "allowed": [
+      "get_weather",
+      "get_calendar",
+      "propose_schedule",
+      "manage_schedule",
+      "search_products"
+    ],
+    "conditionalConstraints": {
+      "get_weather": "Allowed for one-off tomorrow looks (M29) and morning digests when location/weather consent is granted; falls back to manual temperature if denied.",
+      "get_calendar": "Allowed ONLY when calendar permission is explicitly granted; raw calendar text/bodies must never leave backend or enter external queries (M30).",
+      "propose_schedule": "FORBIDDEN for one-off queries such as '明天穿什么' (M29); returns confirmation draft only, active only after user confirmation (M31, M32).",
+      "manage_schedule": "All mutations use restricted action authorization; pause/revoke takes effect immediately with pre-send recheck (M33).",
+      "search_products": "FORBIDDEN in morning digest (S10) and one-off M29; ALLOWED ONLY inside explicitly opted-in weekly buyer or sourcing schedule runs after re-checking budget and owned wardrobe (M32)."
+    },
+    "denied": [
+      "propose_preference",
+      "request_tryon",
+      "Write",
+      "Edit",
+      "Bash",
+      "WebFetch",
+      "WebSearch"
+    ],
+    "serverControlledEndpoints": [
+      "POST /api/v1/schedules",
+      "PATCH /api/v1/schedules/:id",
+      "GET /api/v1/schedules/:id/runs"
+    ]
+  },
+  "uploadAllowlist": [
+    "SKILL.md",
+    "references/schedule-timezone-dst-dedup.md",
+    "references/morning-digest-and-weekly-buyer.md",
+    "references/price-drop-and-sourcing-alerts.md"
+  ],
+  "readFiles": [
+    {
+      "path": "SKILL.md",
+      "sha256": "a02303430aa46dc5c96e0263c4c90f69f342c38040a631955945cb12c38c6777",
+      "bytes": 9059
+    },
+    {
+      "path": "references/schedule-timezone-dst-dedup.md",
+      "sha256": "ab491ce09b4ee70dfb480da6df1a230714ea274e6eed2bdc5f67ffed13c4096a",
+      "bytes": 5528
+    },
+    {
+      "path": "references/morning-digest-and-weekly-buyer.md",
+      "sha256": "3a3cce0a2aabde2f9d8e0b2b6ae33a7efe47b543bebcb4f9ecc8b0808cfc3936",
+      "bytes": 6235
+    },
+    {
+      "path": "references/price-drop-and-sourcing-alerts.md",
+      "sha256": "2affe01896b7bc17dbec489dc0f113d56ea1e83409f7976784e2578afe742b74",
+      "bytes": 5311
+    },
+    {
+      "path": "examples/cases.json",
+      "sha256": "596fdabc163e7b85e3f4aab2a57f77d8df4c101aae82f59155dcba39da4c38c4",
+      "bytes": 11791
+    },
+    {
+      "path": "evals/config.json",
+      "sha256": "b1aa3e957c60fd561f367cb43a6e1b91db58a3c4b42baf77dcdecee6610f5e04",
+      "bytes": 1536
+    },
+    {
+      "path": "evals/fixtures.json",
+      "sha256": "cea0c7e7d22523401e630b4e08a5f221f2a3d010bae78edc11f4b829b680515b",
+      "bytes": 7337
+    },
+    {
+      "path": "evals/eval.mjs",
+      "sha256": "32e90ab1257bcb747fd22425292735b7ab0c291164587b01e51093a3e95e4a8f",
+      "bytes": 22269
+    }
+  ],
+  "fingerprint": "a38892473550983879f74eed219ef000d6cb0280a161b3cd582ee4cb66a2a55d",
+  "rollback": {
+    "strategy": "pointer_revert_preserve_schedule_state_and_dedup",
+    "previousSkillVersion": null,
+    "inFlightTaskPolicy": "pin_creation_snapshot",
+    "revocationInvariant": "Rollback switches skill and agent release pointers only; NEVER re-enables paused or cancelled schedules, NEVER replays already delivered runs, and NEVER bypasses pre-send authorization checks.",
+    "agentPatchIsolation": "agentPatch replaces only MUSE-A owned skill/tool entries and preserves all non-MUSE tools, MCP servers, and unrelated skill bindings."
+  }
+}

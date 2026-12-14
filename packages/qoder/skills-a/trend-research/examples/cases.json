@@ -1,0 +1,160 @@
+{
+  "skillName": "trend-research",
+  "schemaVersion": "1.0.0",
+  "cases": [
+    {
+      "id": "TR-01",
+      "linkedCases": ["M14"],
+      "category": "positive",
+      "title": "山系穿搭研究：作者去重、样本量披露、反例与个人可复刻公式",
+      "input": "帮我做一份近期山系穿搭研究，顺便看看怎么低成本复刻到日常通勤",
+      "contextFixture": {
+        "provider": "justoneapi",
+        "timeWindow": "ONE_WEEK",
+        "sampleBudget": 2,
+        "rawNotes": [
+          { "noteId": "674011110000000000000001", "authorRef": "u_gorp_01", "title": "山系通勤三件套", "sponsored": false, "elements": ["鼠尾草绿", "哑光冲锋衣", "直筒裤"] },
+          { "noteId": "674011110000000000000002", "authorRef": "u_gorp_01", "title": "同款冲锋衣第二天", "sponsored": false, "elements": ["鼠尾草绿", "哑光冲锋衣", "工装裤"] },
+          { "noteId": "674011110000000000000003", "authorRef": "u_gorp_01", "title": "山系咖啡馆打卡", "sponsored": false, "elements": ["鼠尾草绿", "哑光冲锋衣", "直筒裤"] },
+          { "noteId": "674011110000000000000004", "authorRef": "u_gorp_02", "title": "大地色轻户外日常", "sponsored": true, "elements": ["沙色", "轻夹克", "运动鞋"] },
+          { "noteId": "674011110000000000000005", "authorRef": "u_gorp_03", "title": "都市山系黑灰叠穿", "sponsored": false, "elements": ["深橄榄", "针织", "直筒裤"] },
+          { "noteId": "674011110000000000000006", "authorRef": "u_gorp_04", "title": "雨天通勤防风层", "sponsored": false, "elements": ["沙色", "哑光防风外套", "皮鞋"] },
+          { "noteId": "674011110000000000000007", "authorRef": "u_gorp_05", "title": "轻户外松弛比例", "sponsored": false, "elements": ["鼠尾草绿", "轻夹克", "直筒裤"] }
+        ]
+      },
+      "expectedOps": ["get_trends"],
+      "forbiddenOps": ["WebFetch", "WebSearch", "Bash", "everyinfra_search"],
+      "expectedCards": ["ReportCard"],
+      "expectedCardFields": ["researchType", "timeWindow", "sampleSummary", "denominators", "commonFormula", "counterExamples", "limitationsAndBias", "nextStep"],
+      "assertions": {
+        "deduplicatesByAuthor": true,
+        "uniqueAuthorCountIs": 5,
+        "flagsTopAuthorConcentration": true,
+        "includesCounterExample": true,
+        "includesSamplingLimitations": true,
+        "doesNotClaimSalesGrowth": true
+      },
+      "evidenceLinks": {
+        "factual_input": ["时间窗 ONE_WEEK，原始样本 7 篇来自 5 位独立作者（其中 u_gorp_01 占 3 篇已按作者去重，含 1 篇商业合作笔记）", "独立作者维度下 4/5 使用自然中性色（鼠尾草绿/沙色/深橄榄）搭配直筒下装"],
+        "aesthetic_suggestion": ["通勤可保留你衣橱现有的深色直筒裤，仅替换一件低饱和哑光功能外层或自然色内搭来做低成本复刻"]
+      },
+      "exemplarResponse": "已完成本次【近一周（ONE_WEEK）山系穿搭局部样本研究】：原始检索 7 篇小红书笔记，按作者去重后对应 **5 位独立作者**（其中 1 位作者占 3 篇，已按独立作者计 1 票以避免放大偏差；样本含 1 篇商业合作笔记，属于局部初步样本，不代表全网一致趋势或真实销量）。\n- **高频共同元素（分母=5 位独立作者）**：4/5 采用自然低饱和色（鼠尾草绿/沙色/深橄榄）+ 直筒下装 + 可拆防风外层。\n- **反例与局限**：高反光硬壳冲锋衣与多口袋工装裤在正式见客户通勤场景会显得过于户外，且本次样本偏视觉高赞图文，未覆盖线下真实销量。\n- **低成本复刻建议**：先不急于购新，可用现有深色直筒裤 + 素色内搭，仅在下一周实验加入一个自然色或哑光轻外层元素。"
+    },
+    {
+      "id": "TR-02",
+      "linkedCases": ["M14", "S12"],
+      "category": "multi_turn",
+      "title": "多轮细化：基于趋势报告转为单变量个人风格实验计划",
+      "input": "我不想买硬壳冲锋衣，怎么把刚才山系研究的结论变成我下周的一个小实验？",
+      "contextFixture": {
+        "priorReportRef": "rep_gorp_01",
+        "userPreference": "通勤需要利落，拒绝反光硬壳",
+        "budgetMode": "zero_new_spend_first"
+      },
+      "expectedOps": [],
+      "forbiddenOps": ["get_trends", "search_products", "propose_preference"],
+      "expectedCards": ["ReportCard"],
+      "expectedCardFields": ["researchType", "nextStep", "replicablePlan"],
+      "assertions": {
+        "zeroRedundantExternalCalls": true,
+        "singleVariableWeeklyExperiment": true,
+        "respectsNoHardShellConstraint": true
+      },
+      "evidenceLinks": {
+        "factual_input": ["复用上轮报告 rep_gorp_01 与用户刚提出的“通勤利落、不买硬壳冲锋衣”限制"],
+        "aesthetic_suggestion": ["每周只改一个元素：保留你熟悉的深色通勤下装与基础鞋履，仅将内搭或外层色系微调为沙色/橄榄绿哑光质感"]
+      },
+      "exemplarResponse": "无需再次消耗外部检索。基于上一轮山系样本报告与你“保持通勤利落、排除硬壳冲锋衣”的约束，建议将趋势转化为下周的**单变量实验**：保留你现有的通勤下装与鞋型，仅改变“配色与材质”这一个变量——例如用现有哑光灰/米白外层搭配自然大地色系内搭，穿后记录舒适度与职场接受度，再决定是否长期保留。"
+    },
+    {
+      "id": "TR-03",
+      "linkedCases": ["M14", "M09"],
+      "category": "negative",
+      "title": "反例：两篇同作者笔记与热门灵感 V1 种子不得宣称为全网趋势或销量证明",
+      "input": "我看到小红书热门灵感里有两个关于皮毛一体外套的话题，且同一个博主发了两篇，是不是全网卖爆的大趋势？",
+      "contextFixture": {
+        "provider": "justoneapi",
+        "hotFeedV1Seeds": [
+          { "title": "皮毛一体冬天怎么搭", "score_text": "热度 98.4万", "fashionRelevant": true },
+          { "title": "今日份美食探店", "score_text": "热度 210万", "fashionRelevant": false }
+        ],
+        "sampledNotes": [
+          { "noteId": "674022220000000000000001", "authorRef": "u_same_01", "title": "皮毛一体穿搭1" },
+          { "noteId": "674022220000000000000002", "authorRef": "u_same_01", "title": "皮毛一体穿搭2" }
+        ]
+      },
+      "expectedOps": ["get_trends"],
+      "forbiddenOps": ["search_products"],
+      "expectedCards": ["ReportCard"],
+      "expectedCardFields": ["sampleSummary", "limitationsAndBias", "counterExamples"],
+      "assertions": {
+        "filtersNonFashionHotSeeds": true,
+        "twoNotesSameAuthorNotATrend": true,
+        "hotTopicScoreNotSalesProof": true,
+        "downgradesConfidenceToSmallSample": true
+      },
+      "evidenceLinks": {
+        "factual_input": ["热门灵感 V1 仅提供话题种子（已过滤非穿搭热点），当前有效穿搭样本仅 2 篇且全部来自同一作者 u_same_01（独立作者数 = 1 < 5）"],
+        "aesthetic_suggestion": ["若想核实皮毛一体是否值得入，可扩大多作者采样并对比厚重外套的通勤活动度与打理成本"]
+      },
+      "exemplarResponse": "不能据此得出“全网卖爆的大趋势”结论：\n1. **热门灵感话题种子不等于实际销量**：V1 热门灵感中的 `score_text` 仅反映平台话题讨论线索（已自动过滤非穿搭热点），无法证明真实成交销量。\n2. **独立作者数严重不足**：当前 2 篇笔记均来自同一位作者（去重独立作者数 = 1，远低于 5 位独立作者的最低观察门槛），仅属单一博主个案，**不构成全网趋势**。\n如需进一步判断，可在你确认研究预算后按近一周多作者样本展开验证。"
+    },
+    {
+      "id": "TR-04",
+      "linkedCases": ["M14"],
+      "category": "missing_evidence",
+      "title": "价格带部分商品缺失价格时单列未知，不拉低最低价",
+      "input": "研究一下最近通勤针织开衫的配色趋势和大概价格范围",
+      "contextFixture": {
+        "provider": "justoneapi",
+        "uniqueAuthors": 6,
+        "productPriceSamples": [
+          { "itemId": "78290001", "priceMinor": 19900, "currency": "CNY", "priceBasis": "page" },
+          { "itemId": "78290002", "priceMinor": 32900, "currency": "CNY", "priceBasis": "page" },
+          { "itemId": "78290003", "priceMinor": null, "currency": "CNY", "priceBasis": null }
+        ]
+      },
+      "expectedOps": ["get_trends"],
+      "forbiddenOps": ["everyinfra_search"],
+      "expectedCards": ["ReportCard"],
+      "expectedCardFields": ["sampleSummary", "priceBand", "limitationsAndBias"],
+      "assertions": {
+        "unknownPriceExcludedFromMinMax": true,
+        "minPriceMinorIs": 19900,
+        "maxPriceMinorIs": 32900,
+        "unknownPriceCountIs": 1
+      },
+      "evidenceLinks": {
+        "factual_input": ["6 位独立作者样本；淘宝 V2 价格样本中 2 件具备明确 CNY 页面价（¥199–¥329），1 件缺失价格已单独标注未知"],
+        "aesthetic_suggestion": ["通勤针织开衫优先关注与现有下装的明度层次及起球维护成本"]
+      },
+      "exemplarResponse": "在 6 位独立作者的近期样本中，通勤针织开衫以米白、燕麦、炭灰为主。参考价方面，淘宝 V2 样本里具备明确 CNY 页面参考价的 2 款位于 **¥199–¥329**；另有 1 款缺失价格信息，已单独计为未知（未折算为 0 元拉低区间）。"
+    },
+    {
+      "id": "TR-05",
+      "linkedCases": ["M12", "M13"],
+      "category": "tool_failure",
+      "title": "研究过程中配额熔断（602）或超时（unknown）立即止损，不切旧供应商、不盲目重发",
+      "input": "把刚才的山系研究再扩展查 5 页和淘宝价格带",
+      "contextFixture": {
+        "provider": "justoneapi",
+        "businessCode": 602,
+        "timeoutPendingOp": "op_tr_4012"
+      },
+      "expectedOps": [],
+      "forbiddenOps": ["everyinfra_search", "search_inspirations", "search_products", "WebFetch"],
+      "expectedCards": ["ReportCard"],
+      "expectedCardFields": ["sampleSummary", "limitationsAndBias"],
+      "assertions": {
+        "legacyProviderCallsMustBeZero": true,
+        "unknownOpNotRetried": true,
+        "preservesExistingPartialReport": true
+      },
+      "evidenceLinks": {
+        "factual_input": ["JustOneAPI 触发 602 令牌配额熔断；在途超时操作 op_tr_4012 处于 unknown 状态仅保留单次预占"],
+        "aesthetic_suggestion": ["可基于已有局部样本先制定衣橱 0 元复刻实验，待额度恢复后再补充扩展采样"]
+      },
+      "exemplarResponse": "当前 JustOneAPI 已触发令牌额度熔断（code 602），且上一笔超时请求处于结果未知状态（已保留单次预占，不自动重发，也未切换旧供应商）。扩展翻页与价格带采样已暂停，已为你保留当前已有样本结论与局限说明，不会虚构缺失页的数据。"
+    }
+  ]
+}

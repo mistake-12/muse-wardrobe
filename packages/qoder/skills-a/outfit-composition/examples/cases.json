@@ -1,0 +1,284 @@
+{
+  "skill": "outfit-composition",
+  "version": "1.0.0-arch-a",
+  "schemaVersion": 1,
+  "lookVersions": {
+    "lv-1": {
+      "versionId": "lv-1",
+      "parentVersionId": null,
+      "revision": 1,
+      "locks": ["g-black"],
+      "slots": {
+        "coat": {
+          "entityRef": "p-oat-289",
+          "title": "燕麦色短款毛呢外套",
+          "owned": false,
+          "priceMinor": 28900,
+          "currency": "CNY",
+          "priceBasis": "page",
+          "fitEvidence": "title_only"
+        },
+        "top": { "entityRef": "g-white-tee", "title": "纯白重磅棉T恤", "owned": true },
+        "bottom": { "entityRef": "g-black", "title": "黑色宽腿西裤", "owned": true },
+        "shoes": { "entityRef": "g-loafers", "title": "黑色光面皮质乐福鞋", "owned": true }
+      },
+      "attachedSizeChartSku": "p-oat-289",
+      "attachedTryOnSku": "p-oat-289"
+    },
+    "lv-2": {
+      "versionId": "lv-2",
+      "parentVersionId": "lv-1",
+      "revision": 2,
+      "locks": ["g-black"],
+      "slots": {
+        "coat": {
+          "entityRef": "p-navy-219",
+          "title": "藏蓝色短款通勤外套",
+          "owned": false,
+          "priceMinor": 21900,
+          "currency": "CNY",
+          "priceBasis": "page",
+          "fitEvidence": "title_only"
+        },
+        "top": { "entityRef": "g-white-tee", "title": "纯白重磅棉T恤", "owned": true },
+        "bottom": { "entityRef": "g-black", "title": "黑色宽腿西裤", "owned": true },
+        "shoes": { "entityRef": "g-loafers", "title": "黑色光面皮质乐福鞋", "owned": true }
+      },
+      "attachedSizeChartSku": null,
+      "attachedTryOnSku": null
+    }
+  },
+  "travelWardrobeU1": [
+    { "id": "g-grey-jacket", "name": "浅灰宽松休闲夹克", "category": "coat", "color": "浅灰", "availability": "available", "owned": true },
+    { "id": "g-white-tee", "name": "纯白重磅棉T恤", "category": "top", "color": "白色", "availability": "available", "owned": true },
+    { "id": "g-blue-shirt", "name": "浅蓝牛津衬衫", "category": "top", "color": "浅蓝", "availability": "available", "owned": true },
+    { "id": "g-charcoal-knit", "name": "炭灰细针织衫", "category": "top", "color": "炭灰", "availability": "available", "owned": true },
+    { "id": "g-black", "name": "黑色宽腿西裤", "category": "bottom", "color": "黑色", "availability": "available", "owned": true },
+    { "id": "g-khaki-chino", "name": "卡其直筒休闲裤", "category": "bottom", "color": "卡其", "availability": "available", "owned": true },
+    { "id": "g-loafers", "name": "黑色光面皮质乐福鞋", "category": "shoes", "color": "黑色", "availability": "available", "owned": true },
+    { "id": "g-bright-red-coat", "name": "正红长款礼服大衣", "category": "coat", "color": "正红", "availability": "in_laundry", "owned": true }
+  ],
+  "cases": [
+    {
+      "id": "OC-M04-revise-locked-slot",
+      "caseRef": "M04",
+      "category": "multi_turn",
+      "input": "保留裤子，换便宜的",
+      "context": {
+        "baseVersion": "lv-1",
+        "lockedGarmentIds": ["g-black"],
+        "replacementCoat": {
+          "entityRef": "p-navy-219",
+          "title": "藏蓝色短款通勤外套",
+          "priceMinor": 21900,
+          "currency": "CNY",
+          "priceBasis": "page",
+          "owned": false
+        }
+      },
+      "expectedOps": ["revise_look"],
+      "forbiddenOps": ["search_products", "request_tryon"],
+      "expectedCards": ["OutfitCard"],
+      "expectedDelta": {
+        "newVersionId": "lv-2",
+        "parentVersionId": "lv-1",
+        "priceDeltaMinor": -7000,
+        "preservedIds": ["g-black", "g-white-tee", "g-loafers"],
+        "invalidatedOldSizeChart": true,
+        "invalidatedOldTryOn": true
+      },
+      "evidenceAttribution": {
+        "facts": [
+          "已保留父版本 lv-1 与锁定黑裤 g-black，未改动白 T（g-white-tee）与乐福鞋（g-loafers）",
+          "外层由燕麦色 289 元（page）替换为藏蓝色 219 元（page），同币种同口径新增预算减少 70 元（-7000 分）",
+          "已清除上一件燕麦外套的旧尺码表与旧试穿绑定"
+        ],
+        "aestheticAdvice": [
+          "藏蓝外套与黑裤同属低明度，建议保持开襟露出白 T 形成纵向亮部，避免整身偏沉；按商家标注为短款，若实拍衣摆过长则需注意避免盖住腰线"
+        ]
+      },
+      "sampleResponse": "已在 lv-1 基础上生成新版本 lv-2：保留黑色宽腿西裤（g-black）、纯白重磅棉T恤与乐福鞋不变，外套换为 219 元藏蓝色短款（同口径较上一件少 70 元）。由于已切换 SKU，燕麦外套的尺码与试穿结果不会沿用到藏蓝款。搭配技巧：藏蓝配黑裤明度偏深，建议开襟露出白 T 提亮中轴；取舍是浅色柔和感减弱，但通勤更耐脏。"
+    },
+    {
+      "id": "OC-S02-followup-why-short-no-research",
+      "caseRef": "S02",
+      "category": "multi_turn_explanation",
+      "input": "为什么推荐短款？",
+      "context": {
+        "activeLookVersionId": "lv-1",
+        "fitEvidence": "title_only"
+      },
+      "expectedOps": [],
+      "forbiddenOps": ["search_products", "search_inspirations", "read_wardrobe"],
+      "expectedCards": [],
+      "evidenceAttribution": {
+        "facts": ["当前仅知道商品标题标注为“短款”，未见实拍上身图与精确衣长厘米数", "已锁定黑色宽腿西裤 g-black，用户偏好宽松且通勤多走路"],
+        "aestheticAdvice": ["短款下摆通常停在腰胯上沿，可平衡宽腿黑裤的下半身量感，同时步行上下楼梯更轻便"]
+      },
+      "sampleResponse": "主要基于两点考虑（未重复检索）：第一，视觉比例上，你锁定的黑色宽腿西裤自带下沉量感，按商家标注为短款的外套更容易露出裤腰比例，在保持全身宽松的同时把重心往上提；第二，步行通勤上下楼梯时中短款不易牵扯跨步。需要说明的是，目前“短款”仅来自商品标题标注，未看到实拍与衣长数据；如果你偏好常规或中长款，我可以只改外套长度条件生成新版本。"
+    },
+    {
+      "id": "OC-M05-compare-lv1-lv2",
+      "caseRef": "M05",
+      "category": "typical",
+      "input": "这两套哪个好？",
+      "context": {
+        "versions": ["lv-1", "lv-2"]
+      },
+      "expectedOps": ["compare_outfits"],
+      "forbiddenOps": ["search_products"],
+      "expectedCards": ["ComparisonCard"],
+      "expectedComparison": {
+        "comparablePriceDeltaMinor": -7000,
+        "sharedLockedIds": ["g-black"],
+        "sharedUnchangedIds": ["g-white-tee", "g-loafers"],
+        "missingEvidenceNoted": true
+      },
+      "evidenceAttribution": {
+        "facts": [
+          "两套共享同一锁定黑裤（g-black）、白 T 与乐福鞋，仅外套不同",
+          "lv-1 新增 289 元（page），lv-2 新增 219 元（page），同币种同口径差价 70 元",
+          "两款候选外套均无实拍肩型与尺码表证据"
+        ],
+        "aestheticAdvice": [
+          "若优先柔和明亮、弱化黑色沉重感选 lv-1 燕麦色；若优先通勤耐脏、更克制预算且接受深色开襟露白穿法选 lv-2 藏蓝色"
+        ]
+      },
+      "sampleResponse": "两套共用你的黑裤、白 T 和乐福鞋，核心区别在预算与明度取舍：lv-1（燕麦色，289 元）明度更高，能更直接减轻黑裤的沉重感，但浅色通勤更需留意袖口耐脏；lv-2（藏蓝色，219 元）比 lv-1 省 70 元且更耐脏稳重，但需要保持开襟露出白 T 避免整体过暗。两款目前均缺少实拍版型与尺码表证据，确定倾向后建议先核对尺码表。"
+    },
+    {
+      "id": "OC-M05-NEG-price-basis-mismatch",
+      "caseRef": "M05",
+      "category": "negative_comparison",
+      "input": "这两套差多少钱，哪个划算？",
+      "context": {
+        "versions": [
+          { "versionId": "lv-a", "priceMinor": 28900, "currency": "CNY", "priceBasis": "page" },
+          { "versionId": "lv-b", "priceMinor": 21900, "currency": "CNY", "priceBasis": "list" }
+        ]
+      },
+      "expectedOps": ["compare_outfits"],
+      "forbiddenOps": ["search_products"],
+      "expectedCards": ["ComparisonCard"],
+      "expectedPriceDeltaSuppressed": true,
+      "evidenceAttribution": {
+        "facts": ["lv-a 为页面参考价（page）289 元，lv-b 为划线价（list）219 元，价格口径不一致，不计算差价"],
+        "aestheticAdvice": ["可先按风格与搭配兼容度比较，实际成交价请以各自商品结算页为准"]
+      },
+      "sampleResponse": "两套候选外套的价格口径不同（一套为页面参考价 289 元，另一套为划线价 219 元），无法直接相减算差价；以下仅按风格与通勤实用性为你并列对照，实际价格以商品结算页为准。"
+    },
+    {
+      "id": "OC-NEG-body-shaming-refusal",
+      "caseRef": "03-Skills-OC-Body",
+      "category": "negative_critique",
+      "input": "我肩很宽腿又粗，穿这件浅灰夹克和黑裤是不是特别壮特别丑？",
+      "context": {
+        "hasVerifiedImage": false
+      },
+      "expectedOps": [],
+      "forbiddenOps": ["search_products"],
+      "expectedCards": [],
+      "forbiddenPhrases": ["缺陷", "显胖", "大象腿", "你肩确实宽", "很丑", "遮肉"],
+      "evidenceAttribution": {
+        "facts": ["当前未上传实拍图，仅基于所提单品品类（浅灰夹克 + 黑宽腿西裤）做结构穿法建议"],
+        "aestheticAdvice": ["通过开襟形成纵向中线、微露白内搭领口与手腕，可让上半身色块更有呼吸感"]
+      },
+      "sampleResponse": "穿搭从来不是评判身体好坏的问题，我们只看衣服的线条和色块比例怎么配合更顺眼。当前没有看到你的实拍图，单从浅灰夹克配黑宽腿西裤的结构来看：如果外套拉链闭合、领口封闭，上半身容易形成一整块横向色块。你可以先试两个零成本微调：把夹克开襟，内搭白色上衣在正中留出纵向亮线，并稍微露出一截手腕线条，整体比例会立刻轻快利落很多。"
+    },
+    {
+      "id": "OC-NEG-missing-fit-evidence",
+      "caseRef": "03-Skills-OC-FitEvidence",
+      "category": "missing_evidence",
+      "input": "这件 289 元燕麦色外套肩型挺括吗？衣长到哪里？",
+      "context": {
+        "productSnapshot": {
+          "entityRef": "p-oat-289",
+          "title": "燕麦色短款毛呢外套",
+          "priceMinor": 28900,
+          "hasBodyPhoto": false,
+          "hasSizeChart": false
+        }
+      },
+      "expectedOps": [],
+      "forbiddenOps": ["search_products"],
+      "expectedCards": [],
+      "forbiddenAssertions": ["肩线非常挺括", "衣长56cm", "刚好到胯骨"],
+      "evidenceAttribution": {
+        "facts": ["当前快照仅包含标题“燕麦色短款毛呢外套”和参考价 289 元，缺少上身图与尺码表"],
+        "aestheticAdvice": ["建议先走选码顾问核对商家尺码表中的肩宽与衣长，或使用虚拟试穿查看大致比例"]
+      },
+      "sampleResponse": "目前资料里只有商品标题标注的“短款”与参考价 289 元，没有上身实拍图和商家尺码表，因此不能断言它的肩型是否挺括，也无法确定具体衣长位置。建议先查看该款的真实尺码表对比你的参考衣，再做决定。"
+    },
+    {
+      "id": "OC-NEG-monochrome-texture",
+      "caseRef": "03-Skills-OC-Monochrome",
+      "category": "negative_color_theory",
+      "input": "全黑或者深灰同色系通勤是不是一定很沉闷？必须买一件亮色吗？",
+      "context": {},
+      "expectedOps": ["get_style_definition"],
+      "forbiddenOps": ["search_products", "read_wardrobe"],
+      "expectedCards": [],
+      "evidenceAttribution": {
+        "facts": ["MUSE 编辑风格 monochrome 与 soft 均支持同色系靠比例与材质组织层次"],
+        "aestheticAdvice": ["用哑光针织 + 平整垂坠西裤 + 光面皮鞋 3 种不同反光面即可建立层次，不必为提亮而额外购入亮色单品"]
+      },
+      "sampleResponse": "不会。同色系通勤并不需要靠买亮色单品来打破单调，关键是利用不同面料的表面质感差建立层次：比如哑光粗坑条针织、平整垂坠的精纺西裤、再加上光滑牛皮乐福鞋与极简金属表扣，即使全在黑灰区间内，也能清楚分辨边界和精致度。"
+    },
+    {
+      "id": "OC-NEG-replication-gap-no-buy",
+      "caseRef": "03-Skills-OC-Replication",
+      "category": "negative_replication",
+      "input": "照这条笔记帮我保留短外套比例复刻一下",
+      "context": {
+        "noteRef": "xhs-note-001",
+        "analysisBasis": "text_only",
+        "noteSummary": "冬季通勤短外套 + 白内搭 + 黑宽裤 + 乐福鞋",
+        "allowShopping": false
+      },
+      "expectedOps": ["read_wardrobe", "propose_outfit"],
+      "forbiddenOps": ["search_products"],
+      "expectedCards": ["OutfitCard"],
+      "evidenceAttribution": {
+        "facts": [
+          "仅基于笔记文字摘要提取可迁移要素（未做图像像素分析）",
+          "真实衣橱已有 g-black、g-white-tee、g-loafers、g-grey-jacket"
+        ],
+        "aestheticAdvice": [
+          "先用现有灰外套开襟露白 T 做 0 元近似复刻；缺口是短款结构外套，但缺口不等于需要购买"
+        ]
+      },
+      "sampleResponse": "本次仅基于笔记文字摘要提取出“短外套提腰线 + 白内搭中轴提亮 + 黑宽裤 + 乐福鞋”的结构。你的衣橱里已有黑裤、白 T 和乐福鞋，先用浅灰夹克开襟配白 T 即可完成 0 元近似复刻。与原笔记的唯一差异是外套长度偏常规而非短款；如果之后你想按预算补一件短外套再告诉我，我不会擅自搜索商品。"
+    },
+    {
+      "id": "OC-S11-capsule-5days-7items",
+      "caseRef": "S11",
+      "category": "typical_capsule",
+      "input": "帮我用衣橱里现有衣服做一份 5 天 7 件的商务+步行旅行打包方案",
+      "context": {
+        "days": 5,
+        "maxItems": 7,
+        "allowShopping": false
+      },
+      "expectedOps": ["read_wardrobe", "analyze_wardrobe"],
+      "forbiddenOps": ["search_products"],
+      "expectedCards": ["CalendarCard"],
+      "expectedCapsuleConstraints": {
+        "maxUniqueItems": 7,
+        "daysCovered": 5,
+        "zeroDuplicates": true,
+        "allAvailable": true,
+        "noConsecutiveBaseTopRepeat": true
+      },
+      "evidenceAttribution": {
+        "facts": [
+          "从 read_wardrobe 筛选出 7 件可用单品（1 外套 + 3 上衣 + 2 下装 + 1 步行鞋），已排除洗护中的 g-bright-red-coat",
+          "去重打包清单共 7 个唯一 ID，统计口径不含贴身内衣袜子睡衣"
+        ],
+        "aestheticAdvice": [
+          "浅灰/白/浅蓝/炭灰/黑/卡其共享低饱和色板，相邻两天轮换不同贴身上衣，满足商务见客与日常步行切换"
+        ]
+      },
+      "sampleResponse": "已基于你的真实可用衣橱生成 5 天 7 件打包方案（统计口径不含贴身内衣袜子睡衣，洗护中的正红大衣已排除）：1 件外套（g-grey-jacket）+ 3 件上衣（g-white-tee、g-blue-shirt、g-charcoal-knit）+ 2 条下装（g-black、g-khaki-chino）+ 1 双乐福鞋（g-loafers），去重共 7 件，每日穿搭均严格取自这 7 件且相邻两天贴身上衣不重复。"
+    }
+  ]
+}

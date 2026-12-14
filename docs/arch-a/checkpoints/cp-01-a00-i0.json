@@ -1,0 +1,80 @@
+{
+    "checkpoint":  "cp-01-a00-i0",
+    "workOrder":  "WO-01-K-A00-I0",
+    "archId":  "arch-a",
+    "repoRoot":  "C:\\Users\\Vance\\Codex-Mac\\Projects\\整合创新\\muse-a",
+    "branch":  "arch-a/integration",
+    "baselineSha":  "5a4209d2fcb9f621a1c787ca326dd5bfa8bc3332",
+    "docImportSha":  "d7279683053f51d0c8f3d8c2cfc32f642e46ef1f",
+    "commitSha":  "0a4b4e2160060c54200c84471d18e2d1e8fa7112",
+    "gitRemotesCount":  0,
+    "orca":  {
+                 "repoId":  "a120d71e-1928-4188-867c-d88a51998b05",
+                 "worktreeId":  "a120d71e-1928-4188-867c-d88a51998b05::C:/Users/Vance/Codex-Mac/Projects/整合创新/muse-a",
+                 "coordinatorTerminal":  "term_6ab74e03-1d85-45b6-ac9d-775e1a87f10b",
+                 "runId":  "run_296f2ea6a44f",
+                 "probe":  {
+                               "taskId":  "task_9351fd3ce532",
+                               "dispatchId":  "ctx_5f1b0c99eb42",
+                               "messageId":  "msg_ebf5098f8312",
+                               "agent":  "codex",
+                               "model":  "gpt-6.3-astra",
+                               "effort":  "high",
+                               "outcome":  "succeeded"
+                           },
+                 "wo01":  {
+                              "taskId":  "task_9a6534f8b136",
+                              "dispatchId":  "ctx_4987c9fb46a1",
+                              "messageId":  "msg_6aac062dad49",
+                              "agent":  "codex",
+                              "model":  "gpt-6.3-astra",
+                              "effort":  "high",
+                              "outcome":  "succeeded"
+                          }
+             },
+    "qoderNamespaceStatus":  {
+                                 "prefix":  "muse-arch-a",
+                                 "action":  "read_only",
+                                 "agentFound":  false,
+                                 "environmentFound":  false,
+                                 "skillFound":  false,
+                                 "cloudWrites":  0,
+                                 "paidTurns":  0,
+                                 "bResourcesTouched":  false
+                             },
+    "verification":  {
+                         "npmTest":  {
+                                         "passed":  true,
+                                         "exitCode":  0,
+                                         "total":  201,
+                                         "pass":  169,
+                                         "fail":  0,
+                                         "skipped":  32
+                                     },
+                         "npmBuild":  {
+                                          "passed":  true,
+                                          "exitCode":  0
+                                      },
+                         "archASelfcheck":  {
+                                                "passed":  true,
+                                                "exitCode":  0
+                                            },
+                         "ikawnLiveCallsEnabled":  false,
+                         "ikawnLiveRequests":  0,
+                         "dockerDbAvailable":  false,
+                         "dbNote":  "Docker Engine unavailable on local host and 127.0.0.1:56432 refused; 32 DB integration tests skipped safely without touching 55432"
+                     },
+    "evidencePaths":  [
+                          "docs/arch-a/checkpoints/cp-00-baseline.json",
+                          "docs/arch-a/checkpoints/cp-01-a00-i0.json",
+                          "docs/arch-a/RUNBOOK.md",
+                          "docs/arch-a/contracts-i0.md",
+                          "docs/contracts/openapi.json",
+                          "scripts/arch-a-selfcheck.mjs",
+                          "packages/domain/isolation.test.mjs",
+                          "packages/domain/contracts-i0.test.mjs",
+                          "packages/qoder/agent.test.mjs",
+                          "packages/qoder/skill-publisher.test.mjs"
+                      ],
+    "recordedAt":  "2026-12-14T19:22:36.5245094Z"
+}

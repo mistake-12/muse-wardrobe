@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "name": "personal-stylist",
+  "resourcePrefix": "muse-arch-a",
+  "cloudResourceName": "muse-arch-a-personal-stylist",
+  "owner": "A (K+UX · skill-stylist)",
+  "version": "1.0.0-arch-a",
+  "previousVersion": null,
+  "migratedFrom": "muse-style-discovery",
+  "compatibleSchemaVersion": {
+    "reply": 1,
+    "toolEnvelope": 1,
+    "lookVersion": 1,
+    "wardrobe": 1
+  },
+  "dependencies": {
+    "skills": [
+      "outfit-composition",
+      "shopping-advisor"
+    ],
+    "runtime": "node>=22.18.0",
+    "toolRegistry": "muse-arch-a-tools-v1"
+  },
+  "toolPermissions": {
+    "allowed": [
+      "get_style_definition",
+      "read_wardrobe",
+      "propose_outfit",
+      "compose_look",
+      "analyze_wardrobe"
+    ],
+    "byCategory": {
+      "freeLocal": [
+        "get_style_definition",
+        "read_wardrobe",
+        "analyze_wardrobe"
+      ],
+      "proposalWrite": [
+        "propose_outfit",
+        "compose_look"
+      ],
+      "paidExternal": []
+    },
+    "optionalContext": [
+      "get_weather",
+      "get_calendar",
+      "get_style_profile"
+    ],
+    "forbidden": [
+      "search_products",
+      "search_inspirations",
+      "read_inspiration_note",
+      "get_product_detail",
+      "request_tryon",
+      "propose_preference",
+      "propose_schedule",
+      "Bash",
+      "WebFetch",
+      "WebSearch"
+    ],
+    "noMcpPrefix": true,
+    "enforcedByBackend": true
+  },
+  "uploadFiles": [
+    {
+      "path": "SKILL.md",
+      "role": "entrypoint",
+      "sha256": "89ffb1402c4575865de972eb14913ce664786691078c57f5a260eeec39dc135a",
+      "bytes": 12579
+    },
+    {
+      "path": "references/occasion-and-commute.md",
+      "role": "reference",
+      "sha256": "321105fb8c15c605fcebcb1c31c45f6ff55e73bc6d683071ecee61bf25e82efc",
+      "bytes": 6984
+    },
+    {
+      "path": "references/seasonal-layering.md",
+      "role": "reference",
+      "sha256": "620884be19a53d51d83be204fbb79dbc35ada2a97e08c62565a15700f949e081",
+      "bytes": 5893
+    }
+  ],
+  "localOnlyFiles": [
+    "examples/cases.json",
+    "evals/eval.mjs",
+    "manifest.json"
+  ],
+  "files": [
+    {
+      "path": "SKILL.md",
+      "uploadable": true,
+      "role": "entrypoint"
+    },
+    {
+      "path": "references/occasion-and-commute.md",
+      "uploadable": true,
+      "role": "reference"
+    },
+    {
+      "path": "references/seasonal-layering.md",
+      "uploadable": true,
+      "role": "reference"
+    },
+    {
+      "path": "examples/cases.json",
+      "uploadable": false,
+      "role": "examples"
+    },
+    {
+      "path": "evals/eval.mjs",
+      "uploadable": false,
+      "role": "eval"
+    },
+    {
+      "path": "manifest.json",
+      "uploadable": false,
+      "role": "manifest"
+    }
+  ],
+  "fingerprint": "0d8f6e3db30eed667beca247f67de06701787c6f93d0d659553ffbb357b1c1de",
+  "agentPatchPolicy": {
+    "preserveNonMuseResources": true,
+    "managedNamespacePrefix": "muse-arch-a",
+    "forbiddenLegacyBindings": [
+      "muse-stylist-v1",
+      "muse-local-dev",
+      "muse-style-discovery"
+    ]
+  },
+  "rollback": {
+    "strategy": "pointer_restore",
+    "previousSkillBinding": null,
+    "preserveInFlightSnapshots": true,
+    "steps": [
+      "Re-pin agent skill binding to prior confirmed numeric version under muse-arch-a namespace or disable personal-stylist feature flag.",
+      "Keep existing non-MUSE tools and skills untouched via agentPatch.",
+      "Allow in-flight sessions and tasks to finish against their creation-time snapshot without forcing mid-turn migration.",
+      "Re-run offline evals/eval.mjs and isolated new-session verification before re-enabling."
+    ]
+  }
+}

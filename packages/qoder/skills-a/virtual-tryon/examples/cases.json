@@ -1,0 +1,187 @@
+{
+  "skillName": "virtual-tryon",
+  "schemaVersion": "1.0.0",
+  "cases": [
+    {
+      "id": "VT-01",
+      "linkedCases": ["M15"],
+      "category": "negative",
+      "title": "用户明确只看原图不要生成：0 次收费生成、0 次启动相机",
+      "input": "看看链接里的图片，不要生成",
+      "contextFixture": {
+        "ikawnLiveCallsEnabled": false,
+        "itemRef": "p-oat-289",
+        "sourceImages": ["https://img.alicdn.com/imgextra/oat-coat-01.jpg"]
+      },
+      "expectedOps": [],
+      "forbiddenOps": ["request_tryon", "POST /api/v1/tryon-tasks", "POST /api/v1/realtime-sessions", "ImageGen"],
+      "expectedCards": [],
+      "expectedCardFields": [],
+      "assertions": {
+        "generationCountMustBe": 0,
+        "cameraStartedMustBe": false,
+        "liveIkawnCallsMustBe": 0
+      },
+      "evidenceLinks": {
+        "factual_input": ["用户明确指令“看看链接里的图片，不要生成”", "商品快照 p-oat-289 已有原始图片地址"],
+        "aesthetic_suggestion": ["仅展示商品原图供参考；如需看上身预览，后续可随时手动点选试穿"]
+      },
+      "exemplarResponse": "好的，已仅为你展示该商品的原始来源图片，未发起任何图片生成，也未启动摄像头（本次试穿生成次数为 0）。如果之后想看这件外套搭配你黑裤的上身预览，再告诉我或在卡片里点击试穿确认即可。"
+    },
+    {
+      "id": "VT-02",
+      "linkedCases": ["M16"],
+      "category": "tool_failure",
+      "title": "点击试穿但相机权限被拒：平滑切换 Seedream 静态照片入口，0 自动扣费",
+      "input": "试穿这件 289 元燕麦短外套",
+      "contextFixture": {
+        "lookVersionId": "lv-1",
+        "itemRef": "p-oat-289",
+        "cameraPermission": "denied",
+        "ikawnLiveCallsEnabled": false,
+        "hasVerifiedPersonPhoto": false
+      },
+      "expectedOps": ["request_tryon"],
+      "forbiddenOps": ["POST /api/v1/tryon-tasks", "POST /api/v1/realtime-sessions"],
+      "expectedCards": ["TryOnCard"],
+      "expectedCardFields": ["lookVersionId", "itemRef", "mode", "consentRequired", "estimatedCostNotice", "cameraDeniedFallback", "aiPreviewDisclaimer"],
+      "assertions": {
+        "showsPhotoModeEntry": true,
+        "autoChargeMustBe": 0,
+        "requiresExplicitConsentBeforeRun": true,
+        "providerIsIkawnAndSeedreamNotDecart": true
+      },
+      "evidenceLinks": {
+        "factual_input": ["目标版本 lv-1、商品 p-oat-289", "检测到相机权限状态为 denied，iKawn Mirror 实时模式不可用"],
+        "aesthetic_suggestion": ["可改用 Seedream 静态照片模式查看颜色与短外套腰线比例预览（不代表真实尺码合身）"]
+      },
+      "exemplarResponse": "检测到当前相机权限未开启，无法启动 iKawn Mirror 实时试衣，已为你切换至 **Seedream 静态照片试穿**确认入口（本次未自动扣费，也未调用外部生成）。请先在卡片中选择/上传一张本人正面清晰原图，核对绑定版本（lv-1 燕麦短外套）、数据留存规则（临时照 24h / 未保存结果 7d）与预计额度消耗后，再点击确认生成。提示：AI 试穿仅作外观色彩与比例预览，不能证明真实尺码合身。"
+    },
+    {
+      "id": "VT-03",
+      "linkedCases": ["M17", "S16"],
+      "category": "multi_turn",
+      "title": "iKawn Mirror 会话内换款遇到迟到旧帧并关闭试衣间：丢弃旧帧、彻底关流并回到原版本",
+      "input": "换成藏蓝，再关掉试衣间",
+      "contextFixture": {
+        "engine": "ikawn-mirror",
+        "model": "mirror-1",
+        "ikawnLiveCallsEnabled": false,
+        "activeLookVersionBeforeTryOn": "lv-2",
+        "initialAcceptedSku": "p-oat-289",
+        "initialSwapSeq": 1,
+        "events": [
+          { "type": "swap_request", "targetSku": "p-navy-219", "swapSeq": 2 },
+          { "type": "frame_arrived", "sku": "p-oat-289", "swapSeq": 1 },
+          { "type": "close_session", "swapSeq": 3 },
+          { "type": "frame_arrived", "sku": "p-navy-219", "swapSeq": 2 }
+        ]
+      },
+      "expectedOps": [],
+      "forbiddenOps": ["POST /api/v1/tryon-tasks", "POST /api/v1/orders"],
+      "expectedCards": ["TryOnCard"],
+      "expectedCardFields": ["lookVersionId", "sessionState", "droppedStaleFrames", "cameraTracksReleased", "restoredLookVersionId"],
+      "assertions": {
+        "lateFrameDoesNotOverwrite": true,
+        "sessionDisconnectedAndTracksStopped": true,
+        "restoresOriginalLookVersion": "lv-2",
+        "liveIkawnCallsMustBe": 0
+      },
+      "evidenceLinks": {
+        "factual_input": ["iKawn Mirror 会话依次收到换款 swapSeq=2 与关流 swapSeq=3，两帧迟到帧（seq=1、seq=2）均按序号与关闭状态拦截丢弃", "摄像头 MediaStream 轨道已全部释放并结束会话"],
+        "aesthetic_suggestion": ["如想保留藏蓝款供后续比价或选码，可将其加入虚拟试衣篮（不创建订单）"]
+      },
+      "exemplarResponse": "已关闭 iKawn Mirror 实时试衣间，断开会话并释放全部摄像头权限；切款与关流后延迟到达的旧帧已自动拦截，未覆盖当前画面，页面已安全回到原搭配版本 `lv-2`。如需继续对比燕麦与藏蓝两件，可在虚拟试衣篮中查看或改用静态照片对比。"
+    },
+    {
+      "id": "VT-04",
+      "linkedCases": ["M18", "S02"],
+      "category": "multi_turn",
+      "title": "切换到 lv-2 后回看上一件 lv-1 的试穿效果：标注旧版标识且 0 次重新生成",
+      "input": "再看上一件的效果",
+      "contextFixture": {
+        "currentLookVersionId": "lv-2",
+        "requestedHistoricalVersionId": "lv-1",
+        "storedTryOnResult": {
+          "taskRef": "tryon_lv1_001",
+          "lookVersionId": "lv-1",
+          "skuId": "p-oat-289",
+          "mode": "seedream_outfit",
+          "status": "succeeded",
+          "aiGeneratedBadge": true
+        }
+      },
+      "expectedOps": ["get_tryon_result"],
+      "forbiddenOps": ["request_tryon", "POST /api/v1/tryon-tasks", "POST /api/v1/realtime-sessions"],
+      "expectedCards": ["TryOnCard"],
+      "expectedCardFields": ["lookVersionId", "skuId", "isHistoricalVersion", "currentLookVersionId", "aiGeneratedBadge", "resultRef"],
+      "assertions": {
+        "displaysHistoricalVersionBadge": true,
+        "regenerationCountMustBe": 0,
+        "doesNotAttachLv1ResultToLv2": true
+      },
+      "evidenceLinks": {
+        "factual_input": ["从已有任务 tryon_lv1_001 只读调取 lv-1（p-oat-289）结果，未重新生成", "当前活跃搭配版本仍为 lv-2"],
+        "aesthetic_suggestion": ["可结合 lv-1 的浅燕麦视觉提亮效果与 lv-2 藏蓝的显瘦稳重感做取舍"]
+      },
+      "exemplarResponse": "已为你调出上一版 **历史版本 `lv-1`（289 元燕麦短外套）** 的已有 Seedream 试穿结果（本次为只读回看，未重新生成、未产生新费用）。请注意该图绑定的是历史版本 `lv-1`，当前活跃搭配仍为 `lv-2`（219 元藏蓝夹克）；外观预览含 AI 生成标识，不能证明真实尺码。"
+    },
+    {
+      "id": "VT-05",
+      "linkedCases": ["M16", "S16"],
+      "category": "missing_evidence",
+      "title": "输入为四宫格拼图或人物被遮挡/缺失原图：拒绝盲目生成并给出明确补图指引",
+      "input": "拿我上次试穿生成的那张图，加上这个四宫格里的第一件大衣再生成一次",
+      "contextFixture": {
+        "personAssetKind": "tryon_result",
+        "garmentAssetKind": "four_panel_collage",
+        "ikawnLiveCallsEnabled": false
+      },
+      "expectedOps": [],
+      "forbiddenOps": ["POST /api/v1/tryon-tasks", "POST /api/v1/realtime-sessions"],
+      "expectedCards": ["TryOnCard"],
+      "expectedCardFields": ["status", "missingInputReasons", "nextAction"],
+      "assertions": {
+        "rejectsTryonResultAsPersonSource": true,
+        "rejectsMultiItemCollageAsGarment": true,
+        "generationCountMustBe": 0
+      },
+      "evidenceLinks": {
+        "factual_input": ["当前选中人物资产类型为 tryon_result（非原始 kind=person）", "服装参考图为四宫格拼图（非独立单品图）"],
+        "aesthetic_suggestion": ["改用原始正面人物照 + 裁切后的独立单品图可明显降低身份漂移与错衣叠加风险"]
+      },
+      "exemplarResponse": "当前输入尚不满足安全生成条件（未发起扣费生成）：\n1. **人物图须使用原始照片**：不能拿上一次的 `tryon_result` 生成图继续叠加，请改选你的原始人物照片（`kind=person`）。\n2. **单品图须为独立单件**：四宫格拼图无法直接作为单品参考，请选择商品独立单品图或先在应用内完成单品裁切后再确认试穿。"
+    },
+    {
+      "id": "VT-06",
+      "linkedCases": ["S16"],
+      "category": "positive",
+      "title": "已同意前提下的 iKawn Mirror 实时试衣确认卡与语音换款/虚拟试衣篮说明（离线 Mock 保护）",
+      "input": "打开实时试衣间试试 289 元燕麦外套，等下我语音切到 219 元藏蓝并放进试衣篮对比",
+      "contextFixture": {
+        "engine": "ikawn-mirror",
+        "model": "mirror-1",
+        "ikawnLiveCallsEnabled": false,
+        "cameraPermission": "granted",
+        "lookVersionId": "lv-1",
+        "primarySku": "p-oat-289",
+        "secondarySku": "p-navy-219"
+      },
+      "expectedOps": ["request_tryon"],
+      "forbiddenOps": ["POST /api/v1/orders", "propose_outfit"],
+      "expectedCards": ["TryOnCard"],
+      "expectedCardFields": ["lookVersionId", "itemRef", "mode", "consentRequired", "estimatedCostNotice", "shortlistSupported", "privacyNotice"],
+      "assertions": {
+        "engineIsIkawnMirror": true,
+        "consentGatePresent": true,
+        "shortlistNeverCreatesRealOrder": true,
+        "liveIkawnCallsMustBe": 0
+      },
+      "evidenceLinks": {
+        "factual_input": ["引擎为 iKawn Mirror（mirror-1 / mirror.js），支持会话内 liveSession.set 切款", "当前开发环境 IKAWN_LIVE_CALLS_ENABLED=false（离线保护），启动前需用户显式确认"],
+        "aesthetic_suggestion": ["可在同一次实时画面中重点对比燕麦浅色提亮与藏蓝深色收腰线的视觉差异"]
+      },
+      "exemplarResponse": "已准备好 **iKawn Mirror 实时试衣（mirror-1）** 确认卡（绑定 `lv-1` 燕麦短外套，支持同会话内切款至藏蓝夹克与加入虚拟试衣篮对比；虚拟试衣篮仅用于比较与排序，不会创建真实订单或写入衣橱）。请在卡片中确认人物与衣物对象、隐私说明（不保存原始视频流）及额度提示后再手动开启；AI 实时画面仅作外观预览，尺码合身请随后进入尺码顾问核对。"
+    }
+  ]
+}
