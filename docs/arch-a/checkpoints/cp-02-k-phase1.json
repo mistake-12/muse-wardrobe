@@ -1,0 +1,73 @@
+{
+    "checkpoint":  "cp-02-k-phase1",
+    "workOrder":  "WO-04-K-PHASE1-LOOKS",
+    "archId":  "arch-a",
+    "repoRoot":  "C:\\Users\\Vance\\Codex-Mac\\Projects\\整合创新\\muse-a",
+    "branch":  "arch-a/integration",
+    "wave1Sha":  "64342759081c6f0fb220dc2b8509950d6459d0d0",
+    "commitSha":  "d2be2a28310cb110fe1c93994942215899d39089",
+    "gitRemotesCount":  0,
+    "qoderProvisioning":  {
+                              "status":  "native_skill_verified",
+                              "prefix":  "muse-arch-a",
+                              "agentId":  "agent_00yh2d0ru3da8y92othp",
+                              "agentVersion":  1,
+                              "environmentId":  "env_00yh2d114o0e9ap3zkah",
+                              "skillId":  "skill_00yh2d0492ept9bxk3jr",
+                              "skillVersion":  "1797276489837641",
+                              "paidTurns":  0,
+                              "readOnlyCheck":  "agent=true, environment=true, skill=true"
+                          },
+    "orca":  {
+                 "runId":  "run_296f2ea6a44f",
+                 "taskId":  "task_9585c0f21dd2",
+                 "dispatchId":  "ctx_802c893bfc8c",
+                 "messageId":  "msg_aa7f8dea091d",
+                 "agent":  "codex",
+                 "model":  "gpt-6.3-astra",
+                 "effort":  "high",
+                 "outcome":  "succeeded"
+             },
+    "verification":  {
+                         "npmTest":  {
+                                         "passed":  true,
+                                         "exitCode":  0,
+                                         "total":  207,
+                                         "pass":  174,
+                                         "fail":  0,
+                                         "skipped":  33
+                                     },
+                         "codexIsolatedPgRun":  "207/207 passed (0 failed, 0 skipped) + Chrome 7-turn \u0026 5-entry refresh recovery 8 cards",
+                         "tscNoEmit":  {
+                                           "passed":  true,
+                                           "exitCode":  0
+                                       },
+                         "npmBuild":  {
+                                          "passed":  true,
+                                          "exitCode":  0
+                                      },
+                         "archASelfcheck":  {
+                                                "passed":  true,
+                                                "exitCode":  0
+                                            },
+                         "ikawnLiveCallsEnabled":  false,
+                         "ikawnLiveRequests":  0
+                     },
+    "evidencePaths":  [
+                          "docs/arch-a/checkpoints/cp-02-k-phase1.json",
+                          "docs/arch-a/experiments/exp-skill-routing.md",
+                          "packages/looks/engine.mjs",
+                          "packages/looks/store.mjs",
+                          "packages/looks/conversation.mjs",
+                          "packages/looks/browser.mjs",
+                          "packages/looks/phase.test.mjs",
+                          "packages/looks/routing.test.mjs",
+                          "packages/community-a/service.mjs",
+                          "packages/qoder/tool-registry.mjs",
+                          "apps/api/phase.mjs",
+                          "src/LiveApp.tsx",
+                          "src/api/PhaseWorkspace.tsx",
+                          "docs/contracts/openapi.json"
+                      ],
+    "recordedAt":  "2026-12-14T19:57:52.1751301Z"
+}
