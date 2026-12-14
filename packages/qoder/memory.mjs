@@ -15,6 +15,7 @@ import {
   readStore,
 } from '../memory-a/review.mjs';
 import { collectPages } from './client.mjs';
+import { isTransportError } from '../../skills/qoder-cloud-agent/scripts/qoder-client.mjs';
 
 /** Shared lock serializes sync, deletion and Dream promotion for this owner. */
 async function withOwner(pool, owner, fn) {
@@ -287,6 +288,7 @@ async function stopReview(db, id, reason) {
     [
       'invalid_output',
       'output_changed',
+      'local_poll_error',
       'output_not_distinct',
       'probe_store_conflict',
     ].includes(reason)
@@ -339,12 +341,10 @@ function isValidDreamId(id) {
 function isTransientDreamPollError(error) {
   if (error?.status != null)
     return [408, 429, 500, 502, 503, 504].includes(error.status);
-  return (
-    error?.code === 'connection_failed' ||
-    error?.name === 'AbortError' ||
-    error?.name === 'TimeoutError' ||
-    (error instanceof TypeError && error.message === 'fetch failed')
-  );
+  return error?.code === 'connection_failed' || isTransportError(error);
+}
+function outputPinned(job) {
+  return job.status === 'reconciling' || job.output_store_id != null;
 }
 export function createDreamLookup(client) {
   return async (job) => {
@@ -397,22 +397,25 @@ export async function reconcileDream({
     atomic(pool, async (db) => {
       const live = await current(db);
       if (lockOwner) await ownerLock(db, r.owner_id);
-      if (live.status !== job.status) return { status: live.status };
-      return fn(db);
+      // Rebinding a pinned output can change the receipt without changing stage.
+      if (live.status !== job.status || live.provider_id !== job.provider_id)
+        return { status: live.status };
+      return fn(db, live);
     });
-  const unbind = async (db, reason) => {
+  const unbind = async (db, live, reason) => {
+    const status = outputPinned(live) ? 'reconciling' : 'unconfirmed';
     await db.query(
-      "UPDATE dream_jobs SET provider_id=NULL,status='unconfirmed',error=$2 WHERE id=$1",
-      [job.id, { code: reason }],
+      'UPDATE dream_jobs SET provider_id=NULL,status=$3,error=$2 WHERE id=$1',
+      [job.id, { code: reason }, status],
     );
-    return { status: 'unconfirmed', reason };
+    return { status, reason };
   };
-  const conflict = (db) => unbind(db, 'provider_id_conflict');
-  const invalidId = (db) => unbind(db, 'invalid_dream_id');
+  const conflict = (db, live) => unbind(db, live, 'provider_id_conflict');
+  const invalidId = (db, live) => unbind(db, live, 'invalid_dream_id');
   const bindProvider = async (providerId, result) => {
     if (!isValidDreamId(providerId)) return tick(invalidId);
     try {
-      return await tick(async (db) => {
+      return await tick(async (db, live) => {
         if (
           await one(
             db,
@@ -420,12 +423,13 @@ export async function reconcileDream({
             [providerId, job.id],
           )
         )
-          return conflict(db);
+          return conflict(db, live);
+        const status = outputPinned(live) ? 'reconciling' : 'running';
         await db.query(
-          "UPDATE dream_jobs SET provider_id=$2,status='running',error=NULL WHERE id=$1",
-          [job.id, providerId],
+          'UPDATE dream_jobs SET provider_id=$2,status=$3,error=NULL WHERE id=$1',
+          [job.id, providerId, status],
         );
-        return result;
+        return { ...result, status };
       });
     } catch (error) {
       if (
@@ -466,32 +470,35 @@ export async function reconcileDream({
       );
       return { status: 'unconfirmed' };
     }
-    return bindProvider(remote?.id, {
-      status: 'running',
-      batch: job.batch_index,
-    });
+    return bindProvider(remote?.id, { batch: job.batch_index });
   }
   if (job.provider_id == null) {
+    const pending = { status: outputPinned(job) ? 'reconciling' : 'unconfirmed' };
     let match;
     try {
       match = await lookupDream(job);
     } catch {
       // A transient list failure must not terminate the maintenance loop.
-      return { status: 'unconfirmed' };
+      return pending;
     }
     if (
       !match?.id ||
       match.inputDigest !== job.input_digest ||
       match.reviewId !== r.id
     )
-      return { status: 'unconfirmed' };
-    return bindProvider(match.id, { status: 'running' });
+      return pending;
+    return bindProvider(match.id);
   }
   let remote;
   try {
     remote = await client.getDream(job.provider_id);
   } catch (error) {
-    if (!isTransientDreamPollError(error)) throw error;
+    if (!isTransientDreamPollError(error)) {
+      // Free the workspace but keep cleanup blocked for the unverified remote output.
+      if (error instanceof TypeError)
+        await tick((db) => stopReview(db, r.id, 'local_poll_error'));
+      throw error;
+    }
     // Keep the receipt and stage intact. Only retry GET on the next tick.
     return { status: job.status, reason: 'poll_unavailable' };
   }
@@ -509,17 +516,21 @@ export async function reconcileDream({
     (remote.id && remote.id !== job.provider_id)
   )
     return tick((db) => stopReview(db, r.id, 'invalid_output'));
+  if (outputPinned(job) && job.output_store_id !== store)
+    return tick((db) => stopReview(db, r.id, 'output_changed'));
   if (accounts?.some?.((a) => a.store === store || a.store === m.store))
     return tick((db) => stopReview(db, r.id, 'probe_store_conflict'));
   if (job.status !== 'reconciling') {
-    const begin = await tick(async (db) => {
+    const begin = await tick(async (db, live) => {
+      if (outputPinned(live) && live.output_store_id !== store)
+        return stopReview(db, r.id, 'output_changed');
       try {
         await inspectOutput(db, store, job);
       } catch {
         return stopReview(db, r.id, 'output_not_distinct');
       }
       await db.query(
-        "UPDATE dream_jobs SET output_store_id=$2,status='reconciling' WHERE id=$1",
+        "UPDATE dream_jobs SET output_store_id=COALESCE(output_store_id,$2),status='reconciling' WHERE id=$1",
         [job.id, store],
       );
       if (!(await validInputs(db, m, [job])))
@@ -528,8 +539,7 @@ export async function reconcileDream({
     });
     if (!begin.ready) return begin;
     job.status = 'reconciling';
-  } else if (job.output_store_id !== store)
-    return tick((db) => stopReview(db, r.id, 'output_changed'));
+  }
   // Local confirmed facts are authoritative. No unsupported Dream prose is mounted.
   const docs = await readStore(client, store);
   let proof;
@@ -540,7 +550,9 @@ export async function reconcileDream({
       return tick((db) => stopReview(db, r.id, error.message));
     throw error;
   }
-  return tick(async (db) => {
+  return tick(async (db, live) => {
+    if (live.output_store_id !== store)
+      return stopReview(db, r.id, 'output_changed');
     const jobs = await all(
       db,
       'SELECT * FROM dream_jobs WHERE review_id=$1 ORDER BY batch_index',

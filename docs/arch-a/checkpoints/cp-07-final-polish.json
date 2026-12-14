@@ -1,0 +1,52 @@
+{
+  "checkpoint": "cp-07-final-polish",
+  "workOrder": "WO-13-K-DREAM-FINAL-POLISH",
+  "archId": "arch-a",
+  "branch": "arch-a/integration",
+  "baseSha": "04b3eb24112abf33843e85a2aac7105a9ae9f830",
+  "reports": ["#60 Codex QA"],
+  "scope": "Offline verification of the three M26 findings from #60. Five of six targeted baseline cases failed. The intact receipt control passed.",
+  "fixes": [
+    {
+      "priority": "P1",
+      "sources": ["packages/qoder/memory.mjs:346-348,398-432,473-490,519-555"],
+      "tests": ["packages/memory-a/review.test.mjs:426-538"],
+      "result": "Intact, rebound and running jobs rejected memstore_other with output_changed. Each kept memstore_first, issued one POST and left the active store unchanged. A change during store reads also blocked promotion under the row lock."
+    },
+    {
+      "priority": "P1",
+      "sources": ["skills/qoder-cloud-agent/scripts/qoder-client.mjs:13-25,103-106", "packages/qoder/memory.mjs:18,291,341-345,493-504"],
+      "tests": ["packages/memory-a/review.test.mjs:540-583,655-692"],
+      "result": "ManagedQoder propagated the original local TypeError. The worker logged a sanitized count, failed the review with local_poll_error and allowed a new review. A bare fetch failed TypeError was also terminal. Unverified remote output still blocks cleanup."
+    },
+    {
+      "priority": "P2",
+      "sources": ["skills/qoder-cloud-agent/scripts/qoder-client.mjs:115-121", "packages/qoder/memory.mjs:493-504"],
+      "tests": ["packages/memory-a/review.test.mjs:585-653"],
+      "result": "Injected fetch and HTTP 200 body failures with network causes or timeouts produced connection_failed and poll_unavailable. SyntaxError surfaced as invalid_response with status 200. Successful recovery used one POST in total."
+    }
+  ],
+  "verification": {
+    "node --test packages/memory-a/review.test.mjs": {
+      "exitCode": 0, "pass": 20, "fail": 0, "skipped": 0
+    },
+    "npm test": {
+      "exitCode": 0, "pass": 297, "fail": 0, "skipped": 0,
+      "environment": "Disposable PostgreSQL 19.0 at 127.0.0.1:56643, muse_test_a_wo13_final, WO08_ISOLATED_PG=1. Stopped and removed."
+    },
+    "node scripts/check-arch-a-e2e.mjs": {
+      "exitCode": 0, "skills": 9, "declared": 25, "settled": 6,
+      "attempts": { "network": 0, "ikawn": 0 }
+    },
+    "npx tsc --noEmit": { "exitCode": 0 },
+    "node scripts/arch-a-selfcheck.mjs": {
+      "exitCode": 0, "distSecretScan": "pass", "offlinePass": 264,
+      "offlineSkipped": 33, "fail": 0,
+      "note": "The offline child strips database URLs and the default A database port was unavailable. The isolated npm test run exercised all 297 tests."
+    },
+    "node docs/arch-a/validate-ledger.mjs": {
+      "exitCode": 0, "negativeSelfTestsPassed": 4, "errors": 0
+    }
+  },
+  "liveCalls": { "ikawn": 0, "justoneapi": 0, "qoder": 0 }
+}

@@ -423,8 +423,237 @@ for (const source of ['direct', 'stored']) {
   );
 }
 
+for (const stage of ['intact', 'rebound', 'running']) {
+  test(
+    `M26 pinned Dream output rejects a changed store (${stage})`,
+    sqlTest,
+    async (t) => {
+      const { pool, qoder, start, tick, posts, polls } = await dreamWorker(
+        t,
+        1,
+        (r) => Response.json(r),
+        (n) =>
+          Response.json({
+            id: 'drm_1',
+            status: 'completed',
+            outputs: [
+              {
+                type: 'memory_store',
+                memory_store_id: n === 1 ? 'memstore_first' : 'memstore_other',
+              },
+            ],
+          }),
+      );
+      const jobId = await start();
+      await tick();
+      const run = () =>
+        reconcileDream({ pool, client: qoder, jobId, accounts: probes(qoder) });
+      const read = t.mock.method(qoder, 'listMemories', () => {
+        throw Error('interrupted after pinning');
+      });
+      await assert.rejects(run(), /interrupted after pinning/);
+      read.mock.restore();
+      const job = () =>
+        first(
+          pool,
+          'SELECT status,provider_id,output_store_id,error FROM dream_jobs WHERE review_id=$1',
+          [jobId],
+        );
+      const pinned = {
+        status: 'reconciling',
+        provider_id: 'drm_1',
+        output_store_id: 'memstore_first',
+        error: null,
+      };
+      assert.deepEqual(await job(), pinned);
+      if (stage === 'rebound') {
+        await pool.query(
+          "UPDATE dream_jobs SET provider_id='broken' WHERE review_id=$1",
+          [jobId],
+        );
+        await tick();
+        assert.deepEqual(await job(), {
+          ...pinned,
+          provider_id: null,
+          error: { code: 'invalid_dream_id' },
+        });
+        await tick();
+        assert.deepEqual(await job(), pinned);
+      } else if (stage === 'running') {
+        await pool.query(
+          "UPDATE dream_jobs SET status='running' WHERE review_id=$1",
+          [jobId],
+        );
+      }
+      assert.deepEqual(await run(), {
+        status: 'failed',
+        reason: 'output_changed',
+      });
+      assert.deepEqual(await job(), {
+        ...pinned,
+        status: 'failed',
+        error: { code: 'output_changed' },
+      });
+      assert.equal(
+        (
+          await first(
+            pool,
+            'SELECT active_store_id FROM memory_bindings WHERE owner_id=$1',
+            [U1],
+          )
+        ).active_store_id,
+        'memstore_a',
+      );
+      assert.equal(posts.length, 1);
+      assert.deepEqual(polls, ['drm_1', 'drm_1']);
+    },
+  );
+}
+
 test(
-  'M26 getDream surfaces local validation errors to maintenance and retries only transient failures',
+  'M26 promotion rechecks the pinned output under lock after reading the store',
+  sqlTest,
+  async (t) => {
+    const { pool, qoder, start, tick, jobs } = await dreamWorker(t, 1, (r) =>
+      Response.json(r),
+    );
+    const id = await start();
+    await tick();
+    const list = qoder.listMemories;
+    t.mock.method(qoder, 'listMemories', async (store, page) => {
+      if (store === 'memstore_drm_1')
+        await pool.query(
+          "UPDATE dream_jobs SET output_store_id='memstore_first' WHERE review_id=$1",
+          [id],
+        );
+      return list(store, page);
+    });
+    await tick();
+    assert.deepEqual((await jobs(id))[0], {
+      status: 'failed',
+      provider_id: 'drm_1',
+      error: { code: 'output_changed' },
+    });
+  },
+);
+
+test(
+  'M26 ManagedQoder propagates local fetch TypeErrors, logs safely and frees the workspace',
+  sqlTest,
+  async (t) => {
+    let failure = new TypeError('Invalid header: private value', {
+      cause: { code: 'UND_ERR_INVALID_ARG' },
+    });
+    const { start, qoder, tick, jobs, posts } = await dreamWorker(
+      t,
+      1,
+      (r) => Response.json(r),
+      () => {
+        throw failure;
+      },
+    );
+    const jobId = await start();
+    await tick();
+    const log = t.mock.method(console, 'error', () => {});
+    await assert.rejects(qoder.getDream('drm_1'), (error) => error === failure);
+    await tick();
+    assert.deepEqual(
+      log.mock.calls.map((call) => JSON.parse(call.arguments[0])),
+      [
+        {
+          metric: 'worker_maintenance_errors_total',
+          step: 'reconcileDream',
+          delta: 1,
+        },
+      ],
+    );
+    assert.deepEqual((await jobs(jobId))[0], {
+      status: 'failed',
+      provider_id: 'drm_1',
+      error: { code: 'local_poll_error' },
+    });
+    failure = new TypeError('fetch failed');
+    const next = await start();
+    await tick();
+    await tick();
+    assert.equal((await jobs(next))[0].status, 'failed');
+    assert.equal(log.mock.callCount(), 2);
+    assert.equal(posts.length, 2);
+  },
+);
+
+test(
+  'M26 ManagedQoder retries transport failures before and after HTTP 200 and reports malformed JSON',
+  sqlTest,
+  async (t) => {
+    let failure, body;
+    const { pool, qoder, start, tick, posts, polls, jobs } = await dreamWorker(
+      t,
+      1,
+      (r) => Response.json(r),
+      () => {
+        if (!failure) return;
+        if (!body) throw failure;
+        const response = new Response(null, { status: 200 });
+        response.json = async () => {
+          throw failure;
+        };
+        return response;
+      },
+    );
+    const jobId = await start();
+    await tick();
+    const run = () => reconcileDream({ pool, client: qoder, jobId });
+    const reset = new TypeError('fetch failed', {
+      cause: { code: 'ECONNRESET' },
+    });
+    const log = t.mock.method(console, 'error', () => {});
+    for ([body, failure] of [
+      [false, reset],
+      [true, new DOMException('timeout', 'TimeoutError')],
+      [true, reset],
+      [
+        true,
+        new TypeError('terminated', { cause: { code: 'UND_ERR_SOCKET' } }),
+      ],
+    ]) {
+      await assert.rejects(qoder.getDream('drm_1'), {
+        name: 'QoderError',
+        code: 'connection_failed',
+      });
+      assert.deepEqual(await run(), {
+        status: 'running',
+        reason: 'poll_unavailable',
+      });
+    }
+    failure = new SyntaxError('private body');
+    await assert.rejects(run(), {
+      name: 'QoderError',
+      code: 'invalid_response',
+      status: 200,
+    });
+    await tick();
+    assert.deepEqual(
+      log.mock.calls.map((call) => JSON.parse(call.arguments[0])),
+      [
+        {
+          metric: 'worker_maintenance_errors_total',
+          step: 'reconcileDream',
+          delta: 1,
+          status: 200,
+        },
+      ],
+    );
+    failure = null;
+    await tick();
+    assert.equal((await jobs(jobId))[0].status, 'promoted');
+    assert.equal(posts.length, 1);
+    assert.deepEqual(polls, Array(11).fill('drm_1'));
+  },
+);
+
+test(
+  'M26 getDream surfaces local validation errors and retries only transient failures',
   sqlTest,
   async (t) => {
     const { pool, qoder, start, tick, posts } = await dreamWorker(t, 1, (r) =>
@@ -432,21 +661,11 @@ test(
     );
     const jobId = await start();
     await tick();
-    const log = t.mock.method(console, 'error', () => {});
-    const local = new TypeError('Invalid drm_ identifier');
-    let failure = local;
+    let failure;
     const poll = t.mock.method(qoder, 'getDream', () => {
       throw failure;
     });
     const run = () => reconcileDream({ pool, client: qoder, jobId });
-    await assert.rejects(run(), (error) => error === local);
-    await tick();
-    assert.equal(log.mock.callCount(), 1);
-    assert.deepEqual(JSON.parse(log.mock.calls[0].arguments[0]), {
-      metric: 'worker_maintenance_errors_total',
-      step: 'reconcileDream',
-      delta: 1,
-    });
     for (failure of [
       Error('local failure'),
       Object.assign(Error(), { status: 501 }),
@@ -457,16 +676,18 @@ test(
       new DOMException('abort', 'AbortError'),
       new DOMException('timeout', 'TimeoutError'),
       new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } }),
+      Object.assign(Error('reset'), { code: 'EPIPE' }),
       { code: 'connection_failed' },
     ])
       assert.deepEqual(await run(), {
         status: 'running',
         reason: 'poll_unavailable',
       });
+    failure = new TypeError('Invalid drm_ identifier');
+    await assert.rejects(run(), (error) => error === failure);
     poll.mock.restore();
     await tick();
     assert.equal(posts.length, 1);
-    assert.equal(log.mock.callCount(), 1);
   },
 );
 

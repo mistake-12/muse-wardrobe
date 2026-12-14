@@ -10,6 +10,19 @@ export class QoderError extends Error {
   }
 }
 
+// Match transport failures, not messages or local errors such as UND_ERR_INVALID_ARG.
+const transportCodes = new Set([
+  'ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED', 'ETIMEDOUT', 'ENOTFOUND',
+  'EPIPE', 'EAI_AGAIN', 'ENETDOWN', 'ENETUNREACH', 'EHOSTUNREACH',
+  'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT', 'UND_ERR_ABORTED', 'ERR_SOCKET_CLOSED',
+  'ERR_SOCKET_CLOSED_BEFORE_CONNECTION', 'ERR_SOCKET_CONNECTION_TIMEOUT', 'ERR_SOCKET_TIMEOUT',
+]);
+export function isTransportError(error) {
+  return error?.name === 'AbortError' || error?.name === 'TimeoutError' ||
+    transportCodes.has(error?.code) || transportCodes.has(error?.cause?.code);
+}
+
 // Only explicit rejections prove that a write was not accepted.
 export function isUnconfirmedWrite(write, status) {
   return write && ![400, 401, 403, 404, 409, 422].includes(status);
@@ -87,7 +100,8 @@ export class QoderClient {
         headers: { Authorization: `Bearer ${this.#token}`, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
-    } catch {
+    } catch (error) {
+      if (!isTransportError(error) && (!write || error instanceof TypeError)) throw error;
       throw new QoderError(write ? 'write_unconfirmed' : 'connection_failed', { uncertain: write });
     }
     const details = { status: response.status, requestId: response.headers.get('x-request-id') };
@@ -99,7 +113,12 @@ export class QoderClient {
     }
     if (response.status === 204) return null;
     try { return await response.json(); }
-    catch { throw new QoderError(write ? 'write_unconfirmed' : 'invalid_response', { ...details, uncertain: write }); }
+    catch (error) {
+      if (write) throw new QoderError('write_unconfirmed', { ...details, uncertain: true });
+      if (error instanceof SyntaxError) throw new QoderError('invalid_response', details);
+      if (isTransportError(error)) throw new QoderError('connection_failed', { requestId: details.requestId });
+      throw error;
+    }
   }
 
   createSession({ agentId, agentVersion, environmentId, memoryStoreId, taskId, maxCreditCost }) {
