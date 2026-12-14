@@ -105,7 +105,7 @@ async function dreamWorker(t, count, onPost, onPoll) {
       'SELECT status,provider_id,error FROM dream_jobs WHERE review_id=$1 ORDER BY batch_index',
       [id],
     );
-  return { pool, start, tick, posts, polls, jobs };
+  return { pool, qoder, start, tick, posts, polls, jobs };
 }
 
 test('M23 M25 temporary wedding and ephemeral requests do not touch any store', async () => {
@@ -358,6 +358,115 @@ test(
     });
     assert.deepEqual(polls, ['drm_1']);
     assert.equal(posts.length, 2);
+  },
+);
+
+for (const source of ['direct', 'stored']) {
+  test(
+    `M26 invalid ${source} Dream ID recovers via lookup without reposting and releases U2`,
+    sqlTest,
+    async (t) => {
+      const { pool, qoder, start, tick, posts, polls, jobs } = await dreamWorker(
+        t,
+        1,
+        (remote) => {
+          if (source === 'direct' && remote.id === 'drm_1')
+            remote.id = 'invalid_id';
+          return Response.json(remote);
+        },
+      );
+      const lookup = t.mock.method(qoder, 'listDreams');
+      const id = await start();
+      await tick();
+      if (source === 'stored') {
+        posts[0].id = 'invalid_id';
+        await pool.query(
+          "UPDATE dream_jobs SET provider_id='invalid_id' WHERE review_id=$1",
+          [id],
+        );
+        await tick();
+      }
+      const expected = {
+        status: 'unconfirmed',
+        provider_id: null,
+        error: { code: 'invalid_dream_id' },
+      };
+      assert.deepEqual((await jobs(id))[0], expected);
+      await tick();
+      assert.equal(lookup.mock.callCount(), 1);
+      assert.deepEqual((await jobs(id))[0], expected);
+      posts[0].id = 'drm_1';
+      await tick();
+      assert.equal(lookup.mock.callCount(), 2);
+      assert.deepEqual((await jobs(id))[0], {
+        status: 'running',
+        provider_id: 'drm_1',
+        error: null,
+      });
+      await tick();
+      assert.equal((await jobs(id))[0].status, 'promoted');
+      assert.deepEqual(polls, ['drm_1']);
+      assert.equal(posts.length, 1);
+
+      await pool.query(
+        "UPDATE memory_bindings SET active_store_id='memstore_b' WHERE owner_id=$1",
+        [U2],
+      );
+      await seed(pool, 1, U2, 'memstore_b');
+      const next = await prepareReview(pool, U2);
+      await activate(pool, U2, next.id);
+      await tick();
+      await tick();
+      assert.equal((await jobs(next.id))[0].status, 'promoted');
+      assert.equal(posts.length, 2);
+    },
+  );
+}
+
+test(
+  'M26 getDream surfaces local validation errors to maintenance and retries only transient failures',
+  sqlTest,
+  async (t) => {
+    const { pool, qoder, start, tick, posts } = await dreamWorker(t, 1, (r) =>
+      Response.json(r),
+    );
+    const jobId = await start();
+    await tick();
+    const log = t.mock.method(console, 'error', () => {});
+    const local = new TypeError('Invalid drm_ identifier');
+    let failure = local;
+    const poll = t.mock.method(qoder, 'getDream', () => {
+      throw failure;
+    });
+    const run = () => reconcileDream({ pool, client: qoder, jobId });
+    await assert.rejects(run(), (error) => error === local);
+    await tick();
+    assert.equal(log.mock.callCount(), 1);
+    assert.deepEqual(JSON.parse(log.mock.calls[0].arguments[0]), {
+      metric: 'worker_maintenance_errors_total',
+      step: 'reconcileDream',
+      delta: 1,
+    });
+    for (failure of [
+      Error('local failure'),
+      Object.assign(Error(), { status: 501 }),
+    ])
+      await assert.rejects(run(), (error) => error === failure);
+    for (failure of [
+      ...[408, 429, 500, 502, 503, 504].map((status) => ({ status })),
+      new DOMException('abort', 'AbortError'),
+      new DOMException('timeout', 'TimeoutError'),
+      new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } }),
+      { code: 'connection_failed' },
+    ])
+      assert.deepEqual(await run(), {
+        status: 'running',
+        reason: 'poll_unavailable',
+      });
+    poll.mock.restore();
+    await tick();
+    assert.equal(posts.length, 1);
+    assert.equal(log.mock.callCount(), 1);
   },
 );
 

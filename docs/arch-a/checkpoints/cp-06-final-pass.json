@@ -1,0 +1,47 @@
+{
+  "checkpoint": "cp-06-final-pass",
+  "workOrder": "WO-12-K-DREAM-RECEIPT-GUARD",
+  "archId": "arch-a",
+  "branch": "arch-a/integration",
+  "baseSha": "2d92c1582e9e0810ed5200c759d2e6af4e6f2d03",
+  "reports": ["#57 Codex QA"],
+  "scope": "All three new offline M26 regressions failed on the baseline and passed after the repair.",
+  "fixes": [
+    {
+      "case": "M26",
+      "priority": "P1",
+      "sources": [
+        "packages/qoder/memory.mjs:336-348,357,403-413,440-441,469-496"
+      ],
+      "tests": [
+        "packages/memory-a/review.test.mjs:108,364-424",
+        "packages/memory-a/review.test.mjs:426-471"
+      ],
+      "result": "Malformed direct and stored IDs were cleared. Each job retained invalid_dream_id through an unsuccessful lookup, bound drm_1 on the next verified match and promoted with one POST. U2 then promoted normally. A local TypeError propagated unchanged and produced one sanitized worker metric. HTTP 501 and unclassified errors propagated. The six allowed HTTP statuses and explicit transport failures remained retryable."
+    }
+  ],
+  "verification": {
+    "node --test packages/memory-a/review.test.mjs": {
+      "exitCode": 0, "pass": 14, "fail": 0, "skipped": 0
+    },
+    "npm test": {
+      "exitCode": 0, "pass": 291, "fail": 0, "skipped": 0,
+      "environment": "Disposable PostgreSQL 19.0 on 127.0.0.1:56641, muse_test_a_wo12, WO08_ISOLATED_PG=1. Stopped and removed."
+    },
+    "node scripts/check-arch-a-e2e.mjs": {
+      "exitCode": 0, "skills": 9, "declared": 25, "settled": 6,
+      "attempts": { "network": 0, "ikawn": 0 }
+    },
+    "npx tsc --noEmit": { "exitCode": 0 },
+    "node scripts/arch-a-selfcheck.mjs": {
+      "exitCode": 0, "distSecretScan": "pass", "offlinePass": 258,
+      "offlineSkipped": 33, "fail": 0,
+      "note": "The offline child strips database URLs. The default A database port was unavailable. The isolated npm test run exercised all 291 tests."
+    },
+    "node docs/arch-a/validate-ledger.mjs": {
+      "exitCode": 0, "negativeSelfTestsPassed": 4, "errors": 0
+    }
+  },
+  "liveCalls": { "ikawn": 0, "justoneapi": 0, "qoder": 0 },
+  "limits": "Unconfirmed jobs keep the workspace reserved until a unique valid receipt matches the frozen inputs."
+}

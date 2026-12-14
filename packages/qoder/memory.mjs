@@ -333,6 +333,19 @@ async function inspectOutput(db, store, job) {
 function receiptTag(job) {
   return 'muse-a-' + digest([job.review_id, job.batch_index, job.input_digest]);
 }
+function isValidDreamId(id) {
+  return typeof id === 'string' && /^drm_[a-zA-Z0-9_-]{1,200}$/.test(id);
+}
+function isTransientDreamPollError(error) {
+  if (error?.status != null)
+    return [408, 429, 500, 502, 503, 504].includes(error.status);
+  return (
+    error?.code === 'connection_failed' ||
+    error?.name === 'AbortError' ||
+    error?.name === 'TimeoutError' ||
+    (error instanceof TypeError && error.message === 'fetch failed')
+  );
+}
 export function createDreamLookup(client) {
   return async (job) => {
     if (!client.listDreams) return;
@@ -341,11 +354,7 @@ export function createDreamLookup(client) {
     const matches = dreams.filter((d) => d.instructions?.endsWith(tag));
     if (matches.length !== 1) return;
     const [{ id, inputs }] = matches;
-    if (
-      !/^drm_[a-zA-Z0-9_-]{1,200}$/.test(id) ||
-      !Array.isArray(inputs) ||
-      inputs.length !== 2
-    )
+    if (!isValidDreamId(id) || !Array.isArray(inputs) || inputs.length !== 2)
       return;
     const store = inputs.find(
       (i) => i.type === 'memory_store',
@@ -391,14 +400,17 @@ export async function reconcileDream({
       if (live.status !== job.status) return { status: live.status };
       return fn(db);
     });
-  const conflict = async (db) => {
+  const unbind = async (db, reason) => {
     await db.query(
-      "UPDATE dream_jobs SET status='unconfirmed',error=$2 WHERE id=$1",
-      [job.id, { code: 'provider_id_conflict' }],
+      "UPDATE dream_jobs SET provider_id=NULL,status='unconfirmed',error=$2 WHERE id=$1",
+      [job.id, { code: reason }],
     );
-    return { status: 'unconfirmed', reason: 'provider_id_conflict' };
+    return { status: 'unconfirmed', reason };
   };
+  const conflict = (db) => unbind(db, 'provider_id_conflict');
+  const invalidId = (db) => unbind(db, 'invalid_dream_id');
   const bindProvider = async (providerId, result) => {
+    if (!isValidDreamId(providerId)) return tick(invalidId);
     try {
       return await tick(async (db) => {
         if (
@@ -425,6 +437,8 @@ export async function reconcileDream({
       return tick(conflict);
     }
   };
+  if (job.provider_id != null && !isValidDreamId(job.provider_id))
+    return tick(invalidId);
   if (job.status === 'queued') {
     const claim = await tick(async (db) => {
       if (!(await validInputs(db, m, [job])))
@@ -443,7 +457,6 @@ export async function reconcileDream({
         job.session_ids,
         receiptTag(job),
       );
-      if (!remote?.id) throw Error('missing_provider_id');
     } catch (error) {
       if (error.code === 'upstream_rejected' && error.uncertain === false)
         return tick((db) => stopReview(db, r.id, 'remote_rejected'));
@@ -453,12 +466,12 @@ export async function reconcileDream({
       );
       return { status: 'unconfirmed' };
     }
-    return bindProvider(remote.id, {
+    return bindProvider(remote?.id, {
       status: 'running',
       batch: job.batch_index,
     });
   }
-  if (!job.provider_id) {
+  if (job.provider_id == null) {
     let match;
     try {
       match = await lookupDream(job);
@@ -478,12 +491,7 @@ export async function reconcileDream({
   try {
     remote = await client.getDream(job.provider_id);
   } catch (error) {
-    if (
-      error.status &&
-      ![408, 429].includes(error.status) &&
-      error.status < 500
-    )
-      throw error;
+    if (!isTransientDreamPollError(error)) throw error;
     // Keep the receipt and stage intact. Only retry GET on the next tick.
     return { status: job.status, reason: 'poll_unavailable' };
   }
