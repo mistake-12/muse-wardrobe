@@ -1,5 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import { one, all, transaction } from '../db/index.mjs';
+import {
+  first as one,
+  rows as all,
+  atomic,
+  ownerLock,
+} from '../memory-a/sql.mjs';
+import {
+  profileDocument,
+  activate,
+  validInputs,
+  verifyIsolation,
+  digest,
+  listChecked,
+  readStore,
+} from '../memory-a/review.mjs';
 import { collectPages } from './client.mjs';
 
 /** Shared lock serializes sync, deletion and Dream promotion for this owner. */
@@ -31,15 +45,20 @@ function contentForFeedback(row) {
     2,
   );
 }
-async function upsert(client, store, path, content) {
-  let items = await collectPages((page) => client.listMemories(store, page));
-  let found = items.find((x) => x.path === path);
+async function upsert(client, store, path, content, index) {
+  let found = index
+    ? index.get(path)
+    : (await listChecked((page) => client.listMemories(store, page))).find(
+        (x) => x.path === path,
+      );
   if (!found) {
     try {
       return await client.createMemory(store, { path, content });
     } catch (error) {
       if (!error.uncertain) throw error;
-      items = await collectPages((page) => client.listMemories(store, page));
+      const items = await listChecked((page) =>
+        client.listMemories(store, page),
+      );
       found = items.find((x) => x.path === path);
       if (!found) throw error;
     }
@@ -60,6 +79,13 @@ async function upsert(client, store, path, content) {
   }
   throw new Error('memory_revision_conflict');
 }
+async function replayFacts(client, store, facts) {
+  const items = await listChecked((page) => client.listMemories(store, page));
+  const index = new Map(items.map((item) => [item.path, item]));
+  for (const [path, content] of facts)
+    await upsert(client, store, path, content, index);
+  return readStore(client, store);
+}
 async function removePath(client, store, path) {
   const memories = await collectPages((page) =>
     client.listMemories(store, page),
@@ -77,35 +103,19 @@ async function removePath(client, store, path) {
       throw new Error('memory_history_scope_unverified');
   }
 }
-async function syncAll(db, client, owner, store) {
+
+async function approvedFacts(db, owner) {
   const p = await one(db, 'SELECT * FROM preferences WHERE owner_id=$1', [
     owner,
   ]);
-  await upsert(
-    client,
-    store,
-    'preferences/profile.md',
-    JSON.stringify(
-      {
-        ...p.data,
-        revision: p.revision,
-        updated_at: p.updated_at,
-        source: 'user_confirmed_preferences',
-      },
-      null,
-      2,
-    ),
-  );
-  const feedback = await all(
+  const facts = new Map([['preferences/profile.md', profileDocument(p)]]);
+  for (const row of await all(
     db,
-    'SELECT * FROM wear_feedback WHERE owner_id=$1 AND consent_to_memory=true ORDER BY seq',
+    'SELECT * FROM wear_feedback WHERE owner_id=$1 AND consent_to_memory AND deleted_at IS NULL ORDER BY seq',
     [owner],
-  );
-  for (const row of feedback) {
-    const path = `wear-feedback/${row.id}.md`;
-    if (row.deleted_at) await removePath(client, store, path);
-    else await upsert(client, store, path, contentForFeedback(row));
-  }
+  ))
+    facts.set('wear-feedback/' + row.id + '.md', contentForFeedback(row));
+  return facts;
 }
 export async function provisionMemory({ pool, client, owner }) {
   return withOwner(pool, owner, async (db) => {
@@ -134,7 +144,7 @@ export async function provisionMemory({ pool, client, owner }) {
         [randomUUID(), owner, key],
       );
       try {
-        store = await client.createMemoryStore(`muse-user-${owner}`);
+        store = await client.createMemoryStore(`muse-arch-a-user-${owner}`);
         await db.query(
           "UPDATE provider_operations SET state='done',output=$2 WHERE operation_key=$1",
           [key, store],
@@ -168,7 +178,7 @@ export async function syncMemoryJobs({ pool, client, limit = 10 }) {
         'SELECT * FROM memory_bindings WHERE owner_id=$1',
         [job.owner_id],
       );
-      if (!binding) {
+      if (!binding || binding.cleanup_pending) {
         await db.query(
           "UPDATE memory_sync_jobs SET state='waiting_config' WHERE id=$1",
           [job.id],
@@ -208,7 +218,7 @@ export async function syncMemoryJobs({ pool, client, limit = 10 }) {
           if (row.deleted_at) {
             const dreams = await all(
               db,
-              "SELECT * FROM dream_jobs WHERE owner_id=$1 AND status NOT IN ('promoted','failed')",
+              "SELECT * FROM dream_jobs WHERE owner_id=$1 AND status IN ('dispatching','running','unconfirmed','reconciling')",
               [job.owner_id],
             );
             if (dreams.length) throw new Error('active_dream_deletion_pending');
@@ -253,159 +263,321 @@ export async function syncMemoryJobs({ pool, client, limit = 10 }) {
     });
   return count;
 }
-export async function startDream({ pool, client, owner }) {
-  return withOwner(pool, owner, async (db) => {
-    // The provider's active-Dream limit is workspace-wide, not per-user.
-    await db.query("SELECT pg_advisory_lock(hashtext('muse-dream-workspace'))");
-    try {
-      const active = await one(
-        db,
-        "SELECT id FROM dream_jobs WHERE status IN ('queued','dispatching','running','unconfirmed','reconciling') LIMIT 1",
-      );
-      if (active) throw new Error('Another Dream is active or unconfirmed');
-      const binding = await one(
-        db,
-        'SELECT * FROM memory_bindings WHERE owner_id=$1',
-        [owner],
-      );
-      if (!binding) throw new Error('Memory Store is not provisioned');
-      const sessions = await all(
-        db,
-        "SELECT a.qoder_session_id FROM agent_sessions a JOIN tasks t ON t.id=a.task_id WHERE a.owner_id=$1 AND t.status='succeeded' AND a.memory_store_id=$2 ORDER BY t.created_at DESC LIMIT 100",
-        [owner, binding.active_store_id],
-      );
-      if (!sessions.length)
-        throw new Error(
-          'Dream requires at least one completed same-owner Session',
-        );
-      const watermark = await one(
-        db,
-        'SELECT coalesce(max(seq),0) AS seq FROM wear_feedback WHERE owner_id=$1',
-        [owner],
-      );
-      const job = await one(
-        db,
-        "INSERT INTO dream_jobs(id,owner_id,input_store_id,input_generation,feedback_watermark,session_ids,status) VALUES($1,$2,$3,$4,$5,$6,'dispatching') RETURNING *",
-        [
-          randomUUID(),
-          owner,
-          binding.active_store_id,
-          binding.generation,
-          watermark.seq,
-          JSON.stringify(sessions.map((s) => s.qoder_session_id)),
-        ],
-      );
-      try {
-        const dream = await client.createDream(
-          binding.active_store_id,
-          sessions.map((s) => s.qoder_session_id),
-        );
-        return one(
-          db,
-          "UPDATE dream_jobs SET provider_id=$2,status='running' WHERE id=$1 RETURNING *",
-          [job.id, dream.id],
-        );
-      } catch (error) {
-        await db.query(
-          "UPDATE dream_jobs SET status='unconfirmed',error=$2 WHERE id=$1",
-          [job.id, { code: error.code ?? 'dream_create_unknown' }],
-        );
-        throw error;
-      }
-    } finally {
-      await db.query(
-        "SELECT pg_advisory_unlock(hashtext('muse-dream-workspace'))",
-      );
-    }
-  });
+
+export async function startDream({ pool, client, owner, reviewId, accounts }) {
+  await activate(pool, owner, reviewId);
+  return reconcileDream({ pool, client, jobId: reviewId, accounts });
 }
+
+async function stopReview(db, id, reason) {
+  if (
+    [
+      'invalid_output',
+      'output_changed',
+      'output_not_distinct',
+      'probe_store_conflict',
+    ].includes(reason)
+  ) {
+    await db.query(
+      "UPDATE dream_jobs SET output_unverified=true WHERE review_id=$1 AND status IN ('running','reconciling')",
+      [id],
+    );
+  }
+  await db.query(
+    "UPDATE dream_jobs SET error=$2 WHERE review_id=$1 AND status NOT IN ('checked','promoted')",
+    [id, { code: reason }],
+  );
+  await db.query(
+    "UPDATE dream_jobs SET status='failed' WHERE review_id=$1 AND status<>'promoted'",
+    [id],
+  );
+  await db.query(
+    "UPDATE memory_reviews SET state='failed' WHERE id=$1 AND state='running'",
+    [id],
+  );
+  return { status: 'failed', reason };
+}
+
+async function inspectOutput(db, store, job) {
+  if (
+    !store ||
+    store === job.input_store_id ||
+    (await one(
+      db,
+      `SELECT active_store_id FROM memory_bindings WHERE active_store_id=$1
+ UNION ALL SELECT input_store_id FROM dream_jobs WHERE input_store_id=$1
+ UNION ALL SELECT output_store_id FROM dream_jobs WHERE output_store_id=$1 AND id<>$2
+ UNION ALL SELECT memory_store_id FROM agent_sessions WHERE memory_store_id=$1`,
+      [store, job.id],
+    ))
+  )
+    throw Error('output_not_distinct');
+}
+
+// One advance per worker tick. A crash after dispatch cannot cause a second create.
+// lookupDream must attest the exact frozen inputs, not merely the latest remote job.
 export async function reconcileDream({
   pool,
   client,
   jobId,
-  verifyIsolation = false,
+  accounts,
+  lookupDream,
 }) {
-  let job = await one(pool, 'SELECT * FROM dream_jobs WHERE id=$1', [jobId]);
-  if (!job?.provider_id) throw new Error('Dream provider ID is unconfirmed');
-  return withOwner(pool, job.owner_id, async (db) => {
-    job = await one(db, 'SELECT * FROM dream_jobs WHERE id=$1', [jobId]);
-    if (job.status === 'promoted')
-      return { status: 'promoted', store_id: job.output_store_id };
-    if (job.status === 'failed') return { status: 'failed' };
-    const remote = await client.getDream(job.provider_id);
-    const state = remote.status;
-    if (['failed', 'cancelled', 'canceled', 'terminated'].includes(state)) {
-      await db.query(
-        "UPDATE dream_jobs SET status='failed',error=$2 WHERE id=$1",
-        [job.id, { code: 'dream_failed' }],
-      );
-      return { status: 'failed' };
-    }
-    if (!['succeeded', 'completed', 'success'].includes(state))
-      return { status: state ?? 'running' };
-    const outputs = remote.outputs ?? [];
-    const stores = outputs
-      .filter((x) => x.type === 'memory_store')
-      .map((x) => x.memory_store_id ?? x.id);
-    if (stores.length !== 1 || stores[0] === job.input_store_id)
-      throw new Error('Dream output is not a distinct Memory Store');
-    await db.query(
-      "UPDATE dream_jobs SET status='reconciling',output_store_id=$2 WHERE id=$1",
-      [job.id, stores[0]],
-    );
-    if (!verifyIsolation)
-      throw new Error(
-        'Explicit isolation validation is required before Dream promotion',
-      );
-    const binding = await one(
-      db,
-      'SELECT * FROM memory_bindings WHERE owner_id=$1',
-      [job.owner_id],
-    );
-    if (
-      binding.generation !== job.input_generation ||
-      binding.active_store_id !== job.input_store_id
-    )
-      throw new Error('Memory generation conflict; Dream not promoted');
-    const sessions = await all(
-      db,
-      'SELECT qoder_session_id FROM agent_sessions WHERE owner_id=$1 AND qoder_session_id=ANY($2::text[])',
-      [job.owner_id, job.session_ids],
-    );
-    if (sessions.length !== job.session_ids.length)
-      throw new Error('Dream Session owner verification failed');
-    await syncAll(db, client, job.owner_id, stores[0]);
-    // Re-read DB revisions after remote writes; new sync jobs always target current binding.
-    await transaction(pool, async (tx) => {
-      const updated = await one(
-        tx,
-        'UPDATE memory_bindings SET active_store_id=$3,generation=generation+1 WHERE owner_id=$1 AND generation=$2 RETURNING *',
-        [job.owner_id, job.input_generation, stores[0]],
-      );
-      if (!updated) throw new Error('Memory generation conflict');
-      await tx.query("UPDATE dream_jobs SET status='promoted' WHERE id=$1", [
+  const r = await one(pool, 'SELECT * FROM memory_reviews WHERE id=$1', [
+    jobId,
+  ]);
+  if (!r) throw Error('unknown_review');
+  if (!['running', 'withdrawn'].includes(r.state)) return { status: r.state };
+  const m = r.manifest;
+  const job = await one(
+    pool,
+    "SELECT * FROM dream_jobs WHERE review_id=$1 AND status IN ('queued','dispatching','unconfirmed','running','reconciling') ORDER BY batch_index LIMIT 1",
+    [jobId],
+  );
+  if (!job) return { status: r.state };
+  const current = async (db) =>
+    one(db, 'SELECT * FROM dream_jobs WHERE id=$1 FOR UPDATE', [job.id]);
+  const tick = async (fn, lockOwner = true) =>
+    atomic(pool, async (db) => {
+      const live = await current(db);
+      if (lockOwner) await ownerLock(db, r.owner_id);
+      if (live.status !== job.status) return { status: live.status };
+      return fn(db);
+    });
+  if (job.status === 'queued') {
+    const claim = await tick(async (db) => {
+      if (!(await validInputs(db, m, [job])))
+        return stopReview(db, r.id, 'scope_changed');
+      await db.query("UPDATE dream_jobs SET status='dispatching' WHERE id=$1", [
         job.id,
       ]);
-      await tx.query(
-        "INSERT INTO memory_sync_jobs(id,owner_id,resource_key,generation) VALUES($1,$2,'preferences',$3) ON CONFLICT DO NOTHING",
-        [randomUUID(), job.owner_id, updated.generation],
-      );
-      const rows = await all(
-        tx,
-        'SELECT id FROM wear_feedback WHERE owner_id=$1 AND consent_to_memory=true',
-        [job.owner_id],
-      );
-      for (const row of rows)
-        await tx.query(
-          'INSERT INTO memory_sync_jobs(id,owner_id,resource_key,generation) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',
-          [
-            randomUUID(),
-            job.owner_id,
-            'feedback:' + row.id,
-            updated.generation,
-          ],
-        );
+      return { claimed: true };
     });
-    return { status: 'promoted', store_id: stores[0] };
+    if (!claim.claimed) return claim;
+    try {
+      const remote = await client.createDream(
+        job.input_store_id,
+        job.session_ids,
+      );
+      if (!remote?.id) throw Error('missing_provider_id');
+      await pool.query(
+        "UPDATE dream_jobs SET status='running',provider_id=$2 WHERE id=$1 AND status='dispatching'",
+        [job.id, remote.id],
+      );
+      return { status: 'running', batch: job.batch_index };
+    } catch {
+      await pool.query(
+        "UPDATE dream_jobs SET status='unconfirmed' WHERE id=$1 AND status='dispatching'",
+        [job.id],
+      );
+      return { status: 'unconfirmed' };
+    }
+  }
+  if (!job.provider_id) {
+    const match = await lookupDream?.(job);
+    if (
+      !match?.id ||
+      match.inputDigest !== job.input_digest ||
+      match.reviewId !== r.id
+    )
+      return { status: 'unconfirmed' };
+    return tick(async (db) => {
+      await db.query(
+        "UPDATE dream_jobs SET provider_id=$2,status='running' WHERE id=$1",
+        [job.id, match.id],
+      );
+      return { status: 'running' };
+    });
+  }
+  const remote = await client.getDream(job.provider_id);
+  if (['failed', 'cancelled', 'canceled', 'terminated'].includes(remote.status))
+    return tick((db) => stopReview(db, r.id, 'remote_failed'));
+  if (!['succeeded', 'completed', 'success'].includes(remote.status))
+    return { status: 'running' };
+  const outputs = (remote.outputs ?? []).filter(
+    (o) => o.type === 'memory_store',
+  );
+  const store = outputs[0]?.memory_store_id ?? outputs[0]?.id;
+  if (
+    outputs.length !== 1 ||
+    !store ||
+    (remote.id && remote.id !== job.provider_id)
+  )
+    return tick((db) => stopReview(db, r.id, 'invalid_output'));
+  if (accounts?.some?.((a) => a.store === store || a.store === m.store))
+    return tick((db) => stopReview(db, r.id, 'probe_store_conflict'));
+  if (job.status !== 'reconciling') {
+    const begin = await tick(async (db) => {
+      try {
+        await inspectOutput(db, store, job);
+      } catch {
+        return stopReview(db, r.id, 'output_not_distinct');
+      }
+      await db.query(
+        "UPDATE dream_jobs SET output_store_id=$2,status='reconciling' WHERE id=$1",
+        [job.id, store],
+      );
+      if (!(await validInputs(db, m, [job])))
+        return stopReview(db, r.id, 'withdrawn');
+      return { ready: true };
+    });
+    if (!begin.ready) return begin;
+    job.status = 'reconciling';
+  } else if (job.output_store_id !== store)
+    return tick((db) => stopReview(db, r.id, 'output_changed'));
+  // Local confirmed facts are authoritative. No unsupported Dream prose is mounted.
+  const docs = await readStore(client, store);
+  let proof;
+  try {
+    proof = await verifyIsolation(accounts, docs);
+  } catch (error) {
+    if (['canary_leak', 'two_probes_required'].includes(error.message))
+      return tick((db) => stopReview(db, r.id, error.message));
+    throw error;
+  }
+  return tick(async (db) => {
+    const jobs = await all(
+      db,
+      'SELECT * FROM dream_jobs WHERE review_id=$1 ORDER BY batch_index',
+      [r.id],
+    );
+    if (
+      !(await validInputs(db, m, jobs)) ||
+      jobs.flatMap((j) => j.session_ids).length !== m.cloud.eligible
+    )
+      return stopReview(db, r.id, 'scope_changed');
+    const facts = await approvedFacts(db, r.owner_id);
+    if (
+      new Set(docs.map((d) => d.path)).size !== docs.length ||
+      docs.some(
+        (d) =>
+          facts.get(d.path) !== d.content &&
+          !(
+            d.path === 'preferences/profile.md' &&
+            digest(d.content) === m.profileDigest
+          ),
+      )
+    )
+      return stopReview(db, r.id, 'unsupported_evidence');
+    await db.query(
+      "UPDATE dream_jobs SET status='checked',proof=$2 WHERE id=$1",
+      [
+        job.id,
+        { ...proof, outputDigest: digest(docs), verifiedFacts: docs.length },
+      ],
+    );
+    if (jobs.some((j) => j.id !== job.id && j.status !== 'checked'))
+      return { status: 'queued', checked: job.batch_index };
+    // Only the job row is locked during replay, so an owner can still revoke.
+    const final = await replayFacts(client, store, facts);
+    await ownerLock(db, r.owner_id);
+    if (!(await validInputs(db, m, jobs)))
+      return stopReview(db, r.id, 'withdrawn');
+    if (
+      digest([...facts]) !== digest([...(await approvedFacts(db, r.owner_id))])
+    )
+      throw Error('replay_snapshot_changed');
+    if (
+      final.length !== facts.size ||
+      new Set(final.map((d) => d.path)).size !== facts.size ||
+      final.some((d) => facts.get(d.path) !== d.content)
+    )
+      return stopReview(db, r.id, 'replay_mismatch');
+    const changed = await one(
+      db,
+      `UPDATE memory_bindings SET active_store_id=$2,generation=generation+1 WHERE owner_id=$1 AND generation=$3 AND deletion_generation=$4 AND active_store_id=$5 AND NOT cleanup_pending RETURNING generation`,
+      [r.owner_id, store, m.generation, m.deletionGeneration, m.store],
+    );
+    if (!changed) return stopReview(db, r.id, 'generation_changed');
+    const coverage = {
+      nativeSessions: m.cloud.eligible,
+      localFeedback: facts.size - 1,
+      profileRev: JSON.parse(facts.get('preferences/profile.md')).revision,
+    };
+    await db.query(
+      "UPDATE memory_reviews SET state='promoted',proof=$2 WHERE id=$1",
+      [r.id, coverage],
+    );
+    await db.query("UPDATE dream_jobs SET status='promoted' WHERE id=$1", [
+      job.id,
+    ]);
+    return { status: 'promoted', generation: changed.generation, coverage };
+  }, false);
+}
+
+// Only dedicated owner stores. Purge derived paths and all versions, then replay
+// surviving facts. Never clear the read barrier on an ambiguous remote receipt.
+export async function cleanWithdrawn({ pool, client, owner }) {
+  return withOwner(pool, owner, async (db) => {
+    const b = await one(
+      db,
+      'SELECT * FROM memory_bindings WHERE owner_id=$1 AND cleanup_pending',
+      [owner],
+    );
+    if (!b) return { status: 'ready' };
+    const pending = { status: 'cleanup_pending_verification' };
+    if (
+      await one(
+        db,
+        "SELECT id FROM dream_jobs WHERE owner_id=$1 AND (output_unverified OR status IN ('dispatching','running','unconfirmed','reconciling'))",
+        [owner],
+      )
+    )
+      return pending;
+    const jobs = await all(
+      db,
+      'SELECT input_store_id,output_store_id FROM dream_jobs WHERE owner_id=$1',
+      [owner],
+    );
+    const stores = new Set([
+      b.active_store_id,
+      ...jobs
+        .flatMap((j) => [j.input_store_id, j.output_store_id])
+        .filter(Boolean),
+    ]);
+    try {
+      for (const store of stores) {
+        if (
+          await one(
+            db,
+            `SELECT owner_id FROM memory_bindings WHERE owner_id<>$1 AND active_store_id=$2 UNION ALL
+ SELECT owner_id FROM dream_jobs WHERE owner_id<>$1 AND $2 IN (input_store_id,output_store_id) UNION ALL
+ SELECT owner_id FROM agent_sessions WHERE owner_id<>$1 AND memory_store_id=$2`,
+            [owner, store],
+          )
+        )
+          return pending;
+        const paths = () => listChecked((p) => client.listMemories(store, p));
+        const versions = () =>
+          listChecked((p) => client.listMemoryVersions(store, p));
+        for (const item of await paths())
+          await client.deleteMemory(store, item.id);
+        for (const version of await versions())
+          if (!version.redacted)
+            await client.redactMemoryVersion(store, version.id);
+        if (
+          (await paths()).length ||
+          (await versions()).some((v) => !v.redacted)
+        )
+          return pending;
+      }
+      const replay = await approvedFacts(db, owner);
+      const rebuilt = await replayFacts(client, b.active_store_id, replay);
+      if (
+        rebuilt.length !== replay.size ||
+        new Set(rebuilt.map((d) => d.path)).size !== replay.size ||
+        rebuilt.some((d) => replay.get(d.path) !== d.content)
+      )
+        return pending;
+    } catch {
+      return pending;
+    }
+    return (await one(
+      db,
+      'UPDATE memory_bindings SET cleanup_pending=false WHERE owner_id=$1 AND generation=$2 RETURNING owner_id',
+      [owner, b.generation],
+    ))
+      ? { status: 'ready' }
+      : pending;
   });
 }

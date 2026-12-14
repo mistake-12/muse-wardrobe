@@ -1,0 +1,319 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { U1, U2 } from '../domain/fixtures-i0.mjs';
+import { sqlTest, makeDb, provider, probes } from './test-db.mjs';
+import { prepareReview, verifyIsolation, profileDocument } from './review.mjs';
+import { first, rows } from './sql.mjs';
+import {
+  proposePreference,
+  readContext,
+  confirmPreference,
+  forget,
+} from './profile.mjs';
+import {
+  startDream,
+  reconcileDream,
+  cleanWithdrawn,
+} from '../qoder/memory.mjs';
+
+async function seed(db, count = 205) {
+  await db.query(
+    `WITH t AS (INSERT INTO tasks(id,owner_id,type,status,input_snapshot,created_at,updated_at)
+ SELECT gen_random_uuid(),$1,'styling','succeeded','{}','2020-01-01','2020-01-02' FROM generate_series(1,$2::int)
+ RETURNING *) INSERT INTO agent_sessions(task_id,owner_id,qoder_session_id,agent_version,memory_store_id,store_generation,review_allowed)
+ SELECT id,owner_id,'sess_'||id,1,'store-a',0,true FROM t`,
+    [U1, count],
+  );
+}
+const prepare = async (pool, client) => ({
+  pool,
+  client,
+  owner: U1,
+  accounts: probes(client),
+  reviewId: (await prepareReview(pool, U1)).id,
+});
+const advance = (args) => reconcileDream({ ...args, jobId: args.reviewId });
+
+test('M23 M25 temporary wedding and ephemeral requests do not touch any store', async () => {
+  assert.deepEqual(proposePreference('这次出席婚礼穿正式点'), {
+    scope: 'once',
+    constraint: '这次出席婚礼穿正式点',
+  });
+  assert.deepEqual(await readContext(null, U1, { text: '本次不要参考历史' }), {
+    ephemeralNoMemory: true,
+  });
+});
+test('U1/U2 positive canaries and injected cross-account reads, boolean bypass rejected', async () => {
+  const client = provider();
+  assert.equal((await verifyIsolation(probes(client), [])).proof.length, 2);
+  await assert.rejects(verifyIsolation(true, []), /two_probes/);
+  const exposed = probes(client);
+  exposed[0].client.getMemory = client.getMemory;
+  await assert.rejects(verifyIsolation(exposed, []), /canary_leak/);
+  client.listMemories = () => ({
+    data: [...client.items('probe1'), ...client.items('probe2')],
+  });
+  await assert.rejects(verifyIsolation(probes(client), []), /canary_leak/);
+});
+
+test(
+  'M26 S09 frozen, isolated 205 sessions, uncertain batch two and concurrent resume',
+  sqlTest,
+  async (t) => {
+    const pool = await makeDb(t),
+      client = provider();
+    await seed(pool);
+    for (const [owner, status, allowed, revoked, gen] of [
+      [U1, 'running', true, null, 0],
+      [U1, 'succeeded', true, new Date(), 0],
+      [U1, 'succeeded', true, null, 1],
+      [U1, 'succeeded', false, null, 0],
+      [U2, 'succeeded', true, null, 0],
+    ]) {
+      const id = crypto.randomUUID();
+      await pool.query(
+        "INSERT INTO tasks(id,owner_id,type,status,input_snapshot) VALUES($1,$2,'styling',$3,'{}')",
+        [id, U1, status],
+      );
+      await pool.query(
+        "INSERT INTO agent_sessions(task_id,owner_id,qoder_session_id,agent_version,memory_store_id,review_allowed,revoked_at,store_generation) VALUES($1,$2,$3,1,'store-a',$4,$5,$6)",
+        [id, owner, 'skip' + id, allowed, revoked, gen],
+      );
+    }
+    await pool.query(
+      "UPDATE tasks SET created_at='2020-01-01', updated_at='2020-01-02'",
+    );
+    const args = await prepare(pool, client);
+    const { manifest } = await first(
+      pool,
+      'SELECT manifest FROM memory_reviews',
+    );
+    assert.equal(manifest.total, 210);
+    assert.deepEqual(manifest.skipped, {
+      running: 1,
+      deleted: 1,
+      unauthorized: 1,
+      crossOwner: 1,
+      historicalStore: 1,
+      unindexed: 0,
+      failed: 0,
+      duplicate: 0,
+    });
+    await seed(pool, 1);
+    const create = client.createDream;
+    client.createDream = (...a) => {
+      const remote = create(...a);
+      if (remote.id === 'drm_2') throw Error('timeout');
+      return remote;
+    };
+    assert.equal((await startDream(args)).batch, 1);
+    assert.equal((await advance(args)).status, 'queued');
+    await Promise.all([advance(args), advance(args)]);
+    assert.equal((await advance(args)).status, 'unconfirmed');
+    const lookupDream = (j) => ({
+      id: 'drm_2',
+      reviewId: j.review_id,
+      inputDigest: j.input_digest,
+    });
+    await advance({ ...args, lookupDream });
+    await advance(args);
+    await advance(args);
+    const p = await first(pool, 'SELECT * FROM preferences WHERE owner_id=$1', [
+      U1,
+    ]);
+    client.createMemory('output-drm_3', {
+      path: 'preferences/profile.md',
+      content: profileDocument(p),
+    });
+    await confirmPreference(
+      pool,
+      U1,
+      proposePreference('以后通勤别推窄肩', { profileRev: 0 }),
+    );
+    const result = await advance(args);
+    assert.equal(result.status, 'promoted');
+    assert.equal(result.coverage.profileRev, 1);
+    assert.equal((await advance(args)).status, 'promoted');
+    assert.deepEqual(
+      client.submits.map((x) => x.length),
+      [100, 100, 5],
+    );
+    assert.equal(new Set(client.submits.flat()).size, 205);
+    assert.ok(client.submits.flat().every((id) => id.startsWith('sess_')));
+    assert.equal((await readContext(pool, U2)).memoryStoreId, 'store-b');
+    const jobs = await rows(
+      pool,
+      'SELECT * FROM dream_jobs ORDER BY batch_index',
+    );
+    assert.ok(
+      jobs.every(
+        (j) => j.input_digest && j.provider_id && j.proof.proof.length === 2,
+      ),
+    );
+  },
+);
+test(
+  'S09 leaked canary or unsupported inference never changes active',
+  sqlTest,
+  async (t) => {
+    const pool = await makeDb(t),
+      client = provider();
+    await seed(pool, 1);
+    const args = await prepare(pool, client);
+    await startDream(args);
+    const list = client.listMemories;
+    client.listMemories = (s) =>
+      s === 'probe1' ? { items: client.items('probe2') } : list(s);
+    assert.equal((await advance(args)).reason, 'canary_leak');
+    client.listMemories = list;
+    const other = await prepare(pool, client);
+    await startDream(other);
+    client.createMemory('output-drm_2', {
+      path: 'inferred',
+      content: 'counterfactual',
+    });
+    assert.equal((await advance(other)).reason, 'unsupported_evidence');
+    assert.equal((await readContext(pool, U1)).memoryStoreId, 'store-a');
+  },
+);
+test(
+  'M27 deletion while running, artifacts cleared, cleanup barrier and clean rerun',
+  sqlTest,
+  async (t) => {
+    const pool = await makeDb(t),
+      client = provider();
+    await seed(pool, 1);
+    const id = crypto.randomUUID();
+    await pool.query(
+      "INSERT INTO wear_feedback(id,owner_id,outfit_version_id,actually_worn,consent_to_memory,comment) VALUES($1,$2,gen_random_uuid(),true,true,'removed-secret')",
+      [id, U1],
+    );
+    for (const kind of ['report', 'summary', 'cache'])
+      await pool.query(
+        "INSERT INTO style_artifacts VALUES($1,gen_random_uuid(),$2,'{}')",
+        [U1, kind],
+      );
+    const args = await prepare(pool, client);
+    await startDream(args);
+    for (const store of ['store-a', 'output-drm_1'])
+      client.createMemory(store, {
+        path: 'derived',
+        content: 'removed-secret',
+      });
+    assert.equal((await forget(pool, U1, id)).deletionGeneration, 1);
+    assert.equal((await rows(pool, 'SELECT * FROM style_artifacts')).length, 0);
+    assert.equal((await readContext(pool, U1)).memoryStoreId, undefined);
+    assert.equal(
+      (await cleanWithdrawn(args)).status,
+      'cleanup_pending_verification',
+    );
+    assert.equal((await advance(args)).reason, 'withdrawn');
+    assert.equal((await cleanWithdrawn(args)).status, 'ready');
+    assert.ok(client.versions.every((v) => v.redacted));
+    assert.ok(!JSON.stringify([...client.stores]).includes('removed-secret'));
+    assert.equal((await prepareReview(pool, U1)).scope.cloud.eligible, 0);
+    await seed(pool, 1);
+    await pool.query(
+      'UPDATE agent_sessions SET store_generation=1 WHERE qoder_session_id NOT IN (SELECT jsonb_array_elements_text(session_ids) FROM dream_jobs)',
+    );
+    const rerun = await prepare(pool, client);
+    await startDream(rerun);
+    assert.equal((await advance(rerun)).status, 'promoted');
+    assert.equal((await readContext(pool, U1)).feedback.length, 0);
+    assert.ok(!JSON.stringify([...client.stores]).includes('removed-secret'));
+  },
+);
+import {
+  cardReply,
+  registerStyleRoutes,
+  buildReport,
+  localSummary,
+} from './integration-manifest.mjs';
+import { atomic } from './sql.mjs';
+test(
+  'K routes, idempotent transaction and report invalidation',
+  sqlTest,
+  async (t) => {
+    const pool = await makeDb(t),
+      routes = new Map();
+    const draft = proposePreference('以后通勤别推窄肩', { profileRev: 0 });
+    registerStyleRoutes({
+      pool,
+      route: (m, path, f) => routes.set(m + path, f),
+      config: {},
+      idempotent: (req, reply, work) => atomic(pool, work),
+      resolveConfirmation: (_, owner, action, token) =>
+        owner === U1 && action === 'preference' && token === 'trusted'
+          ? draft
+          : null,
+      fail: (status) => {
+        throw Error(String(status));
+      },
+    });
+    const request = { user: { id: U1 }, body: { confirmation: 'trusted' } };
+    const commit = routes.get('POST/profile/preferences');
+    await assert.rejects(commit({ ...request, user: { id: U2 } }), /403/);
+    await commit(request);
+    const profile = await routes.get('GET/profile')(request);
+    assert.equal(profile.rules.length, 1);
+    assert.ok(!profile.memoryStoreId);
+    const report = await buildReport(pool, U1, {}, () => ({
+      events: [],
+      garments: [],
+      periodStart: '2026-09-01',
+      periodEnd: '2026-11-30',
+      timezone: 'Asia/Shanghai',
+    }));
+    const getReport = routes.get('GET/reports/:id');
+    const query = { ...request, params: { id: report.id } };
+    assert.equal((await getReport(query)).kind, 'ReportCard');
+    assert.equal(cardReply('turn', [report]).blocks[0].type, 'ReportCard');
+    await assert.rejects(getReport({ ...query, user: { id: U2 } }), /404/);
+    await forget(pool, U1, draft.id);
+    await assert.rejects(getReport(query), /404/);
+  },
+);
+test(
+  'E-Dream same cutoff, conflict, deleted event and foreign evidence, exact local recall',
+  sqlTest,
+  async (t) => {
+    const pool = await makeDb(t),
+      client = provider();
+    await seed(pool);
+    const draft = proposePreference('以后通勤别推窄肩', { profileRev: 0 });
+    await confirmPreference(pool, U1, draft);
+    for (const [owner, note, deleted] of [
+      [U1, 'confirmed', false],
+      [U1, 'removed', true],
+      [U2, 'foreign', false],
+    ]) {
+      await pool.query(
+        "INSERT INTO wear_feedback(id,owner_id,outfit_version_id,actually_worn,consent_to_memory,comment,deleted_at,created_at) VALUES(gen_random_uuid(),$1,gen_random_uuid(),true,true,$2,CASE WHEN $3 THEN now() END,'2020-02-01')",
+        [owner, note, deleted],
+      );
+    }
+    const args = await prepare(pool, client);
+    const ctx = await readContext(pool, U1);
+    const local = localSummary(U1, ctx);
+    assert.equal(local.evidenceRefs.length, 1);
+    assert.equal(ctx.feedback[0].comment, 'confirmed');
+    assert.deepEqual(local.excludes, ['narrow_shoulder']);
+    await startDream(args);
+    await advance(args);
+    await advance(args);
+    await advance(args);
+    await advance(args);
+    client.createMemory('output-drm_3', {
+      path: 'inferred',
+      content: 'prefers narrow shoulders',
+    });
+    assert.equal((await advance(args)).reason, 'unsupported_evidence');
+    assert.equal(client.submits.flat().length, 205);
+    assert.equal((await readContext(pool, U1)).memoryStoreId, 'store-a');
+    assert.equal(
+      (await first(pool, 'SELECT manifest FROM memory_reviews')).manifest.local
+        .authorizedFeedback,
+      1,
+    );
+  },
+);
