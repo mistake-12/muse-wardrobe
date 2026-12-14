@@ -53,7 +53,7 @@ function stubMemory(client) {
     client[name] = memory[name];
 }
 
-async function dreamWorker(t, count, onPost, onPoll) {
+async function dreamWorker(t, count, onPost, onPoll, onList) {
   const pool = await makeDb(t);
   await pool.query(
     "UPDATE memory_bindings SET active_store_id='memstore_a' WHERE owner_id=$1",
@@ -62,41 +62,47 @@ async function dreamWorker(t, count, onPost, onPoll) {
   await seed(pool, count, U1, 'memstore_a');
   const posts = [],
     polls = [];
-  const qoder = new ManagedQoder({
-    accessToken: 'offline',
-    fetchImpl: async (url, { method, body }) => {
-      const { pathname } = new URL(url);
-      if (method === 'POST') {
-        const remote = { id: 'drm_' + (posts.length + 1), ...JSON.parse(body) };
-        posts.push(remote);
-        return onPost(remote);
-      }
-      if (pathname.endsWith('/dreams')) return Response.json({ data: posts });
-      const id = pathname.split('/').at(-1);
-      polls.push(id);
-      return (
-        onPoll?.(polls.length) ??
-        Response.json({
-          id,
-          status: 'completed',
-          outputs: [
-            { type: 'memory_store', memory_store_id: 'memstore_' + id },
-          ],
-        })
-      );
-    },
-  });
+  const makeClient = (accessToken) =>
+    new ManagedQoder({
+      accessToken,
+      fetchImpl: async (url, { method, body }) => {
+        const { pathname } = new URL(url);
+        if (method === 'POST') {
+          const remote = {
+            id: 'drm_' + (posts.length + 1),
+            ...JSON.parse(body),
+          };
+          posts.push(remote);
+          return onPost(remote);
+        }
+        if (pathname.endsWith('/dreams'))
+          return onList?.() ?? Response.json({ data: posts });
+        const id = pathname.split('/').at(-1);
+        polls.push(id);
+        return (
+          onPoll?.(polls.length) ??
+          Response.json({
+            id,
+            status: 'completed',
+            outputs: [
+              { type: 'memory_store', memory_store_id: 'memstore_' + id },
+            ],
+          })
+        );
+      },
+    });
+  const qoder = makeClient('offline');
   stubMemory(qoder);
   const start = async () => {
     const { id } = await prepareReview(pool, U1);
     await activate(pool, U1, id);
     return id;
   };
-  const tick = () =>
+  const tick = (client = qoder) =>
     maintainMemory({
       pool,
-      qoder,
-      probes: probes(qoder),
+      qoder: client,
+      probes: probes(client),
       config: { memoryEnabled: true, dreamEnabled: true },
     });
   const jobs = (id) =>
@@ -105,7 +111,7 @@ async function dreamWorker(t, count, onPost, onPoll) {
       'SELECT status,provider_id,error FROM dream_jobs WHERE review_id=$1 ORDER BY batch_index',
       [id],
     );
-  return { pool, qoder, start, tick, posts, polls, jobs };
+  return { pool, qoder, makeClient, start, tick, posts, polls, jobs };
 }
 
 test('M23 M25 temporary wedding and ephemeral requests do not touch any store', async () => {
@@ -534,6 +540,183 @@ test(
       provider_id: 'drm_1',
       error: { code: 'output_changed' },
     });
+  },
+);
+
+function diagnostics(log) {
+  return log.mock.calls.map(({ arguments: args }) => {
+    assert.equal(args.length, 1);
+    const { metric, step, delta, ...details } = JSON.parse(args[0]);
+    assert.equal(metric, 'worker_maintenance_errors_total');
+    assert.equal(step, 'reconcileDream');
+    assert.equal(delta, 1);
+    return details;
+  });
+}
+
+test(
+  'M26 pre-send Dream failures fail the review without POST, count once and release U2',
+  sqlTest,
+  async (t) => {
+    const { pool, makeClient, start, tick, posts, jobs } = await dreamWorker(
+      t,
+      1,
+      (r) => Response.json(r),
+    );
+    const log = t.mock.method(console, 'error', () => {});
+    const expected = [];
+    for (const [store, session, token] of [
+      ['memstore_a', 'invalid session', 'offline'],
+      ['invalid store', 'sess_valid', 'offline'],
+      ['memstore_a', 'sess_valid', 'offline\r\nprivate header'],
+    ]) {
+      await pool.query(
+        'UPDATE memory_bindings SET active_store_id=$2 WHERE owner_id=$1',
+        [U1, store],
+      );
+      await pool.query(
+        'UPDATE agent_sessions SET memory_store_id=$2,qoder_session_id=$3 WHERE owner_id=$1',
+        [U1, store, session],
+      );
+      const id = await start();
+      await tick(makeClient(token));
+      assert.equal(posts.length, 0);
+      assert.deepEqual(await jobs(id), [
+        {
+          status: 'failed',
+          provider_id: null,
+          error: { code: 'local_create_error' },
+        },
+      ]);
+      assert.deepEqual(
+        await first(pool, 'SELECT state FROM memory_reviews WHERE id=$1', [id]),
+        { state: 'failed' },
+      );
+      expected.push({ code: 'local_create_error' });
+      assert.deepEqual(diagnostics(log), expected);
+    }
+    await pool.query(
+      "UPDATE memory_bindings SET active_store_id='memstore_b' WHERE owner_id=$1",
+      [U2],
+    );
+    await seed(pool, 1, U2, 'memstore_b');
+    const next = await prepareReview(pool, U2);
+    await activate(pool, U2, next.id);
+    await tick();
+    await tick();
+    assert.equal((await jobs(next.id))[0].status, 'promoted');
+    assert.equal(posts.length, 1);
+    assert.deepEqual(diagnostics(log), expected);
+  },
+);
+
+function truncatedResponse(code = 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH') {
+  const response = new Response(null, { status: 200 });
+  response.json = async () => {
+    throw new TypeError('terminated', { cause: { code } });
+  };
+  return response;
+}
+
+test(
+  'M26 HTTP 200 Undici truncation keeps the receipt until the next successful GET',
+  sqlTest,
+  async (t) => {
+    let code = 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH';
+    const { pool, qoder, start, tick, posts, polls, jobs } = await dreamWorker(
+      t,
+      1,
+      (r) => Response.json(r),
+      () => code && truncatedResponse(code),
+    );
+    const log = t.mock.method(console, 'error', () => {});
+    const jobId = await start();
+    await tick();
+    for (code of [
+      'UND_ERR_SOCKET',
+      'UND_ERR_BODY_TIMEOUT',
+      'UND_ERR_HEADERS_TIMEOUT',
+      'UND_ERR_CONNECT_TIMEOUT',
+      'UND_ERR_ABORTED',
+      'UND_ERR_CLOSED',
+      'UND_ERR_DESTROYED',
+      'UND_ERR_RES_CONTENT_LENGTH_MISMATCH',
+    ]) {
+      await assert.rejects(qoder.getDream('drm_1'), {
+        code: 'connection_failed',
+      });
+      assert.deepEqual(await reconcileDream({ pool, client: qoder, jobId }), {
+        status: 'running',
+        reason: 'poll_unavailable',
+      });
+    }
+    await tick();
+    assert.deepEqual(await jobs(jobId), [
+      { status: 'running', provider_id: 'drm_1', error: null },
+    ]);
+    code = undefined;
+    await tick();
+    assert.equal((await jobs(jobId))[0].status, 'promoted');
+    assert.equal(posts.length, 1);
+    assert.deepEqual(polls.slice(-2), ['drm_1', 'drm_1']);
+    assert.deepEqual(diagnostics(log), []);
+  },
+);
+
+test(
+  'M26 listDreams counts only non-transport errors and recovers without repeating POST',
+  sqlTest,
+  async (t) => {
+    let list;
+    const { makeClient, start, tick, posts, jobs } = await dreamWorker(
+      t,
+      1,
+      () => {
+        throw new TypeError('private post-dispatch failure');
+      },
+      undefined,
+      () => list?.(),
+    );
+    const log = t.mock.method(console, 'error', () => {});
+    const id = await start();
+    const pending = async (client) => {
+      await tick(client);
+      assert.deepEqual(await jobs(id), [
+        { status: 'unconfirmed', provider_id: null, error: null },
+      ]);
+      assert.equal(posts.length, 1);
+    };
+    await pending();
+    list = () => truncatedResponse();
+    await pending();
+    list = () => new Response(null, { status: 503 });
+    await pending();
+    assert.deepEqual(diagnostics(log), []);
+    await pending(makeClient('offline\nprivate header'));
+    const expected = [{ code: 'local_lookup_error' }];
+    assert.deepEqual(diagnostics(log), expected);
+    for (const code of [
+      'UND_ERR_INVALID_ARG',
+      'UND_ERR_INVALID_RETURN_VALUE',
+      'UND_ERR_NOT_SUPPORTED',
+    ]) {
+      list = () => {
+        throw new TypeError('private header', { cause: { code } });
+      };
+      await pending();
+      expected.push({ code: 'local_lookup_error' });
+      assert.deepEqual(diagnostics(log), expected);
+    }
+    list = () => new Response('private malformed JSON', { status: 200 });
+    await pending();
+    expected.push({ code: 'invalid_response', status: 200 });
+    assert.deepEqual(diagnostics(log), expected);
+    list = undefined;
+    await tick();
+    await tick();
+    assert.equal((await jobs(id))[0].status, 'promoted');
+    assert.equal(posts.length, 1);
+    assert.deepEqual(diagnostics(log), expected);
   },
 );
 

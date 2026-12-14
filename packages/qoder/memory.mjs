@@ -378,6 +378,7 @@ export async function reconcileDream({
   jobId,
   accounts,
   lookupDream = createDreamLookup(client),
+  onDiagnostic,
 }) {
   const r = await one(pool, 'SELECT * FROM memory_reviews WHERE id=$1', [
     jobId,
@@ -462,7 +463,15 @@ export async function reconcileDream({
         receiptTag(job),
       );
     } catch (error) {
-      if (error.code === 'upstream_rejected' && error.uncertain === false)
+      if (error?.preSend === true && error.uncertain === false) {
+        const result = await tick((db) =>
+          stopReview(db, r.id, 'local_create_error'),
+        );
+        if (result.reason === 'local_create_error')
+          onDiagnostic?.(result.reason);
+        return result;
+      }
+      if (error?.code === 'upstream_rejected' && error.uncertain === false)
         return tick((db) => stopReview(db, r.id, 'remote_rejected'));
       await pool.query(
         "UPDATE dream_jobs SET status='unconfirmed' WHERE id=$1 AND status='dispatching'",
@@ -473,13 +482,23 @@ export async function reconcileDream({
     return bindProvider(remote?.id, { batch: job.batch_index });
   }
   if (job.provider_id == null) {
-    const pending = { status: outputPinned(job) ? 'reconciling' : 'unconfirmed' };
+    const pending = {
+      status: outputPinned(job) ? 'reconciling' : 'unconfirmed',
+    };
     let match;
     try {
       match = await lookupDream(job);
-    } catch {
-      // A transient list failure must not terminate the maintenance loop.
-      return pending;
+    } catch (error) {
+      // A failed lookup cannot establish whether the original POST succeeded.
+      if (isTransientDreamPollError(error)) return pending;
+      const reason =
+        error?.code === 'invalid_response'
+          ? 'invalid_response'
+          : error?.code === 'upstream_rejected'
+            ? 'upstream_rejected'
+            : 'local_lookup_error';
+      onDiagnostic?.(reason, error?.status);
+      return { ...pending, reason };
     }
     if (
       !match?.id ||

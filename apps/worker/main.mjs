@@ -17,19 +17,25 @@ import { SeedreamAdapter } from '../../packages/seedream/index.mjs';
 import { verifyBindings } from '../../packages/qoder/skill-publisher.mjs';
 
 async function maintenanceStep(step, run) {
-  try {
-    await run();
-  } catch (error) {
-    // Never log provider payloads, SQL parameters, account IDs or credentials.
+  // Only internal diagnostics, HTTP status and SQLSTATE can cross this boundary.
+  const report = (code, status, sqlState) =>
     console.error(
       JSON.stringify({
         metric: 'worker_maintenance_errors_total',
         step,
         delta: 1,
-        status: Number.isInteger(error?.status) ? error.status : undefined,
-        sqlState: /^\d{5}$/.test(error?.code) ? error.code : undefined,
+        code,
+        status:
+          Number.isInteger(status) && status >= 100 && status <= 599
+            ? status
+            : undefined,
+        sqlState: /^\d{5}$/.test(sqlState) ? sqlState : undefined,
       }),
     );
+  try {
+    await run(report);
+  } catch (error) {
+    report(undefined, error?.status, error?.code);
   }
 }
 
@@ -40,13 +46,14 @@ export async function maintainMemory({ pool, qoder, config, probes }) {
       "SELECT DISTINCT r.id FROM memory_reviews r JOIN dream_jobs j ON j.review_id=r.id WHERE r.state IN ('running','withdrawn') AND j.status IN ('queued','dispatching','unconfirmed','running','reconciling')",
     );
     for (const { id } of active.rows)
-      await maintenanceStep('reconcileDream', () =>
+      await maintenanceStep('reconcileDream', (onDiagnostic) =>
         reconcileDream({
           pool,
           client: qoder,
           jobId: id,
           accounts: probes,
           lookupDream: createDreamLookup(qoder),
+          onDiagnostic,
         }),
       );
   }

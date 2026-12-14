@@ -15,7 +15,8 @@ const transportCodes = new Set([
   'ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED', 'ETIMEDOUT', 'ENOTFOUND',
   'EPIPE', 'EAI_AGAIN', 'ENETDOWN', 'ENETUNREACH', 'EHOSTUNREACH',
   'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT',
-  'UND_ERR_BODY_TIMEOUT', 'UND_ERR_ABORTED', 'ERR_SOCKET_CLOSED',
+  'UND_ERR_BODY_TIMEOUT', 'UND_ERR_ABORTED', 'UND_ERR_CLOSED', 'UND_ERR_DESTROYED',
+  'UND_ERR_RES_CONTENT_LENGTH_MISMATCH', 'ERR_STREAM_PREMATURE_CLOSE', 'ERR_SOCKET_CLOSED',
   'ERR_SOCKET_CLOSED_BEFORE_CONNECTION', 'ERR_SOCKET_CONNECTION_TIMEOUT', 'ERR_SOCKET_TIMEOUT',
 ]);
 export function isTransportError(error) {
@@ -26,6 +27,18 @@ export function isTransportError(error) {
 // Only explicit rejections prove that a write was not accepted.
 export function isUnconfirmedWrite(write, status) {
   return write && ![400, 401, 403, 404, 409, 422].includes(status);
+}
+
+// Request validation messages can include the Authorization header.
+function preSendError() {
+  return Object.assign(new TypeError('Invalid Qoder request'), { preSend: true, uncertain: false });
+}
+
+export function pagination(page) {
+  if (!page) return '';
+  return typeof page === 'object'
+    ? '&after_id=' + encodeURIComponent(page.afterId)
+    : '&page=' + encodeURIComponent(page);
 }
 
 const identifier = (value, prefix) => {
@@ -91,17 +104,26 @@ export class QoderClient {
     this.#fetch = fetchImpl;
   }
 
-  async #request(path, { method = 'GET', body, signal = AbortSignal.timeout(30_000) } = {}) {
+  async #request(path, { method = 'GET', body, signal } = {}) {
     const write = method !== 'GET';
-    let response;
+    const url = `${this.#base}${path}`;
+    let init;
     try {
-      response = await this.#fetch(`${this.#base}${path}`, {
-        method, redirect: 'error', signal,
+      init = {
+        method, redirect: 'error', signal: signal ?? AbortSignal.timeout(30_000),
         headers: { Authorization: `Bearer ${this.#token}`, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
-      });
+      };
+      // Validate before dispatch, retaining the injected fetch(url, init) contract.
+      new Request(url, init);
+    } catch {
+      throw preSendError();
+    }
+    let response;
+    try {
+      response = await this.#fetch(url, init);
     } catch (error) {
-      if (!isTransportError(error) && (!write || error instanceof TypeError)) throw error;
+      if (!write && !isTransportError(error)) throw error;
       throw new QoderError(write ? 'write_unconfirmed' : 'connection_failed', { uncertain: write });
     }
     const details = { status: response.status, requestId: response.headers.get('x-request-id') };
@@ -183,13 +205,20 @@ export class QoderClient {
   }
 
   createDream(memoryStoreId, sessionIds, receiptTag) {
-    if (!Array.isArray(sessionIds) || sessionIds.length < 1 || sessionIds.length > 100) throw new TypeError('Provide 1–100 verified same-owner Session IDs');
-    return this.#request('/dreams', { method: 'POST', body: {
-      inputs: [{ type: 'memory_store', memory_store_id: identifier(memoryStoreId, 'memstore_') }, { type: 'sessions', session_ids: sessionIds.map(id => identifier(id, 'sess_')) }],
-      instructions: '只整理本次指定用户的已确认偏好和真实穿着反馈。区分推测与事实，保留来源和时间。不要把生成试衣图当作尺码或真实穿过的证据。' +
-        (receiptTag ? '\n对账标识，仅供追踪，请勿写入记忆：' + receiptTag : ''),
-    } });
+    let body;
+    try {
+      if (!Array.isArray(sessionIds) || sessionIds.length < 1 || sessionIds.length > 100) throw new TypeError();
+      body = {
+        inputs: [{ type: 'memory_store', memory_store_id: identifier(memoryStoreId, 'memstore_') }, { type: 'sessions', session_ids: Array.from(sessionIds, id => identifier(id, 'sess_')) }],
+        instructions: '只整理本次指定用户的已确认偏好和真实穿着反馈。区分推测与事实，保留来源和时间。不要把生成试衣图当作尺码或真实穿过的证据。' +
+          (receiptTag ? '\n对账标识，仅供追踪，请勿写入记忆：' + receiptTag : ''),
+      };
+    } catch {
+      throw preSendError();
+    }
+    return this.#request('/dreams', { method: 'POST', body });
   }
 
+  listDreams(page) { return this.#request('/dreams?limit=100&include_archived=true' + pagination(page)); }
   getDream(dreamId) { return this.#request(`/dreams/${identifier(dreamId, 'drm_')}`); }
 }

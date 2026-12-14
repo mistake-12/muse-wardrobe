@@ -2,6 +2,7 @@ import {
   QoderClient,
   QoderError,
   isUnconfirmedWrite,
+  pagination,
 } from '../../skills/qoder-cloud-agent/scripts/qoder-client.mjs';
 export {
   QoderError,
@@ -62,11 +63,6 @@ export class ManagedQoder extends QoderClient {
   listSessions(page) {
     return this.request('/sessions?limit=100' + pagination(page));
   }
-  listDreams(page) {
-    return this.request(
-      '/dreams?limit=100&include_archived=true' + pagination(page),
-    );
-  }
   listMemories(store, page) {
     return this.request(
       `/memory_stores/${id(store, 'memstore_')}/memories?limit=100` +
@@ -111,13 +107,6 @@ function id(value, prefix) {
   )
     throw new TypeError('Invalid Qoder resource ID');
   return value;
-}
-function pagination(page) {
-  return page
-    ? typeof page === 'object'
-      ? '&after_id=' + encodeURIComponent(page.afterId)
-      : '&page=' + encodeURIComponent(page)
-    : '';
 }
 export async function collectPages(fetchPage) {
   const items = [];

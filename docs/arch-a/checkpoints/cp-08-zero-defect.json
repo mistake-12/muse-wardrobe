@@ -1,0 +1,48 @@
+{
+  "checkpoint": "cp-08-zero-defect",
+  "workOrder": "WO-14-K-UNIFY-QODER-ERRORS",
+  "archId": "arch-a",
+  "branch": "arch-a/integration",
+  "baseSha": "936af70b5131a15b8aff2c200cdfb749ceb51535",
+  "reports": ["#63 Codex QA"],
+  "scope": "Offline verification of the three reported M26 defects. All three new regressions failed on the baseline and passed after the fixes.",
+  "remainingInScope": { "P0": 0, "P1": 0, "P2": 0 },
+  "fixes": [
+    {
+      "priority": "P1",
+      "sources": ["skills/qoder-cloud-agent/scripts/qoder-client.mjs:32-35,107-128,207-220", "packages/qoder/memory.mjs:460-481", "apps/worker/main.mjs:19-39,49-57"],
+      "tests": ["packages/memory-a/review.test.mjs:546-611"],
+      "result": "Invalid session, store and header each produced zero POSTs, a failed review and one local_create_error metric. U2 then promoted. A TypeError after dispatch retained the original write for reconciliation."
+    },
+    {
+      "priority": "P2",
+      "sources": ["skills/qoder-cloud-agent/scripts/qoder-client.mjs:13-25,138-143", "packages/qoder/memory.mjs:341-345,512-524"],
+      "tests": ["packages/memory-a/review.test.mjs:613-664"],
+      "result": "Eight Undici body failures including UND_ERR_RES_CONTENT_LENGTH_MISMATCH mapped to connection_failed and poll_unavailable. The next healthy GET promoted the original receipt with one POST in total."
+    },
+    {
+      "priority": "P2",
+      "sources": ["packages/qoder/client.mjs:1-11,63-69", "skills/qoder-cloud-agent/scripts/qoder-client.mjs:37-42,107-143,222", "packages/qoder/memory.mjs:381,484-502", "apps/worker/main.mjs:19-39,49-57"],
+      "tests": ["packages/memory-a/review.test.mjs:666-721"],
+      "result": "ManagedQoder inherits listDreams from QoderClient. Truncation and HTTP 503 stayed quiet. Invalid headers and three local Undici codes reported local_lookup_error. Malformed JSON reported invalid_response with HTTP 200. All preserved unconfirmed until a verified match and promotion without reposting."
+    }
+  ],
+  "verification": {
+    "node --test packages/memory-a/review.test.mjs": { "exitCode": 0, "pass": 23, "fail": 0, "skipped": 0 },
+    "npm test": {
+      "exitCode": 0, "pass": 300, "fail": 0, "skipped": 0,
+      "environment": "Isolated PostgreSQL 19.0 at 127.0.0.1:56657, muse_test_a_wo14, WO08_ISOLATED_PG=1. Server stopped and temporary password file removed. The host blocked recursive cleanup of the temporary cluster."
+    },
+    "node scripts/check-arch-a-e2e.mjs": {
+      "exitCode": 0, "skills": 9, "declared": 25, "settled": 6,
+      "attempts": { "network": 0, "ikawn": 0 }
+    },
+    "npx tsc --noEmit": { "exitCode": 0 },
+    "node scripts/arch-a-selfcheck.mjs": {
+      "exitCode": 0, "distSecretScan": "pass", "offlinePass": 267, "offlineSkipped": 33, "fail": 0,
+      "note": "The offline child removes database URLs. The default A database port was unavailable. The isolated npm test run exercised all 300 tests."
+    },
+    "node docs/arch-a/validate-ledger.mjs": { "exitCode": 0, "negativeSelfTestsPassed": 4, "errors": 0 }
+  },
+  "liveCalls": { "ikawn": 0, "justoneapi": 0, "qoder": 0 }
+}
