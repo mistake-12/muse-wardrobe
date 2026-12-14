@@ -1,4 +1,10 @@
 import {
+  assertIsolation,
+  resourceNames,
+} from "../packages/domain/isolation.mjs";
+import { guardFatalErrors, redactText } from "../packages/domain/redact.mjs";
+guardFatalErrors();
+import {
   readFile,
   writeFile,
   mkdir,
@@ -10,13 +16,35 @@ import { agentDefinition, agentPatch } from "../packages/qoder/agent.mjs";
 import { digest } from "../packages/db/index.mjs";
 import {
   PublishClient,
+  preflight,
+  checkResource,
   loadStyleSkill,
   publishStyleSkill,
 } from "../packages/qoder/skill-publisher.mjs";
 
+process.loadEnvFile();
+assertIsolation(process.env);
+const names = resourceNames();
 const execute = process.argv.includes("--execute"),
   updateAgent = process.argv.includes("--update-agent");
 const pkg = await loadStyleSkill();
+if (process.argv.includes("--check")) {
+  if (execute) throw new Error("Choose check or execute");
+  if (!process.env.QODER_ACCESS_TOKEN)
+    throw new Error("Missing Qoder access token");
+  const client = new PublishClient(process.env.QODER_ACCESS_TOKEN);
+  const { agent, environment, skill } = await preflight(client, process.env);
+  console.log(
+    JSON.stringify({
+      action: "read_only",
+      agent: !!agent,
+      environment: !!environment,
+      skill: !!skill,
+      paid_turns: 0,
+    }),
+  );
+  process.exit(0);
+}
 if (!execute) {
   console.log(
     JSON.stringify(
@@ -36,20 +64,17 @@ if (!execute) {
   );
   process.exit(0);
 }
-try {
-  process.loadEnvFile();
-} catch (e) {
-  if (e.code !== "ENOENT") throw e;
-}
 if (!process.env.QODER_ACCESS_TOKEN)
   throw new Error("Configure QODER_ACCESS_TOKEN in server .env first");
-await mkdir(".local", { recursive: true, mode: 0o700 });
+await mkdir(".local/arch-a", { recursive: true, mode: 0o700 });
 // Serialise publication in this checkout. After a crash, inspect journal before removing a stale lock.
-const lock = await open(".local/qoder-setup.lock", "wx", 0o600).catch(() => {
-  throw new Error(
-    "Publisher lock exists: inspect .local/qoder-setup.json and the owning process before removing a stale lock",
-  );
-});
+const lock = await open(".local/arch-a/qoder-setup.lock", "wx", 0o600).catch(
+  () => {
+    throw new Error(
+      "Publisher lock exists: inspect .local/arch-a/qoder-setup.json and the owning process before removing a stale lock",
+    );
+  },
+);
 await lock.writeFile(String(process.pid));
 let journal = {};
 async function atomic(path, data) {
@@ -57,29 +82,12 @@ async function atomic(path, data) {
   await rename(path + ".tmp", path);
 }
 const persist = () =>
-  atomic(".local/qoder-setup.json", JSON.stringify(journal, null, 2));
+  atomic(".local/arch-a/qoder-setup.json", JSON.stringify(journal, null, 2));
 const client = new PublishClient(process.env.QODER_ACCESS_TOKEN);
 const unwrap = (x) => x.data ?? x;
-async function findResource(kind, name, configuredId) {
-  const prefix = kind === "agents" ? "agent_" : "env_";
-  if (configuredId) {
-    if (
-      !configuredId.startsWith(prefix) ||
-      !/^[A-Za-z0-9_-]+$/.test(configuredId)
-    )
-      throw new Error(`Invalid ${kind} id`);
-    return unwrap(await client.request(`/${kind}/${configuredId}`));
-  }
-  const matches = (await client.list("/" + kind)).filter(
-    (x) => x.name === name,
-  );
-  if (matches.length > 1)
-    throw new Error(`Multiple ${kind} named ${name}; configure an explicit id`);
-  return matches[0]
-    ? unwrap(await client.request(`/${kind}/${matches[0].id}`))
-    : null;
-}
 async function createResource(kind, definition) {
+  if (definition.name !== (kind === "agents" ? names.agent : names.environment))
+    throw new Error("arch-a invalid resource");
   if (journal[kind]?.status === "dispatching")
     throw new Error(
       `Previous ${kind} create unconfirmed; reconcile before creating again`,
@@ -100,22 +108,29 @@ async function createResource(kind, definition) {
     throw new Error(
       `${kind} response missing id; creation remains unconfirmed`,
     );
+  checkResource(kind, r, definition.name);
   journal[kind] = { status: "confirmed", id: r.id };
   await persist();
   return r;
 }
 try {
   try {
-    journal = JSON.parse(await readFile(".local/qoder-setup.json", "utf8"));
+    journal = JSON.parse(
+      await readFile(".local/arch-a/qoder-setup.json", "utf8"),
+    );
   } catch (e) {
     if (e.code !== "ENOENT") throw e;
   }
-  let agent = await findResource(
-    "agents",
-    "muse-stylist-v1",
-    process.env.QODER_AGENT_ID || journal.agents?.id,
+  let { agent, environment, skill } = await preflight(
+    client,
+    process.env,
+    journal,
   );
-  let binding;
+  let binding = agent?.skills?.[0];
+  if (agent && !updateAgent && !binding)
+    throw new Error(
+      "arch-a existing Agent lacks pinned Skill; use --update-agent",
+    );
   if (!agent || updateAgent) {
     const model = agent?.model ?? process.env.QODER_MODEL ?? "auto";
     if (!agent && !(await client.list("/models")).some((m) => m.id === model))
@@ -125,7 +140,7 @@ try {
       pkg,
       journal,
       persist,
-      configuredId: process.env.QODER_STYLE_SKILL_ID,
+      configuredId: skill?.id,
     });
     const definition = agentDefinition(model, { skillBinding: binding });
     if (!agent) agent = await createResource("agents", definition);
@@ -141,7 +156,7 @@ try {
           "Previous Agent update unconfirmed; compare remote system/tools/skills before publishing again",
         );
       await atomic(
-        ".local/qoder-agent-before-update.json",
+        ".local/arch-a/qoder-agent-before-update.json",
         JSON.stringify(agent, null, 2),
       );
       journal.agentUpdate = {
@@ -164,7 +179,12 @@ try {
         throw e;
       }
     }
-    agent = unwrap(await client.request(`/agents/${agent.id}`));
+    agent = checkResource(
+      "agents",
+      unwrap(await client.request(`/agents/${agent.id}`)),
+      names.agent,
+      agent.id,
+    );
     if (!matches(agent))
       throw new Error(
         "Published Agent readback differs; local version not advanced",
@@ -177,18 +197,21 @@ try {
     };
     await persist();
   }
-  let environment = await findResource(
-    "environments",
-    "muse-local-dev",
-    process.env.QODER_ENVIRONMENT_ID || journal.environments?.id,
-  );
   if (!environment)
     environment = await createResource("environments", {
-      name: "muse-local-dev",
+      name: names.environment,
       config: { type: "cloud" },
     });
   if (!Number.isInteger(agent.version) || agent.version < 1)
     throw new Error("Invalid Agent version");
+  if (!/^\d+$/.test(binding.version))
+    throw new Error("Invalid pinned Skill version");
+  journal.skill = {
+    ...journal.skill,
+    status: "confirmed",
+    id: binding.skill_id,
+    version: binding.version,
+  };
   journal.agents = { status: "confirmed", id: agent.id };
   journal.environments = { status: "confirmed", id: environment.id };
   await persist();
@@ -235,9 +258,9 @@ try {
     }),
   );
 } catch (e) {
-  console.error(e.message);
+  console.error(redactText(e.message));
   process.exitCode = 1;
 } finally {
   await lock.close();
-  await unlink(".local/qoder-setup.lock");
+  await unlink(".local/arch-a/qoder-setup.lock");
 }

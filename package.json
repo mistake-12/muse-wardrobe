@@ -9,6 +9,7 @@
     "preview": "vite preview --host 0.0.0.0",
     "test": "node scripts/run-tests.mjs",
     "check": "npm test && npm run build",
+    "check:arch-a": "node scripts/arch-a-selfcheck.mjs",
     "dev:full": "node scripts/dev-full.mjs",
     "start:demo": "node scripts/start-demo.mjs",
     "api": "node --env-file=.env apps/api/main.mjs",

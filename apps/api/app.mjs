@@ -1,3 +1,10 @@
+import { registerRealtime } from './realtime.mjs';
+import {
+  identity,
+  authCookie,
+  csrfCookie,
+} from '../../packages/domain/isolation.mjs';
+import { redactEvent } from '../../packages/domain/redact.mjs';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import Ajv2020 from 'ajv/dist/2020.js';
@@ -34,9 +41,8 @@ import { registerInspirationRoutes } from '../../packages/inspiration/routes.mjs
 const DEV_USER = '00000000-0000-4000-8000-000000000001';
 export async function createApp({ pool, media: providedMedia, ...config }) {
   const app = Fastify({
-    logger: config.logger ?? false,
+    logger: false,
     bodyLimit: 256 * 1024,
-    disableRequestLogging: true,
   });
   const media =
     providedMedia ??
@@ -87,11 +93,16 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
   app.addHook('onRequest', async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const path = req.url.split('?')[0];
-    if (path === '/api/v1/capabilities' || path === '/healthz') return;
+    if (
+      path === '/api/v1/capabilities' ||
+      path === '/healthz' ||
+      path === '/api/v1/health'
+    )
+      return;
     if (path.startsWith('/api/v1/auth/')) {
       if (path !== '/api/v1/auth/logout') return;
     }
-    const sessionId = req.cookies.muse_session;
+    const sessionId = req.cookies[authCookie];
     if (sessionId) {
       const s = await one(
         pool,
@@ -131,7 +142,14 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
       );
       req.session = session;
       req.user = user;
-      reply.setCookie('muse_session', session.id, {
+      if (config.archId === identity.archId || !config.allowTestIdentityHeader)
+        reply.setCookie(csrfCookie, session.csrf_token, {
+          sameSite: 'lax',
+          secure: config.appOrigin?.startsWith('https:') ?? false,
+          path: '/',
+          maxAge: 604800,
+        });
+      reply.setCookie(authCookie, session.id, {
         httpOnly: true,
         sameSite: 'lax',
         secure: config.appOrigin?.startsWith('https:') ?? false,
@@ -173,15 +191,17 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
   app.setErrorHandler((error, req, reply) => {
     const status = error.status ?? error.statusCode ?? 500;
     const safe = error instanceof AppError || status < 500;
-    reply.code(status).send({
-      error: {
-        code: safe ? (error.code ?? 'invalid_request') : 'internal_error',
-        message: safe ? error.message : '服务暂时不可用',
-        retryable: error.retryable ?? status >= 500,
-        request_id: req.id,
-        ...(error.details ? { details: error.details } : {}),
-      },
-    });
+    reply.code(status).send(
+      redactEvent({
+        error: {
+          code: safe ? (error.code ?? 'invalid_request') : 'internal_error',
+          message: safe ? error.message : '服务暂时不可用',
+          retryable: error.retryable ?? status >= 500,
+          request_id: req.id,
+          ...(error.details ? { details: error.details } : {}),
+        },
+      }),
+    );
   });
   const route = (method, url, handler, opts = {}) =>
     app.route({ method, url: '/api/v1' + url, ...opts, handler });
@@ -214,6 +234,7 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
     });
     return reply.code(out.status).send(out.body);
   };
+  route('GET', '/health', async () => identity);
   app.get('/healthz', async () => {
     await pool.query('SELECT 1');
     return { ok: true };
@@ -259,7 +280,8 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
   );
   route('POST', '/auth/logout', async (req, reply) => {
     await pool.query('DELETE FROM auth_sessions WHERE id=$1', [req.session.id]);
-    reply.clearCookie('muse_session', { path: '/' });
+    reply.clearCookie(csrfCookie, { path: '/' });
+    reply.clearCookie(authCookie, { path: '/' });
     return reply.code(204).send();
   });
   route('GET', '/garments', async (req) => {
@@ -894,7 +916,7 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
         for (const event of events) {
           if (closed) break;
           reply.raw.write(
-            `id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event.payload)}\n\n`,
+            `id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(redactEvent(event.payload))}\n\n`,
           );
           seq = event.seq;
         }
@@ -1020,6 +1042,7 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
     ),
   );
   route('GET', '/products', async () => ({ data: [], next_cursor: null }));
+  registerRealtime({ route, pool, config, idempotent, validate });
   registerInspirationRoutes({ route, pool, config, idempotent, validate });
   route('POST', '/garment-extraction-tasks', async () =>
     fail(503, 'extraction_unconfigured', '请手动填写衣物信息'),

@@ -1,3 +1,8 @@
+CREATE TABLE IF NOT EXISTS muse_arch_identity (
+ arch_id text PRIMARY KEY CHECK(arch_id='arch-a'),
+ task_namespace text NOT NULL CHECK(task_namespace='muse-arch-a')
+);
+INSERT INTO muse_arch_identity VALUES ('arch-a','muse-arch-a') ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS users (
  id uuid PRIMARY KEY, identity_subject text NOT NULL UNIQUE, display_name text NOT NULL DEFAULT '开发用户', timezone text NOT NULL DEFAULT 'Asia/Shanghai', deleting boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now()
 );

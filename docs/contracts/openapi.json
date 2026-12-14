@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MUSE Application API",
-    "version": "1.1.0",
-    "description": "MUSE首版本地AI服务契约。金额单位分；身份由服务端session决定。已实现范围与真实联调状态见LOCAL_DEVELOPMENT.md；OIDC、购买搜索及Decart为后续接口。"
+    "version": "1.2.0",
+    "description": "MUSE arch-a I0. Owner from session. Integer minor currency units. iKawn Mirror mock only."
   },
   "servers": [
     {
@@ -3460,7 +3460,7 @@
     "/tryon/client-token": {
       "post": {
         "operationId": "createRealtimeToken",
-        "summary": "后续Decart；能力关闭返回503",
+        "summary": "Deprecated, disabled. Use /realtime-sessions.",
         "responses": {
           "200": {
             "description": "成功",
@@ -3598,7 +3598,8 @@
               }
             }
           }
-        }
+        },
+        "deprecated": true
       }
     },
     "/garment-extraction-tasks": {
@@ -4944,6 +4945,225 @@
           }
         }
       }
+    },
+    "/health": {
+      "get": {
+        "operationId": "archIdentity",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchIdentity"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/realtime-sessions": {
+      "post": {
+        "operationId": "createRealtimeSession",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RealtimeSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RealtimeSession"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/realtime-sessions/{id}": {
+      "delete": {
+        "operationId": "closeRealtimeSession",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RealtimeAck"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/realtime-sessions/{id}/heartbeat": {
+      "post": {
+        "operationId": "realtimeHeartbeat",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RealtimeHeartbeat"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RealtimeAck"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/realtime-sessions/{id}/connection": {
+      "post": {
+        "operationId": "realtimeConnection",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RealtimeConnection"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RealtimeAck"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4951,7 +5171,7 @@
       "sessionCookie": {
         "type": "apiKey",
         "in": "cookie",
-        "name": "muse_session"
+        "name": "muse_arch_a_session"
       }
     },
     "parameters": {
@@ -6267,6 +6487,1131 @@
           "fetched_at",
           "cached",
           "price_notice"
+        ],
+        "additionalProperties": false
+      },
+      "ArchIdentity": {
+        "type": "object",
+        "properties": {
+          "archId": {
+            "const": "arch-a"
+          },
+          "buildId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "taskNamespace": {
+            "const": "muse-arch-a"
+          },
+          "realtimeTryOnProvider": {
+            "const": "ikawn"
+          },
+          "searchProvider": {
+            "const": "justoneapi"
+          }
+        },
+        "required": [
+          "archId",
+          "buildId",
+          "taskNamespace",
+          "realtimeTryOnProvider",
+          "searchProvider"
+        ],
+        "additionalProperties": false
+      },
+      "ToolResult": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "empty",
+              "pending",
+              "needs_input",
+              "unavailable",
+              "unknown",
+              "denied"
+            ]
+          },
+          "refs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "minItems": 0,
+            "maxItems": 100,
+            "uniqueItems": true
+          },
+          "data": {},
+          "evidence": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                {
+                  "type": "object"
+                }
+              ]
+            },
+            "minItems": 0,
+            "maxItems": 100
+          },
+          "freshness": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "minItems": 0,
+            "maxItems": 100
+          },
+          "nextCursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "taskRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "status",
+          "refs",
+          "data",
+          "evidence",
+          "freshness",
+          "warnings"
+        ],
+        "additionalProperties": false
+      },
+      "CardAction": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "lock_slot",
+              "swap_slot_item",
+              "revise_cheaper",
+              "revert_version",
+              "adopt_outfit",
+              "expand_after_purchase",
+              "schedule_tomorrow_owned",
+              "compare",
+              "request_tryon",
+              "recommend_size",
+              "open_source",
+              "view_creator_more",
+              "replicate_inspiration",
+              "find_similar_products",
+              "switch_comparison_target",
+              "confirm_tryon_consent",
+              "switch_tryon_garment",
+              "switch_tryon_photo_mode",
+              "save_tryon_result",
+              "close_tryon_session",
+              "view_size_chart",
+              "upload_size_chart_image",
+              "submit_fit_feedback",
+              "override_weather_city",
+              "override_weather_temp",
+              "refresh_weather",
+              "edit_calendar_day",
+              "verify_week_plan",
+              "adopt_week_plan",
+              "grant_calendar_access",
+              "inspect_report_sources",
+              "correct_report_inference",
+              "create_growth_plan",
+              "confirm_memory",
+              "edit_memory",
+              "forget_memory",
+              "ignore_memory_once",
+              "confirm_enable_task",
+              "dry_run_task",
+              "pause_task",
+              "reschedule_task",
+              "cancel_task",
+              "view_task_failure",
+              "retry_card"
+            ]
+          },
+          "targetRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "primary": {
+            "type": "boolean"
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "disabledReason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "versionRev": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "visualOrderIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "id",
+          "targetRef"
+        ],
+        "additionalProperties": false
+      },
+      "TextBlock": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "const": "text"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384
+          }
+        },
+        "required": [
+          "kind",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "CardBlock": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "const": "card"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "OutfitCard",
+              "ProductCard",
+              "InspirationCard",
+              "ComparisonCard",
+              "TryOnCard",
+              "SizeCard",
+              "WeatherCard",
+              "CalendarCard",
+              "ReportCard",
+              "MemoryCard",
+              "TaskCard"
+            ]
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "entityRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "loading",
+              "partial",
+              "ready",
+              "empty",
+              "stale",
+              "error",
+              "cancelled",
+              "denied"
+            ]
+          },
+          "evidenceRefs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "minItems": 0,
+            "maxItems": 100,
+            "uniqueItems": true
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CardAction"
+            },
+            "minItems": 0,
+            "maxItems": 32
+          },
+          "fallbackSummary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "type",
+          "rev",
+          "entityRef",
+          "status",
+          "evidenceRefs"
+        ],
+        "additionalProperties": false
+      },
+      "Reply": {
+        "type": "object",
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "replyId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "turnId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "streaming",
+              "partial",
+              "complete",
+              "needs_input",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TextBlock"
+                },
+                {
+                  "$ref": "#/components/schemas/CardBlock"
+                }
+              ]
+            },
+            "minItems": 0,
+            "maxItems": 128
+          },
+          "entities": {
+            "type": "object",
+            "maxProperties": 256,
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "conversationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "replyId",
+          "turnId",
+          "state",
+          "blocks",
+          "entities"
+        ],
+        "additionalProperties": false
+      },
+      "ProductSnapshot": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "platform": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "itemId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "skuId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "imageRef": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "priceMinor": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "priceBasis": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "sourceRef": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "promotion": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fetchedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "providerVersion": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "id",
+          "platform",
+          "itemId",
+          "title",
+          "imageRef",
+          "currency",
+          "priceBasis",
+          "sourceRef",
+          "fetchedAt",
+          "expiresAt",
+          "providerVersion"
+        ],
+        "additionalProperties": false
+      },
+      "InspirationSnapshot": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "platform": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "noteId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "authorRef": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mediaRefs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "minItems": 0,
+            "maxItems": 100,
+            "uniqueItems": true
+          },
+          "sourceRef": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "postedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "metrics": {
+            "type": "object"
+          },
+          "retrievedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "rights": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "analysisBasis": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "id",
+          "platform",
+          "noteId",
+          "authorRef",
+          "title",
+          "summary",
+          "mediaRefs",
+          "sourceRef",
+          "postedAt",
+          "metrics",
+          "retrievedAt",
+          "rights",
+          "analysisBasis"
+        ],
+        "additionalProperties": false
+      },
+      "LookSlot": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "owned"
+              },
+              "garmentId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "kind",
+              "garmentId",
+              "revision"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "candidate"
+              },
+              "snapshotId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "kind",
+              "snapshotId"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "LookSlots": {
+        "type": "object",
+        "minProperties": 1,
+        "propertyNames": {
+          "type": "string",
+          "enum": [
+            "coat",
+            "top",
+            "bottom",
+            "shoes",
+            "bag",
+            "accessory"
+          ]
+        },
+        "additionalProperties": {
+          "$ref": "#/components/schemas/LookSlot"
+        }
+      },
+      "LookVersion": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "lookId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "owner": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "scene": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "constraints": {
+            "type": "object",
+            "properties": {
+              "maxNewSpendMinor": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              }
+            },
+            "required": [
+              "currency"
+            ],
+            "additionalProperties": false
+          },
+          "lockedSlots": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "coat",
+                "top",
+                "bottom",
+                "shoes",
+                "bag",
+                "accessory"
+              ]
+            },
+            "minItems": 0,
+            "maxItems": 6,
+            "uniqueItems": true
+          },
+          "slots": {
+            "$ref": "#/components/schemas/LookSlots"
+          },
+          "evidenceRefs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "minItems": 0,
+            "maxItems": 100,
+            "uniqueItems": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "lookId",
+          "parentId",
+          "owner",
+          "revision",
+          "scene",
+          "constraints",
+          "lockedSlots",
+          "slots",
+          "evidenceRefs",
+          "createdAt"
+        ],
+        "additionalProperties": false
+      },
+      "compose_look": {
+        "type": "object",
+        "properties": {
+          "scene": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "constraints": {
+            "type": "object",
+            "properties": {
+              "maxNewSpendMinor": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              }
+            },
+            "required": [
+              "currency"
+            ],
+            "additionalProperties": false
+          },
+          "lockedSlots": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "coat",
+                "top",
+                "bottom",
+                "shoes",
+                "bag",
+                "accessory"
+              ]
+            },
+            "minItems": 0,
+            "maxItems": 6,
+            "uniqueItems": true
+          },
+          "slots": {
+            "$ref": "#/components/schemas/LookSlots"
+          },
+          "evidenceRefs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "minItems": 0,
+            "maxItems": 100,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "scene",
+          "constraints",
+          "lockedSlots",
+          "slots",
+          "evidenceRefs"
+        ],
+        "additionalProperties": false
+      },
+      "revise_look": {
+        "type": "object",
+        "properties": {
+          "baseVersion": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "patch": {
+            "$ref": "#/components/schemas/LookSlots"
+          },
+          "evidenceRefs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "minItems": 0,
+            "maxItems": 100,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "baseVersion",
+          "patch",
+          "evidenceRefs"
+        ],
+        "additionalProperties": false
+      },
+      "compare_outfits": {
+        "type": "object",
+        "properties": {
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "minItems": 2,
+            "maxItems": 6,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "versions"
+        ],
+        "additionalProperties": false
+      },
+      "RealtimeSessionRequest": {
+        "type": "object",
+        "properties": {
+          "capability": {
+            "const": "tryon"
+          },
+          "model": {
+            "const": "mirror-1"
+          },
+          "lookVersionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "itemRef": {
+            "type": "object",
+            "properties": {
+              "itemId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "skuId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "sourceKind": {
+                "type": "string",
+                "enum": [
+                  "owned",
+                  "candidate"
+                ]
+              },
+              "referenceImage": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              }
+            },
+            "required": [
+              "itemId",
+              "sourceKind",
+              "referenceImage"
+            ],
+            "additionalProperties": false
+          },
+          "consentToken": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "capability",
+          "model",
+          "lookVersionId",
+          "itemRef",
+          "consentToken"
+        ],
+        "additionalProperties": false
+      },
+      "RealtimeSession": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "sessionToken": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "provider": {
+            "const": "ikawn"
+          },
+          "mode": {
+            "const": "mock"
+          },
+          "capability": {
+            "const": "tryon"
+          },
+          "model": {
+            "const": "mirror-1"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "heartbeatIntervalMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "estimatedQuotaUnits": {
+            "const": 0
+          }
+        },
+        "required": [
+          "sessionId",
+          "sessionToken",
+          "provider",
+          "mode",
+          "capability",
+          "model",
+          "expiresAt",
+          "heartbeatIntervalMs",
+          "estimatedQuotaUnits"
+        ],
+        "additionalProperties": false
+      },
+      "RealtimeAck": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "additionalProperties": false
+      },
+      "RealtimeHeartbeat": {
+        "type": "object",
+        "properties": {
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "timestamp"
+        ],
+        "additionalProperties": false
+      },
+      "RealtimeConnection": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "connecting",
+              "connected",
+              "reconnecting",
+              "disconnected",
+              "failed",
+              "closed"
+            ]
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "state",
+          "timestamp"
+        ],
+        "additionalProperties": false
+      },
+      "SearchOperation": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "const": "justoneapi"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "search_inspirations",
+              "read_inspiration_note",
+              "list_creator_notes",
+              "get_trends",
+              "search_products",
+              "get_product_detail",
+              "get_size_chart"
+            ]
+          },
+          "operationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "adapterVersion": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "provider",
+          "operation",
+          "operationId",
+          "adapterVersion"
         ],
         "additionalProperties": false
       }

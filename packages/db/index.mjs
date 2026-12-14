@@ -1,8 +1,38 @@
+import { assertIsolation, databaseTarget } from '../domain/isolation.mjs';
+import { redactEvent } from '../domain/redact.mjs';
 import pg from 'pg';
 import { randomUUID, createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-export const createPool = (connectionString) =>
-  new pg.Pool({ connectionString, max: 10 });
+// Legacy integration tests construct pg.Pool directly. Fail before their first hook.
+if (process.env.TEST_DATABASE_URL) assertIsolation(process.env);
+export async function verifyDatabase(client, name) {
+  const {
+    rows: [row],
+  } = await client.query(
+    'SELECT current_database() AS db,current_user AS role',
+  );
+  if (row?.db !== name || row.role !== 'muse_a')
+    throw new Error('arch-a database identity mismatch');
+}
+export function createPool(connectionString) {
+  assertIsolation(process.env);
+  if (!connectionString || connectionString !== process.env.DATABASE_URL)
+    throw new Error('arch-a DATABASE_URL mismatch');
+  const name = databaseTarget(process.env).pathname.slice(1);
+  return new pg.Pool({
+    connectionString,
+    max: 10,
+    onConnect: (client) => verifyDatabase(client, name),
+  });
+}
+export async function verifyRuntime(pool) {
+  const row = await one(
+    pool,
+    'SELECT arch_id, task_namespace FROM muse_arch_identity',
+  );
+  if (row?.arch_id !== 'arch-a' || row.task_namespace !== 'muse-arch-a')
+    throw new Error('arch-a DB marker missing, run A migrate');
+}
 export async function transaction(pool, fn) {
   const client = await pool.connect();
   try {
@@ -23,9 +53,11 @@ export const all = async (db, sql, values = []) =>
   (await db.query(sql, values)).rows;
 export async function migrate(pool) {
   const sql = await readFile(new URL('./schema.sql', import.meta.url), 'utf8');
+  const delta = await readFile(new URL('./i0.sql', import.meta.url), 'utf8');
   await transaction(pool, async (db) => {
     await db.query("SELECT pg_advisory_xact_lock(hashtext('muse-schema-v1'))");
     await db.query(sql);
+    await db.query(delta);
   });
 }
 export async function emitEvent(db, taskId, type, payload) {
@@ -36,7 +68,7 @@ export async function emitEvent(db, taskId, type, payload) {
   );
   await db.query(
     'INSERT INTO task_events(task_id,seq,type,payload) VALUES($1,$2,$3,$4)',
-    [taskId, row.last_event_seq, type, payload],
+    [taskId, row.last_event_seq, type, redactEvent(payload)],
   );
   return row.last_event_seq;
 }

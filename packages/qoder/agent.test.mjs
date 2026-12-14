@@ -50,6 +50,7 @@ test("Agent patch preserves unrelated Skills and tools, replacing owned duplicat
     input_schema: { type: "object" },
   };
   const current = {
+    name: "muse-arch-a-stylist-v1",
     model: "unchanged",
     metadata: { keep: "yes" },
     tools: [{ type: "custom", name: "SEARCH_PRODUCTS" }, mcp, custom],

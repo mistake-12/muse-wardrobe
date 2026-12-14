@@ -1,3 +1,4 @@
+import { redactEvent, redactText } from "../../packages/domain/redact.mjs";
 import { randomUUID } from "node:crypto";
 import {
   one,
@@ -73,7 +74,7 @@ export class Worker {
                   code: error.code ?? "task_failed",
                   message:
                     task.type === "inspiration" && error instanceof AppError
-                      ? error.message
+                      ? redactText(error.message)
                       : uncertain
                         ? "未收到可确认的模型结果，未自动重新生成；查询状态只读取已保存的任务。"
                         : "任务未完成，请检查输入或稍后重试",
@@ -252,7 +253,7 @@ export class Worker {
     await transaction(this.pool, async (db) => {
       const inserted = await db.query(
         "INSERT INTO agent_events(session_id,event_id,payload) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING event_id",
-        [session.qoder_session_id, event.id, event],
+        [session.qoder_session_id, event.id, redactEvent(event)],
       );
       if (inserted.rowCount) {
         const call = event.custom_tool_use_id
@@ -280,6 +281,15 @@ export class Worker {
     return events;
   }
   async styling(task) {
+    const pinned = task.input_snapshot.qoder;
+    if (
+      this.config.archId === "arch-a" &&
+      (!pinned ||
+        ["agentId", "agentVersion", "environmentId"].some(
+          (key) => pinned[key] !== this.config[key],
+        ))
+    )
+      throw new AppError(409, "arch_mismatch", "arch-a Qoder binding mismatch");
     if (!this.qoder)
       throw new AppError(503, "styling_unconfigured", "AI搭配未配置");
     if ((await this.current(task)).cancel_requested_at) {
@@ -305,13 +315,13 @@ export class Worker {
             [task.owner_id],
           )
         : null;
-      const pinned = task.input_snapshot.qoder ?? this.config;
+      const bindingConfig = pinned ?? this.config;
       const payload = {
-        agentId: pinned.agentId,
-        agentVersion: pinned.agentVersion,
-        environmentId: pinned.environmentId,
+        agentId: bindingConfig.agentId,
+        agentVersion: bindingConfig.agentVersion,
+        environmentId: bindingConfig.environmentId,
         taskId: task.id,
-        maxCreditCost: pinned.maxCreditCost ?? "1.00",
+        maxCreditCost: bindingConfig.maxCreditCost ?? "1.00",
         ...(binding ? { memoryStoreId: binding.active_store_id } : {}),
       };
       const upstream = await this.operation(
@@ -693,7 +703,7 @@ export class Worker {
                   : (error.code ?? "invalid_proposal"),
               message: inspirationToolNames.has(call.name)
                 ? error instanceof AppError
-                  ? error.message
+                  ? redactText(error.message)
                   : "灵感工具参数无效，请使用已定义的字段。"
                 : "工具参数或衣物引用无效，请检查真实衣橱、锁定位置与草稿版本。",
             },

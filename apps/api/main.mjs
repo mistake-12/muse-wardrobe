@@ -1,8 +1,11 @@
-import { createPool } from '../../packages/db/index.mjs';
+import { guardFatalErrors } from '../../packages/domain/redact.mjs';
+guardFatalErrors();
+import { verifyRuntime, createPool } from '../../packages/db/index.mjs';
 import { configFromEnv } from '../../packages/domain/config.mjs';
 import { createApp } from './app.mjs';
 const config = configFromEnv(process.env),
   pool = createPool(config.databaseUrl);
+await verifyRuntime(pool);
 const app = await createApp({ pool, ...config });
 await app.listen({ host: config.host, port: config.port });
 console.log(`MUSE API listening on ${config.host}:${config.port}`);

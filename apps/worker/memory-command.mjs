@@ -1,4 +1,9 @@
-import { createPool, one } from '../../packages/db/index.mjs';
+import {
+  guardFatalErrors,
+  redactEvent,
+} from '../../packages/domain/redact.mjs';
+guardFatalErrors();
+import { verifyRuntime, createPool, one } from '../../packages/db/index.mjs';
 import { configFromEnv } from '../../packages/domain/config.mjs';
 import { ManagedQoder } from '../../packages/qoder/client.mjs';
 import {
@@ -18,6 +23,8 @@ const config = configFromEnv(process.env),
   pool = createPool(config.databaseUrl),
   client = new ManagedQoder({ accessToken: config.qoderToken });
 try {
+  await verifyRuntime(pool);
+  if (!config.memoryEnabled) throw new Error('arch-a memory disabled');
   let result;
   if (command === 'provision')
     result = await provisionMemory({ pool, client, owner: ownerOrJob });
@@ -46,7 +53,7 @@ try {
       jobId: ownerOrJob,
       verifyIsolation: process.argv.includes('--isolation-verified'),
     });
-  console.log(JSON.stringify(result));
+  console.log(JSON.stringify(redactEvent(result)));
 } finally {
   await pool.end();
 }

@@ -1,20 +1,21 @@
-name: muse-local
+name: ${COMPOSE_PROJECT_NAME:-muse-a}
 services:
   postgres:
     image: postgres:17-alpine
     environment:
-      POSTGRES_USER: muse
-      POSTGRES_PASSWORD: muse_local_dev
-      POSTGRES_DB: muse
+      POSTGRES_USER: muse_a
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a dedicated A password}
+      POSTGRES_DB: muse_a
     ports:
-      - '127.0.0.1:55432:5432'
+      - '127.0.0.1:${POSTGRES_PORT:-56432}:5432'
     volumes:
-      - muse-postgres:/var/lib/postgresql/data
+      - muse-a-postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U muse -d muse']
+      test: ['CMD-SHELL', 'pg_isready -U muse_a -d muse_a']
       interval: 3s
       timeout: 3s
       retries: 20
     restart: unless-stopped
 volumes:
-  muse-postgres:
+  muse-a-postgres:
+    name: muse-a-postgres

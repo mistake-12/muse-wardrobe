@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { zipSync, strToU8 } from "fflate";
 import {
   loadStyleSkill,
+  preflight,
+  verifyBindings,
   skillForm,
   archiveMatches,
   PublishClient,
@@ -46,6 +48,7 @@ function fixture({
           ? [
               {
                 id: state.id,
+                name: pkg.name,
                 metadata: { muse_app: "muse-mobile", muse_skill: pkg.name },
               },
             ]
@@ -190,4 +193,108 @@ test("publisher rejects repeated pagination cursors", async () => {
       ),
   );
   await assert.rejects(client.list("/skills"), /cursor repeated/);
+});
+
+test("arch-a CRLF archives match LF fingerprint", () => {
+  const crlf = zipSync(
+    Object.fromEntries(
+      pkg.files.map((f) => [
+        f.path,
+        Buffer.from(f.bytes.toString().replaceAll("\n", "\r\n")),
+      ]),
+    ),
+  );
+  assert.equal(archiveMatches(crlf, pkg), true);
+  assert.equal(pkg.name, "muse-arch-a-style-discovery");
+});
+test("foreign IDs rejected at inventory before detail GET or write", async () => {
+  for (const [kind, id, name, key] of [
+    ["agents", "agent_bad", "muse-stylist-v1", "QODER_AGENT_ID"],
+    ["environments", "env_bad", "muse-local-dev", "QODER_ENVIRONMENT_ID"],
+    ["skills", "skill_bad", "muse-style-discovery", "QODER_STYLE_SKILL_ID"],
+  ]) {
+    let calls = 0;
+    const client = {
+      list: async (path) => (path.startsWith("/" + kind) ? [{ name, id }] : []),
+      request: async () => {
+        calls++;
+      },
+    };
+    await assert.rejects(preflight(client, { [key]: id }), /arch-a/);
+    assert.equal(calls, 0);
+  }
+});
+test("foreign Skill in journal or spoofed metadata cannot publish", async () => {
+  const f = fixture({ existing: true });
+  f.client.list = async () => [
+    {
+      id: f.state.id,
+      name: "muse-style-discovery",
+      metadata: { muse_skill: pkg.name },
+    },
+  ];
+  await assert.rejects(f.run(), /arch-a/);
+  assert.equal(f.state.writes, 0);
+  assert.equal(f.state.saved.length, 0);
+});
+
+test("transport blocks raw paths and foreign writes before fetch", async () => {
+  let requests = 0;
+  const client = new PublishClient("fixture", async () => {
+    requests++;
+  });
+  for (const [path, body] of [
+    ["/agents/agent_other"],
+    ["/agents", { name: "muse-stylist-v1" }],
+    ["/skills/skill_other/versions", skillForm(pkg)],
+    ["/environments", { name: "muse-local-dev" }],
+  ]) {
+    await assert.rejects(client.request(path, body), /arch-a/);
+  }
+  assert.equal(requests, 0);
+});
+
+test("verify all three A bindings and reject foreign version readback with no writes", async () => {
+  const env = {
+    QODER_AGENT_ID: "agent_a",
+    QODER_ENVIRONMENT_ID: "env_a",
+    QODER_AGENT_VERSION: "2",
+    QODER_STYLE_SKILL_ID: "skill_a",
+    QODER_STYLE_SKILL_VERSION: "4",
+  };
+  const agent = {
+    name: "muse-arch-a-stylist-v1",
+    id: "agent_a",
+    version: 2,
+    skills: [{ type: "custom", skill_id: "skill_a", version: "4" }],
+  };
+  const environment = { name: "muse-arch-a-local-dev", id: "env_a" };
+  const skill = { name: pkg.name, id: "skill_a" };
+  const meta = {
+    name: pkg.name,
+    directory: pkg.name,
+    skill_id: "skill_a",
+    version: "4",
+  };
+  let writes = 0;
+  const client = {
+    list: async (path) => [
+      path === "/agents"
+        ? agent
+        : path === "/environments"
+          ? environment
+          : skill,
+    ],
+    request: async (path, body) => {
+      if (body) writes++;
+      if (path === "/agents/agent_a") return agent;
+      if (path === "/environments/env_a") return environment;
+      assert.equal(path, "/skills/skill_a/versions/4");
+      return meta;
+    },
+  };
+  await verifyBindings(env, client);
+  meta.name = "muse-style-discovery";
+  await assert.rejects(verifyBindings(env, client), /arch-a/);
+  assert.equal(writes, 0);
 });

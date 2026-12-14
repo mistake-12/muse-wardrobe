@@ -1,3 +1,7 @@
+import { configFromEnv } from '../packages/domain/config.mjs';
+import { guardFatalErrors } from '../packages/domain/redact.mjs';
+import { verifyCompose } from '../packages/domain/compose.mjs';
+guardFatalErrors();
 import { spawn } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import os from 'node:os';
@@ -11,6 +15,7 @@ try {
     );
   throw error;
 }
+const a = configFromEnv(process.env);
 const children = [];
 let stopping = false;
 async function run(command, args) {
@@ -37,13 +42,23 @@ if (!process.env.DOCKER_BIN && process.platform === 'darwin') {
     } catch {}
   }
 }
-await run(docker, ['compose', 'up', '-d', '--wait']);
+verifyCompose(docker, process.env);
+await run(docker, [
+  'compose',
+  '-f',
+  'compose.yaml',
+  '-p',
+  a.project,
+  'up',
+  '-d',
+  '--wait',
+]);
 await run(process.execPath, ['packages/db/migrate.mjs']);
 function start(name, args) {
   const env = { ...process.env };
   if (name === 'Web')
     for (const key of Object.keys(env))
-      if (/^(QODER_|ARK_|EVERYINFRA_|SESSION_SECRET|DATABASE_URL)/.test(key))
+      if (/TOKEN|KEY|SECRET|PASSWORD|DATABASE_URL|QODER_PAT/.test(key))
         delete env[key];
   const child = spawn(process.execPath, args, { stdio: 'inherit', env });
   children.push(child);
@@ -72,14 +87,14 @@ process.on('SIGINT', () => stop());
 process.on('SIGTERM', () => stop());
 start('API', ['apps/api/main.mjs']);
 start('Worker', ['apps/worker/main.mjs']);
-start('Web', [resolve('node_modules/vite/bin/vite.js'), '--host', '0.0.0.0']);
+start('Web', [resolve('node_modules/vite/bin/vite.js')]);
 console.log(
-  'MUSE local: http://localhost:5179 — PostgreSQL, API and Worker enabled. Ctrl+C stops app processes; database data remains in Docker.',
+  'MUSE arch-a: http://' +
+    a.viteHost +
+    ':' +
+    a.vitePort +
+    ' API ' +
+    a.apiPort +
+    ' PID ' +
+    process.pid,
 );
-for (const entries of Object.values(os.networkInterfaces()))
-  for (const address of entries ?? []) {
-    if (address.family === 'IPv4' && !address.internal)
-      console.log(
-        `Phone address candidate: http://${address.address}:5179 (include this exact origin in APP_ORIGINS).`,
-      );
-  }

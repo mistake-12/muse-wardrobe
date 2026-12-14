@@ -1,13 +1,15 @@
+import { guardFatalErrors } from '../../packages/domain/redact.mjs';
+guardFatalErrors();
 import { setDefaultAutoSelectFamily } from 'node:net';
 import { setDefaultResultOrder } from 'node:dns';
-import { createPool } from '../../packages/db/index.mjs';
+import { verifyRuntime, createPool } from '../../packages/db/index.mjs';
 import { configFromEnv } from '../../packages/domain/config.mjs';
 import { PrivateMedia } from '../api/media.mjs';
 import { ManagedQoder } from '../../packages/qoder/client.mjs';
 import { syncMemoryJobs } from '../../packages/qoder/memory.mjs';
 import { Worker } from './runtime.mjs';
 import { SeedreamAdapter } from '../../packages/seedream/index.mjs';
-import { EveryInfra } from '../../packages/inspiration/everyinfra.mjs';
+import { verifyBindings } from '../../packages/qoder/skill-publisher.mjs';
 // Some cloud networks fail the default IPv4/IPv6 connection race to Ark.
 // Opt in per deployment; no retries or changes to request semantics.
 if (process.env.OUTBOUND_IPV4_ONLY === 'true') {
@@ -16,7 +18,9 @@ if (process.env.OUTBOUND_IPV4_ONLY === 'true') {
 }
 const config = configFromEnv(process.env, { allowTeamDemo: true }),
   pool = createPool(config.databaseUrl);
-const qoder = config.qoderToken
+await verifyRuntime(pool);
+if (config.stylingEnabled) await verifyBindings(process.env);
+const qoder = config.stylingEnabled
   ? new ManagedQoder({ accessToken: config.qoderToken })
   : null;
 const worker = new Worker({
@@ -27,9 +31,7 @@ const worker = new Worker({
     secret: config.sessionSecret,
   }),
   qoder,
-  inspiration: config.inspirationEnabled
-    ? new EveryInfra({ apiKey: config.everyinfraKey })
-    : null,
+  inspiration: null,
   seedream: config.tryonEnabled
     ? new SeedreamAdapter({ apiKey: config.arkKey, model: config.arkModel })
     : null,
@@ -40,7 +42,12 @@ process.on('SIGINT', () => {
 process.on('SIGTERM', () => {
   worker.stopping = true;
 });
-console.log('MUSE worker started');
+console.log(
+  'MUSE worker started',
+  config.archId,
+  config.taskNamespace,
+  config.buildId,
+);
 let lastMaintenance = 0;
 try {
   while (!worker.stopping) {

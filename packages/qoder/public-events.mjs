@@ -1,3 +1,4 @@
+import { redactEvent, redactText } from '../domain/redact.mjs';
 // Public buffered Qoder events only. Never expose raw envelopes or memory reads.
 const fields = {
   'user.message': ['content'],
@@ -21,7 +22,7 @@ const businessTools = new Set([
 const privateKey =
   /(?:authorization|credential|password|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|cookie|environment|thinking|reasoning)/i;
 const redact = (text) =>
-  text
+  redactText(text)
     .slice(0, 16384)
     .replace(/\bBearer\s+[^\s"']+/gi, 'Bearer [redacted]')
     .replace(/\b(?:sk|pat|sat|ei)[-_][A-Za-z0-9_-]{12,}/g, '[redacted]')
@@ -96,5 +97,5 @@ export function publicAgentEvent(event, customToolName) {
     delete result.content;
     delete result.input;
   }
-  return result;
+  return redactEvent(result);
 }
