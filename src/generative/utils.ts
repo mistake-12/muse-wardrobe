@@ -249,6 +249,36 @@ export function safeExternalUrl(value: unknown): string {
   }
 }
 
+export function buildXhsSearchUrl(
+  title: string,
+  authorName?: string,
+  rawUrl?: string,
+): string {
+  const safe = safeExternalUrl(rawUrl);
+  if (safe) {
+    try {
+      const parsed = new URL(safe);
+      const isXhs = /(?:^|\.)xiaohongshu\.com$/i.test(parsed.hostname);
+      if (!isXhs) return safe;
+    } catch {
+      /* fall through to search URL */
+    }
+  }
+  const cleanAuthor =
+    authorName && !['小红书博主', '小红书作者'].includes(authorName.trim())
+      ? authorName.trim()
+      : '';
+  const cleanTitle = (title || '')
+    .replace(/#[^\s#]+/g, ' ')
+    .replace(/[…]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 28);
+  const keyword = [cleanAuthor, cleanTitle].filter(Boolean).join(' ').trim();
+  if (!keyword) return safe;
+  return `https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(keyword)}&source=web_search_result_notes`;
+}
+
 /**
  * Strip raw HTML tags and control characters from untrusted external snippets.
  */
@@ -472,6 +502,19 @@ export function normalizeCardData(
           : typeof images[0] === 'string'
             ? images[0]
             : null;
+      const resolvedTitle = typeof data.title === 'string' ? data.title : fallbackTitle;
+      const resolvedAuthor =
+        typeof data.authorName === 'string'
+          ? data.authorName
+          : typeof data.author === 'string'
+            ? data.author
+            : '小红书作者';
+      const rawNoteUrl =
+        typeof data.noteUrl === 'string'
+          ? data.noteUrl
+          : typeof data.url === 'string'
+            ? data.url
+            : '';
       return {
         ...data,
         noteId:
@@ -480,7 +523,7 @@ export function normalizeCardData(
             : typeof data.id === 'string'
               ? data.id
               : '',
-        title: typeof data.title === 'string' ? data.title : fallbackTitle,
+        title: resolvedTitle,
         summary:
           typeof data.summary === 'string'
             ? data.summary
@@ -488,18 +531,8 @@ export function normalizeCardData(
               ? data.text
               : '',
         coverUrl,
-        authorName:
-          typeof data.authorName === 'string'
-            ? data.authorName
-            : typeof data.author === 'string'
-              ? data.author
-              : '小红书作者',
-        noteUrl:
-          typeof data.noteUrl === 'string'
-            ? data.noteUrl
-            : typeof data.url === 'string'
-              ? data.url
-              : '',
+        authorName: resolvedAuthor,
+        noteUrl: buildXhsSearchUrl(resolvedTitle, resolvedAuthor, rawNoteUrl),
         analysisBasis:
           data.analysisBasis === 'visual_hotspots' ||
           data.analysisBasis === 'text_summary' ||

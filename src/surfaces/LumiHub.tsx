@@ -1,13 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
 import {
-  LayoutGrid,
-  RefreshCw,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  History,
+  Loader2,
+  Menu,
+  MessageSquare,
   Ruler,
   Sparkles,
   SquarePen,
   Video,
   X,
 } from 'lucide-react';
+import { MuseSheet } from './MuseSheet.tsx';
 import {
   DEFAULT_DEEP_RESEARCH_STAGES,
   DEFAULT_SCENARIO_CHIPS,
@@ -70,6 +77,9 @@ export interface LumiHubProps {
   owner?: string;
   draft?: Draft | null;
   aiEnabled: boolean;
+  navCollapsed?: boolean;
+  onToggleNav?: () => void;
+  onCollapseNav?: () => void;
   flushDraft?: () => Promise<Draft>;
   onTaskChange?: (task: Task | null) => void;
   garments: MuseGarment[];
@@ -129,6 +139,175 @@ function completedStages(base: ReasoningStage[]): ReasoningStage[] {
   return base.map((s) => ({ ...s, status: 'done' as const }));
 }
 
+function ToolStepsAccordion({
+  stages,
+  working,
+  onCancel,
+}: {
+  stages: ReasoningStage[];
+  working: boolean;
+  onCancel?: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  // Deduplicate repeated tool labels cleanly (like Gemini / Ant Design X ThoughtChain)
+  const grouped: Array<{ id: string; label: string; count: number; status: ReasoningStage['status'] }> = [];
+  for (const st of stages) {
+    const cleanLabel = st.label.trim();
+    const prev = grouped.at(-1);
+    if (prev && prev.label === cleanLabel) {
+      prev.count += 1;
+      if (st.status === 'running') prev.status = 'running';
+      else if (st.status === 'failed' && prev.status !== 'running') prev.status = 'failed';
+    } else {
+      grouped.push({ id: st.id, label: cleanLabel, count: 1, status: st.status });
+    }
+  }
+
+  const currentStep = grouped.find((s) => s.status === 'running') ?? grouped.at(-1);
+  const summaryText = working
+    ? `${currentStep?.label || '正在思考'}…`
+    : grouped.length > 0
+      ? `已${grouped.at(-1)!.label}（共 ${grouped.length} 步）`
+      : '已完成穿搭整理';
+
+  return (
+    <div className="m2-thought-chain">
+      <div className="m2-thought-header">
+        <button
+          type="button"
+          className="m2-thought-trigger"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {working && (
+            <Loader2 size={14} className="live-spinner" style={{ color: 'var(--m2-wine)', flexShrink: 0 }} />
+          )}
+          <span className="m2-thought-summary">{summaryText}</span>
+          {expanded ? (
+            <ChevronUp size={15} style={{ flexShrink: 0, color: 'var(--m2-muted)' }} />
+          ) : (
+            <ChevronDown size={15} style={{ flexShrink: 0, color: 'var(--m2-muted)' }} />
+          )}
+        </button>
+        {working && onCancel && (
+          <button
+            type="button"
+            className="m2-btn sm ghost"
+            style={{ padding: '2px 8px', fontSize: 11 }}
+            onClick={onCancel}
+          >
+            停止
+          </button>
+        )}
+      </div>
+
+      {expanded && grouped.length > 0 && (
+        <div className="m2-thought-timeline">
+          {grouped.map((st, idx) => (
+            <div
+              key={st.id || idx}
+              className={`m2-thought-step${st.status === 'failed' ? ' is-failed' : ''}`}
+            >
+              <span>
+                {st.label}
+                {st.count > 1 ? ` ×${st.count}` : ''}
+              </span>
+            </div>
+          ))}
+          {!working && (
+            <div className="m2-thought-done">
+              <CheckCircle2 size={14} />
+              <span>完成</span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function hydrateEnvelopeMedia<T extends LumiReplyEnvelope | { blocks: unknown[] }>(
+  envelope: T,
+  garments: MuseGarment[],
+  products: MuseProduct[],
+): T {
+  const garmentById = new Map<string, string>();
+  const garmentByName = new Map<string, string>();
+  for (const g of garments) {
+    if (g.imageUrl) {
+      garmentById.set(g.id, g.imageUrl);
+      garmentByName.set(g.name, g.imageUrl);
+      garmentByName.set(g.name.replace(/^体验\s*·\s*/, ''), g.imageUrl);
+    }
+  }
+  const productById = new Map<string, string>();
+  for (const p of products) {
+    if (p.imageUrls[0]) {
+      productById.set(p.id, p.imageUrls[0]);
+      if (p.externalId) productById.set(p.externalId, p.imageUrls[0]);
+    }
+  }
+
+  const hydrateOutfit = (o: MuseOutfit): MuseOutfit => ({
+    ...o,
+    items: (o.items || []).map((item) => {
+      const cleanName = (item.name || '').replace(/^体验\s*·\s*/, '');
+      if (item.imageUrl) return { ...item, name: cleanName };
+      const resolved =
+        garmentById.get(item.refId) ||
+        garmentByName.get(item.name) ||
+        garmentByName.get(cleanName) ||
+        productById.get(item.refId);
+      return resolved ? { ...item, name: cleanName, imageUrl: resolved } : { ...item, name: cleanName };
+    }),
+  });
+
+  // Coalesce multiple OutfitCard blocks in a single reply into ONE switchable OutfitCard
+  const mergedBlocks: unknown[] = [];
+  let firstOutfitIdx = -1;
+  const seenOutfitKeys = new Set<string>();
+  const collectedOutfits: MuseOutfit[] = [];
+
+  for (const rawBlock of envelope.blocks) {
+    const block = rawBlock as Record<string, unknown>;
+    if (block.kind === 'card' && block.type === 'OutfitCard') {
+      const data = block.data as { outfits?: MuseOutfit[] } | undefined;
+      const list = Array.isArray(data?.outfits) ? data!.outfits : [];
+      for (const o of list) {
+        const key = o.id || `${o.tier}:${o.title}`;
+        if (!seenOutfitKeys.has(key)) {
+          seenOutfitKeys.add(key);
+          collectedOutfits.push(hydrateOutfit(o));
+        }
+      }
+      if (firstOutfitIdx === -1) {
+        firstOutfitIdx = mergedBlocks.length;
+        mergedBlocks.push(block);
+      }
+      continue;
+    }
+    mergedBlocks.push(rawBlock);
+  }
+
+  if (firstOutfitIdx !== -1 && collectedOutfits.length > 0) {
+    const firstBlock = mergedBlocks[firstOutfitIdx] as Record<string, unknown>;
+    const firstData = (firstBlock.data as Record<string, unknown>) || {};
+    mergedBlocks[firstOutfitIdx] = {
+      ...firstBlock,
+      data: {
+        ...firstData,
+        outfits: collectedOutfits,
+      },
+    };
+  }
+
+  return {
+    ...envelope,
+    blocks: mergedBlocks,
+  } as T;
+}
+
 type LiveConversationController = ReturnType<typeof useConversation>;
 
 function LiveLumiBridge(props: LumiHubProps & { api: Api; owner: string }) {
@@ -153,6 +332,9 @@ function LumiHubView({
   mode,
   draft,
   aiEnabled,
+  navCollapsed = false,
+  onToggleNav,
+  onCollapseNav,
   flushDraft,
   garments,
   products,
@@ -175,6 +357,7 @@ function LumiHubView({
   liveConv,
 }: LumiHubProps & { liveConv: LiveConversationController | null }) {
   const [composerValue, setComposerValue] = useState('');
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [liveSubmitBusy, setLiveSubmitBusy] = useState(false);
   const [liveSubmitError, setLiveSubmitError] = useState('');
   const [turns, setTurns] = useState<LocalTurn[]>(() => {
@@ -447,68 +630,77 @@ function LumiHubView({
   const hasLiveTasks = Boolean(liveConv && liveConv.tasks.length > 0);
 
   return (
-    <section className="m2-lumi-shell" aria-label="Lumi 私人 AI 造型师对话">
+    <section
+      className={`m2-lumi-shell${navCollapsed ? ' is-nav-collapsed' : ''}`}
+      aria-label="Lumi 私人 AI 造型师对话"
+    >
       <header className="m2-lumi-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-          <span
-            style={{
-              width: 34,
-              height: 34,
-              borderRadius: '50%',
-              background: 'var(--m2-wine-soft)',
-              color: 'var(--m2-wine)',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              border: '1px solid #ead4da',
-            }}
-          >
-            <Sparkles size={17} />
-          </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {onToggleNav && (
+            <button
+              type="button"
+              className="m2-icon-btn"
+              style={{
+                width: 34,
+                height: 34,
+                minWidth: 34,
+                background: navCollapsed ? 'var(--m2-paper)' : 'var(--m2-wine-soft)',
+                color: navCollapsed ? 'var(--m2-ink)' : 'var(--m2-wine)',
+                borderColor: navCollapsed ? 'var(--m2-line)' : '#cfe0ff',
+              }}
+              aria-label={navCollapsed ? '展开底部导航栏' : '收起底部导航栏'}
+              title={navCollapsed ? '展开底部导航栏' : '收起底部导航栏'}
+              onClick={onToggleNav}
+            >
+              <Menu size={16} />
+            </button>
+          )}
           <div>
-            <strong style={{ fontSize: 16, fontFamily: 'var(--m2-serif)', display: 'block', lineHeight: 1.1 }}>
+            <strong style={{ fontSize: 16.5, fontWeight: 600, display: 'block', lineHeight: 1.15, letterSpacing: '-0.02em' }}>
               Lumi
             </strong>
-            <small style={{ fontSize: 10, color: 'var(--m2-muted)' }}>
-              {canSendLive
-                ? 'Qoder 云端造型师 · 9 Skills'
-                : '交互演示模式 · 11 种动态卡片'}
+            <small style={{ fontSize: 11, color: 'var(--m2-muted)' }}>
+              私人造型师
             </small>
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <button
             type="button"
-            className="m2-btn sm soft"
-            onClick={openAllElevenShowcase}
-            title="一次预览全部 11 种 Generative UI 卡片"
+            className="m2-icon-btn"
+            style={{ width: 34, height: 34, minWidth: 34 }}
+            aria-label="历史对话"
+            title="历史对话"
+            onClick={() => setHistoryOpen(true)}
           >
-            <LayoutGrid size={12} />
-            11卡片
+            <History size={15} />
           </button>
           <button
             type="button"
             className="m2-icon-btn"
-            style={{ width: 32, height: 32, minWidth: 32 }}
+            style={{ width: 34, height: 34, minWidth: 34 }}
             aria-label="打开虚拟试衣间"
+            title="试衣间"
             onClick={() => onOpenFittingRoom({ mode: 'realtime' })}
           >
-            <Video size={14} />
+            <Video size={15} />
           </button>
           <button
             type="button"
             className="m2-icon-btn"
-            style={{ width: 32, height: 32, minWidth: 32 }}
+            style={{ width: 34, height: 34, minWidth: 34 }}
             aria-label="打开尺码顾问"
+            title="尺码顾问"
             onClick={() => onOpenSizeConsultant()}
           >
-            <Ruler size={14} />
+            <Ruler size={15} />
           </button>
           <button
             type="button"
             className="m2-icon-btn"
-            style={{ width: 32, height: 32, minWidth: 32 }}
-            aria-label="重置新对话"
+            style={{ width: 34, height: 34, minWidth: 34 }}
+            aria-label="开启新对话"
+            title="开启新对话"
             onClick={() => {
               if (liveConv) liveConv.newConversation();
               setTurns([]);
@@ -516,28 +708,17 @@ function LumiHubView({
               setLiveSubmitError('');
             }}
           >
-            <SquarePen size={14} />
+            <SquarePen size={15} />
           </button>
         </div>
       </header>
 
-      <div className="m2-lumi-stream">
-        <div className="m2-provenance-strip" style={{ marginBottom: 0 }}>
-          <span>
-            {canSendLive
-              ? '已连接云端 Lumi 造型 Agent（提交将创建实时任务）'
-              : '离线演示卡片流（未消耗付费云端推理，所有交互真实可点）'}
-          </span>
-          <button
-            type="button"
-            className="m2-link-btn"
-            style={{ fontSize: 11 }}
-            onClick={() => void runTurn('山系穿搭深度研究', { deepResearch: true })}
-          >
-            <RefreshCw size={11} />
-            深度研究
-          </button>
-        </div>
+      <div
+        className="m2-lumi-stream"
+        onClick={() => {
+          if (!navCollapsed && onCollapseNav) onCollapseNav();
+        }}
+      >
 
         {(liveSubmitError || liveConv?.error) && (
           <div className="m2-alert-bar" role="alert">
@@ -574,26 +755,16 @@ function LumiHubView({
                     <div className="m2-lumi-user-bubble">{liveConv.messages[task.id]}</div>
                   )}
                   {(working || stages.length > 0) && (
-                    <DeepResearchBanner
-                      mode={task.type === 'deep_research' ? 'deep_research' : 'stylist_trace'}
-                      status={
-                        working
-                          ? 'running'
-                          : task.status === 'failed'
-                            ? 'failed'
-                            : task.status === 'cancelled'
-                              ? 'cancelled'
-                              : 'completed'
-                      }
-                      stages={stages.length ? stages : DEFAULT_STYLIST_9_STAGES}
-                      defaultExpanded={working}
+                    <ToolStepsAccordion
+                      stages={stages.length ? stages : [{ id: 'init', label: '正在查看衣橱与风格偏好', status: 'running' }]}
+                      working={working}
                       onCancel={working ? () => void liveConv.cancel(task.id) : undefined}
                     />
                   )}
                   {envelopes.map((env) => (
                     <ReplyEnvelopeView
                       key={env.replyId}
-                      envelope={env}
+                      envelope={hydrateEnvelopeMedia(env, garments, products)}
                       onAction={handleCardAction}
                       onPreviewImage={(url, alt) => setLightbox({ url, alt })}
                     />
@@ -601,7 +772,7 @@ function LumiHubView({
                   {!envelopes.length &&
                     textParts.map((tp) => (
                       <div key={tp.id} className="m2-lumi-assistant-text">
-                        {displayAgentText(tp.text)}
+                        <ReactMarkdown>{displayAgentText(tp.text)}</ReactMarkdown>
                       </div>
                     ))}
                   {task.status === 'failed' && task.error?.message && (
@@ -635,15 +806,22 @@ function LumiHubView({
               今天想怎么穿？
             </h2>
             <p className="m2-subtitle" style={{ marginTop: 0 }}>
-              支持自拍评搭、小红书/淘宝分享链接、衣柜批量录入、时尚深度研究、尺码比对与长期委托。
+              告诉我今天的场合、天气或想搭的衣服，我结合你的衣橱为你推荐。
             </p>
             <div className="m2-btn-row" style={{ justifyContent: 'center', marginTop: 12 }}>
               <button
                 type="button"
-                className="m2-btn sm wine"
-                onClick={openAllElevenShowcase}
+                className="m2-btn sm soft"
+                onClick={() => void runTurn('结合我的衣橱，帮我搭一套今天通勤穿的造型')}
               >
-                一键体验全部 11 种动态卡片
+                帮我搭今日通勤
+              </button>
+              <button
+                type="button"
+                className="m2-btn sm secondary"
+                onClick={() => void runTurn('帮我挑一件能和我衣橱百搭的针织外套')}
+              >
+                找一件百搭单品
               </button>
             </div>
           </div>
@@ -672,7 +850,7 @@ function LumiHubView({
               )}
             </div>
             <ReplyEnvelopeView
-              envelope={turn.envelope}
+              envelope={hydrateEnvelopeMedia(turn.envelope, garments, products)}
               onAction={handleCardAction}
               onPreviewImage={(url, alt) => setLightbox({ url, alt })}
             />
@@ -687,14 +865,117 @@ function LumiHubView({
           onChange={setComposerValue}
           onSubmit={handleSubmit}
           busy={liveSubmitBusy || Boolean(liveActiveTask) || Boolean(liveConv?.submitting)}
-          scenarioChips={DEFAULT_SCENARIO_CHIPS}
+          scenarioChips={hasLiveTasks || turns.length > 0 ? [] : DEFAULT_SCENARIO_CHIPS.slice(0, 3)}
           placeholder={
             liveWaitingTask
-              ? '补充一点你的想法继续这轮对话…'
-              : '问 Lumi 穿搭、贴小红书/淘宝链接，或点「+」多模态输入…'
+              ? '补充一点你的想法继续…'
+              : '问 Lumi 今天穿什么…'
           }
         />
+        {navCollapsed && onToggleNav && (
+          <button
+            type="button"
+            className="m2-nav-expand-handle"
+            aria-label="展开底部导航栏"
+            title="点击展开导航栏"
+            onClick={onToggleNav}
+          >
+            <ChevronUp size={15} strokeWidth={2.2} />
+          </button>
+        )}
       </div>
+
+      {/* Conversation History Drawer */}
+      <MuseSheet
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        title="历史对话"
+        subtitle={
+          liveConv
+            ? `共 ${liveConv.conversations.length} 段造型对话`
+            : `共 ${turns.length > 0 ? 1 : 0} 段对话`
+        }
+      >
+        <div style={{ display: 'grid', gap: 12 }}>
+          <button
+            type="button"
+            className="m2-btn primary full"
+            onClick={() => {
+              if (liveConv) liveConv.newConversation();
+              setTurns([]);
+              setActiveResearchBanner(null);
+              setLiveSubmitError('');
+              setHistoryOpen(false);
+            }}
+          >
+            <SquarePen size={14} />
+            开启新对话
+          </button>
+        {liveConv && liveConv.conversations.length > 0 ? (
+          <div style={{ display: 'grid', gap: 8 }}>
+            {liveConv.conversations.map((thread) => {
+              const isCurrent = thread.id === liveConv.activeId;
+              const timeStr = thread.updatedAt
+                ? new Date(thread.updatedAt).toLocaleString('zh-CN', {
+                    month: 'numeric',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })
+                : '';
+              return (
+                <button
+                  key={thread.id}
+                  type="button"
+                  onClick={() => {
+                    liveConv.selectConversation(thread.id);
+                    setHistoryOpen(false);
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 10,
+                    padding: '11px 12px',
+                    borderRadius: 13,
+                    border: isCurrent ? '1.5px solid var(--m2-wine)' : '1px solid var(--m2-line)',
+                    background: isCurrent ? 'var(--m2-wine-soft)' : 'var(--m2-paper)',
+                    textAlign: 'left',
+                    width: '100%',
+                  }}
+                >
+                  <MessageSquare
+                    size={16}
+                    style={{ color: isCurrent ? 'var(--m2-wine)' : 'var(--m2-muted)', flexShrink: 0 }}
+                  />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <strong
+                      style={{
+                        display: 'block',
+                        fontSize: 13,
+                        color: 'var(--m2-ink)',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {thread.title || '新对话'}
+                    </strong>
+                    <small style={{ fontSize: 11, color: 'var(--m2-muted)' }}>
+                      {thread.ids.length} 轮对话{timeStr ? ` · ${timeStr}` : ''}
+                    </small>
+                  </div>
+                  {isCurrent && <span className="m2-badge wine">当前</span>}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div style={{ textAlign: 'center', padding: '24px 12px', color: 'var(--m2-muted)', fontSize: 13 }}>
+            还没有历史对话记录，发一句穿搭想法开始聊聊吧。
+          </div>
+        )}
+        </div>
+      </MuseSheet>
 
       {lightbox && (
         <div
@@ -728,6 +1009,7 @@ function LumiHubView({
             <img
               src={lightbox.url}
               alt={lightbox.alt}
+              referrerPolicy="no-referrer"
               style={{ maxHeight: '72vh', borderRadius: 12, objectFit: 'contain' }}
             />
           </div>

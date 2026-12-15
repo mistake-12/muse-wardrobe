@@ -43,8 +43,8 @@ export function WeatherCard({
       cardType="WeatherCard"
       kicker={
         data
-          ? `PROACTIVE BRIEFING · ${sanitizePlainText(data.timeLabel, 12)} 每日穿搭助理`
-          : 'DAILY WEATHER BRIEFING'
+          ? `${sanitizePlainText(data.timeLabel, 12)} · 每日穿衣简报`
+          : '每日穿衣简报'
       }
       title={card.title || (data ? `${data.dateLabel} · 今日穿衣简报` : '天气穿搭简报')}
       subtitle={card.subtitle}

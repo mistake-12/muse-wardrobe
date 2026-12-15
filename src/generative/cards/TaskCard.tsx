@@ -43,10 +43,10 @@ export function TaskCard({
       cardType="TaskCard"
       kicker={
         data?.taskKind === 'delegation'
-          ? 'LONG-TERM DELEGATION · 长期找衣委托'
+          ? '长期找衣委托'
           : data?.taskKind === 'deep_research'
-            ? 'ASYNC RESEARCH TASK · 研究进度'
-            : 'PROACTIVE SCHEDULE · 主动定时任务'
+            ? '研究进度'
+            : '穿搭定时提醒'
       }
       title={schedule?.title || card.title}
       subtitle={schedule?.goal || card.subtitle}

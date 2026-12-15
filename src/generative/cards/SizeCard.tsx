@@ -77,7 +77,7 @@ export function SizeCard({
   return (
     <CardChrome
       cardType="SizeCard"
-      kicker="SIZE CONSULTANT · 三档案尺码推荐"
+      kicker="智能尺码推荐"
       title={
         rec?.recommendedSize
           ? `建议选择 ${sanitizePlainText(rec.recommendedSize, 12)} 码`
@@ -204,7 +204,7 @@ export function SizeCard({
           <div className="gen-size-hero">
             <div>
               <span className="gen-card-kicker">
-                <Ruler size={11} /> RECOMMENDED SIZE
+                <Ruler size={11} /> 推荐尺码
               </span>
               <div style={{ marginTop: 4, fontSize: 13, color: 'var(--gen-ink)' }}>
                 {rec.referenceGarmentName ? (

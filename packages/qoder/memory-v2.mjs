@@ -148,9 +148,14 @@ export function scoreStylePersonalityQuiz(reactions = []) {
   };
 }
 const swatches = {
+  燕麦: '#E6DECC',
+  海军蓝: '#1F3147',
+  酒红: '#8E2937',
+  薄荷: '#A7D7C5',
+  灰褐: '#8C7B70',
   黑: '#161616',
   白: '#FFFFFF',
-  灰: '#808080',
+  灰: '#8E8E93',
   藏蓝: '#172839',
   蓝: '#3669AC',
   红: '#B93339',
@@ -201,7 +206,7 @@ const scope = (rows, owner) =>
   rows.filter((r) => !r.deleted_at && (!r.owner_id || r.owner_id === owner));
 const worn = (row) => row.actually_worn !== false && row.worn !== false;
 const describe = (g) =>
-  [g.name, g.style, g.style_tag, ...(g.tags ?? [])].join(' ');
+  [g.name, g.color, g.material, g.fit_notes, g.style, g.style_tag, ...(g.tags ?? [])].join(' ');
 export function runDreamConsolidation({
   ownerId,
   existingProfile,
@@ -323,17 +328,93 @@ export function runDreamConsolidation({
       evidence_refs: ['garment:' + favorite.id],
     });
   const colors = palette([...owned, ...wornItems]);
-  if (colors.length)
+  if (colors.length) {
+    const topColors = colors
+      .slice(0, 3)
+      .map((c) => c.name)
+      .filter(Boolean);
     entries.push({
       id: 'closet:palette',
       layer: 'inferred_cognition',
       kind: 'inferred',
-      confidence: 0.65,
-      statement: '可能偏好色系 ' + colors[0].name,
+      confidence: 0.78,
+      statement:
+        topColors.length > 1
+          ? `近期衣橱主色系集中在 ${topColors.join('、')}，整体偏爱低饱和质感配色`
+          : `可能偏好色系 ${colors[0].name}`,
       evidence_refs: owned
         .filter((g) => palette([g])[0]?.hex === colors[0].hex)
         .map((g) => 'garment:' + g.id),
     });
+  }
+  const matCounts = new Map();
+  const tagCounts = new Map();
+  const catCounts = new Map();
+  for (const g of owned) {
+    catCounts.set(g.category, (catCounts.get(g.category) ?? 0) + 1);
+    if (g.material) {
+      const mKey = /羊毛|羊绒/.test(g.material)
+        ? '羊毛/羊绒'
+        : /牛皮|植鞣|皮革/.test(g.material)
+          ? '植鞣小牛皮'
+          : /纯棉|丹宁|棉/.test(g.material)
+            ? '纯棉/丹宁'
+            : String(g.material).slice(0, 12);
+      matCounts.set(mKey, (matCounts.get(mKey) ?? 0) + 1);
+    }
+    for (const t of Array.isArray(g.tags) ? g.tags : []) {
+      const cleanTag = String(t || '').trim();
+      if (cleanTag && !/^(四季|春夏|春秋|秋冬)$/.test(cleanTag)) {
+        tagCounts.set(cleanTag, (tagCounts.get(cleanTag) ?? 0) + 1);
+      }
+    }
+  }
+  const topMats = [...matCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([m]) => m);
+  if (topMats.length >= 2) {
+    entries.push({
+      id: 'closet:materials',
+      layer: 'inferred_cognition',
+      kind: 'inferred',
+      confidence: 0.76,
+      statement: `衣橱高频材质集中在 ${topMats.join('、')}，偏爱亲肤挺括的自然质感`,
+      evidence_refs: owned
+        .filter((g) => g.material)
+        .slice(0, 6)
+        .map((g) => 'garment:' + g.id),
+    });
+  }
+  const topTags = [...tagCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([t]) => t);
+  if (topTags.length >= 2) {
+    entries.push({
+      id: 'closet:style_tags',
+      layer: 'behavioral_memory',
+      kind: 'inferred',
+      confidence: 0.82,
+      statement: `近期衣橱标签高频聚焦「${topTags.join('」「')}」，适合围绕该风格做一衣多穿`,
+      evidence_refs: owned
+        .filter((g) => Array.isArray(g.tags) && g.tags.length > 0)
+        .slice(0, 6)
+        .map((g) => 'garment:' + g.id),
+    });
+  }
+  if (owned.length >= 6 && (catCounts.get('top') ?? 0) <= 2 && (catCounts.get('coat') ?? 0) >= 3) {
+    entries.push({
+      id: 'closet:gaps',
+      layer: 'inferred_cognition',
+      kind: 'inferred',
+      confidence: 0.74,
+      statement: `当前外套 ${catCounts.get('coat')} 件但内搭上装仅 ${catCounts.get('top') ?? 0} 件，补充 1–2 件百搭衬衫或针织内搭可明显放大复用率`,
+      evidence_refs: owned
+        .filter((g) => g.category === 'coat' || g.category === 'top')
+        .map((g) => 'garment:' + g.id),
+    });
+  }
   const prior = previous.memories.filter((e) => e.scope !== 'session_only');
   const revoked = new Set(
     prior.filter((e) => e.status === 'revoked').map((e) => e.id),

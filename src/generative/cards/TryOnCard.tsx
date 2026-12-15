@@ -25,8 +25,8 @@ export type TryOnCardProps = {
 };
 
 const MODE_LABELS: Record<'photo' | 'realtime' | 'compare', string> = {
-  photo: '高清照片试穿 · Seedream',
-  realtime: '实时试衣 · iKawn Mirror',
+  photo: '高清照片试穿',
+  realtime: '实时镜像试衣',
   compare: '多套试穿对比',
 };
 
@@ -69,7 +69,7 @@ export function TryOnCard({
   return (
     <CardChrome
       cardType="TryOnCard"
-      kicker={data ? MODE_LABELS[data.mode] || 'VIRTUAL TRY-ON' : 'VIRTUAL TRY-ON'}
+      kicker={data ? MODE_LABELS[data.mode] || '虚拟试穿' : '虚拟试穿'}
       title={data?.outfitTitle || card.title}
       subtitle={
         data
@@ -95,20 +95,14 @@ export function TryOnCard({
         data ? (
           <>
             <span className="gen-pill gen-pill--ink">
-              <Sparkles size={10} /> AI 视觉预览
+              <Sparkles size={10} /> 试穿预览
             </span>
             {(data.mode === 'realtime' || data.provider === 'ikawn') && (
               <span className="gen-pill gen-pill--neutral">
-                <Camera size={10} /> iKawn Mirror
+                <Camera size={10} /> 实时试衣
               </span>
             )}
-            {(data.executionMode === 'safe_preview' ||
-              data.provider === 'safe_preview') && (
-              <span className="gen-pill gen-pill--owned">
-                安全预览 · 零额度消耗
-              </span>
-            )}
-            {(data.provenanceTags || []).slice(0, 3).map((tag) => (
+            {(data.provenanceTags || []).slice(0, 2).map((tag) => (
               <span key={tag} className="gen-pill gen-pill--neutral">
                 {sanitizePlainText(tag, 24)}
               </span>
@@ -228,7 +222,7 @@ export function TryOnCard({
 
             <div className="gen-tryon-overlay-top">
               <span className="gen-pill gen-pill--glass">
-                {data.mode === 'realtime' ? 'iKawn Mirror 预览' : 'AI 生成画面'}
+                {data.mode === 'realtime' ? '实时试穿预览' : '试穿效果预览'}
               </span>
 
               {data.beforeImageUrl && (

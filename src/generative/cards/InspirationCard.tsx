@@ -1,26 +1,12 @@
 import { useState } from 'react';
-import {
-  ArrowUpRight,
-  Bookmark,
-  CheckCircle2,
-  Heart,
-  Layers,
-  MessageSquare,
-  Sparkles,
-} from 'lucide-react';
-import {
-  formatFenYuan,
-  type GenerativeCardAction,
-  type InspirationCard as InspirationCardType,
-  type InspirationHotspot,
+import { CheckCircle2, Layers, Sparkles } from 'lucide-react';
+import type {
+  GenerativeCardAction,
+  InspirationCard as InspirationCardType,
+  InspirationHotspot,
 } from '../../types/muse2';
-import { CardChrome, SafeCardImage } from '../CardChrome';
-import {
-  SLOT_LABELS,
-  safeCardImageUrl,
-  safeExternalUrl,
-  sanitizePlainText,
-} from '../utils';
+import { SafeCardImage } from '../CardChrome';
+import { SLOT_LABELS, safeCardImageUrl, sanitizePlainText } from '../utils';
 
 export type InspirationCardProps = {
   card: InspirationCardType;
@@ -30,18 +16,152 @@ export type InspirationCardProps = {
   compact?: boolean;
 };
 
-const ANALYSIS_BASIS_LABELS = {
-  visual_hotspots: '视觉热点拆解',
-  text_summary: '基于笔记文字摘要',
-  editorial_curated: '编辑精选拆解',
-} as const;
+export type InspirationStripCardProps = {
+  cards: InspirationCardType[];
+  onAction?: (action: GenerativeCardAction, card: InspirationCardType) => void;
+  onPreviewImage?: (url: string, alt: string) => void;
+};
 
+/**
+ * Consolidated horizontal community lookbook strip when Lumi returns 2+ InspirationCards.
+ * Presented purely as native MUSE community inspiration (zero external platform labels).
+ */
+export function InspirationStripCard({
+  cards,
+  onAction,
+  onPreviewImage,
+}: InspirationStripCardProps) {
+  const validCards = cards.filter((c) => Boolean(c.data));
+  const [activeIdx, setActiveIdx] = useState(0);
+
+  if (validCards.length === 0) return null;
+
+  const safeIdx = Math.min(activeIdx, validCards.length - 1);
+  const activeCard = validCards[safeIdx];
+  const activeData = activeCard.data;
+  const activeTitle = sanitizePlainText(activeData.title || activeCard.title, 28) || '社区穿搭灵感';
+
+  return (
+    <article
+      className="gen-shelf-card"
+      data-card-type="InspirationStripCard"
+      aria-label={`社区穿搭灵感（共 ${validCards.length} 套）`}
+    >
+      <div className="gen-shelf-head">
+        <span className="gen-shelf-kicker">MUSE 社区灵感</span>
+        <span className="gen-shelf-count">{validCards.length} 套参考</span>
+      </div>
+
+      <div className="gen-shelf-track" role="listbox" aria-label="横向滑动浏览社区灵感">
+        {validCards.map((c, idx) => {
+          const d = c.data;
+          const isSelected = idx === safeIdx;
+          const title = sanitizePlainText(d.title || c.title, 20) || '穿搭灵感';
+          const cue =
+            d.matchedOwnedCount > 0
+              ? `衣橱可复用 ${d.matchedOwnedCount} 件`
+              : sanitizePlainText(d.authorName, 14) || '社区精选';
+
+          return (
+            <button
+              key={c.id || d.noteId || idx}
+              type="button"
+              role="option"
+              aria-selected={isSelected}
+              className={`gen-shelf-item gen-shelf-item--look${isSelected ? ' is-selected' : ''}`}
+              onClick={() => {
+                if (isSelected && d.coverUrl && onPreviewImage) {
+                  onPreviewImage(d.coverUrl, title);
+                } else {
+                  setActiveIdx(idx);
+                }
+              }}
+            >
+              <div className="gen-shelf-photo gen-shelf-photo--portrait">
+                <SafeCardImage
+                  src={d.coverUrl}
+                  alt={title}
+                  fallbackLabel="灵感封面"
+                />
+              </div>
+              <div className="gen-shelf-meta">
+                <strong className="gen-shelf-title">{title}</strong>
+                <span className="gen-shelf-cue">{cue}</span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="gen-shelf-footer">
+        <div className="gen-shelf-active-label">
+          <span>{activeTitle}</span>
+          {activeData.matchedOwnedCount > 0 && (
+            <small>衣橱已有 {activeData.matchedOwnedCount} 件相近单品</small>
+          )}
+        </div>
+        <div className="gen-shelf-actions">
+          <button
+            type="button"
+            className="m2-btn sm primary"
+            style={{ flex: 1, height: 36, borderRadius: 10 }}
+            onClick={() =>
+              onAction?.(
+                {
+                  id: 'replicate_wardrobe',
+                  label: '用衣橱复刻',
+                  variant: 'primary',
+                  targetRef: activeData.noteId,
+                  payload: {
+                    noteId: activeData.noteId,
+                    title: activeTitle,
+                    matchedOwnedCount: activeData.matchedOwnedCount,
+                    prompt: `参考这套「${activeTitle}」的配色与轮廓比例，用我的衣橱生成可穿搭配。`,
+                  },
+                },
+                activeCard,
+              )
+            }
+          >
+            <Layers size={13} />
+            用衣橱复刻
+          </button>
+          <button
+            type="button"
+            className="m2-btn sm soft"
+            style={{ flex: 1, height: 36, borderRadius: 10 }}
+            onClick={() =>
+              onAction?.(
+                {
+                  id: 'try_on',
+                  label: '试穿这套',
+                  variant: 'secondary',
+                  targetRef: activeData.noteId,
+                  payload: {
+                    noteId: activeData.noteId,
+                    outfitTitle: activeTitle,
+                  },
+                },
+                activeCard,
+              )
+            }
+          >
+            <Sparkles size={13} />
+            试穿这套
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+/**
+ * Clean single community inspiration card (pure native MUSE community look).
+ */
 export function InspirationCard({
   card,
   onAction,
   onPreviewImage,
-  onRetry,
-  compact = false,
 }: InspirationCardProps) {
   const data = card.data;
   const hotspots = Array.isArray(data?.hotspots) ? data.hotspots : [];
@@ -49,319 +169,140 @@ export function InspirationCard({
     hotspots[0]?.id || null,
   );
 
+  if (!data) return null;
+
   const emit = (action: GenerativeCardAction) => onAction?.(action, card);
-  const safeCover = safeCardImageUrl(data?.coverUrl);
-  const safeNoteUrl = safeExternalUrl(data?.noteUrl);
+  const safeCover = safeCardImageUrl(data.coverUrl);
+  const title = sanitizePlainText(data.title || card.title, 44) || '社区穿搭灵感';
   const canRenderVisualPins =
     Boolean(safeCover) &&
-    data?.analysisBasis === 'visual_hotspots' &&
+    data.analysisBasis === 'visual_hotspots' &&
     hotspots.length > 0;
-
   const selectedHotspot: InspirationHotspot | undefined =
     hotspots.find((h) => h.id === activeHotspotId) || hotspots[0];
 
-  const mixedItems = Array.isArray(data?.mixedReplicaItems)
-    ? data.mixedReplicaItems
-    : [];
-
   return (
-    <CardChrome
-      cardType="InspirationCard"
-      kicker="XIAOHONGSHU × WARDROBE · 灵感复刻"
-      title={data?.title || card.title}
-      subtitle={data?.summary}
-      serifTitle
-      compact={compact}
-      status={
-        card.status === 'ready' && !data
-          ? 'empty'
-          : card.stale
-            ? 'stale'
-            : card.status
-      }
-      statusMessage={card.riskNotice || undefined}
-      onRetry={onRetry}
-      badges={
-        data ? (
-          <>
-            <span className="gen-pill gen-pill--neutral">
-              {ANALYSIS_BASIS_LABELS[data.analysisBasis] || '灵感参考'}
-            </span>
-            {data.sponsored === true && (
-              <span className="gen-pill gen-pill--wishlist">博主合作内容</span>
-            )}
-            {(data.styleTags || []).slice(0, 3).map((tag) => (
-              <span key={tag} className="gen-pill gen-pill--neutral">
-                #{sanitizePlainText(tag, 18)}
-              </span>
-            ))}
-          </>
-        ) : undefined
-      }
-      footer={
-        data ? (
-          <>
-            <button
-              type="button"
-              className="gen-btn gen-btn--primary"
-              onClick={() =>
-                emit({
-                  id: 'replicate_wardrobe',
-                  label: '用我的衣橱复刻',
-                  variant: 'primary',
-                  targetRef: data.noteId,
-                  payload: {
-                    noteId: data.noteId,
-                    title: data.title,
-                    matchedOwnedCount: data.matchedOwnedCount,
-                    selectedHotspotId: selectedHotspot?.id,
-                  },
-                })
-              }
-            >
-              <Layers size={13} />
-              用我的衣橱复刻
-            </button>
-
-            <button
-              type="button"
-              className="gen-btn gen-btn--soft"
-              onClick={() =>
-                emit({
-                  id: 'try_on',
-                  label: '直接试穿',
-                  variant: 'secondary',
-                  targetRef: data.noteId,
-                  payload: {
-                    noteId: data.noteId,
-                    outfitTitle: data.title,
-                  },
-                })
-              }
-            >
-              <Sparkles size={13} />
-              直接试穿
-            </button>
-
-            <button
-              type="button"
-              className="gen-btn"
-              onClick={() =>
-                emit({
-                  id: 'ask_lumi',
-                  label: '交给 Lumi',
-                  variant: 'secondary',
-                  targetRef: data.noteId,
-                  payload: {
-                    noteId: data.noteId,
-                    prompt: `参考小红书「${data.title}」，保留它的轮廓比例并用我的衣橱出方案。`,
-                  },
-                })
-              }
-            >
-              <MessageSquare size={13} />
-              交给 Lumi
-            </button>
-
-            {safeNoteUrl && (
-              <a
-                href={safeNoteUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                referrerPolicy="no-referrer"
-                className="gen-btn gen-btn--ghost gen-btn--sm"
-                onClick={() =>
-                  emit({
-                    id: 'open_source',
-                    label: '小红书原文',
-                    variant: 'ghost',
-                    targetRef: data.noteId,
-                    payload: { url: safeNoteUrl, noteId: data.noteId },
-                  })
-                }
-              >
-                小红书原文
-                <ArrowUpRight size={12} />
-              </a>
-            )}
-          </>
-        ) : undefined
-      }
-      footnote={
-        data && (
-          <>
-            <span>
-              作者：{sanitizePlainText(data.authorName, 32) || '小红书作者'}
-              {data.metricsRangeLabel
-                ? ` · ${sanitizePlainText(data.metricsRangeLabel, 30)}`
-                : ''}
-            </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-              {typeof data.likesCount === 'number' && (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                  <Heart size={11} /> {data.likesCount}
-                </span>
-              )}
-              {typeof data.collectsCount === 'number' && (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                  <Bookmark size={11} /> {data.collectsCount}
-                </span>
-              )}
-            </span>
-          </>
-        )
-      }
+    <article
+      className="gen-shelf-card"
+      data-card-type="InspirationCard"
+      aria-label={title}
     >
-      {data && (
-        <>
-          <div className="gen-inspo-stage">
-            <SafeCardImage
-              src={data.coverUrl}
-              alt={data.title}
-              fallbackLabel="原图暂不可展示 · 已保留文字与单品清单"
-              onClick={
-                onPreviewImage
-                  ? (url) => onPreviewImage(url, data.title)
-                  : undefined
-              }
-            />
+      <div className="gen-shelf-head">
+        <span className="gen-shelf-kicker">社区穿搭灵感</span>
+        {data.authorName && (
+          <span className="gen-shelf-count">@{sanitizePlainText(data.authorName, 18)}</span>
+        )}
+      </div>
 
-            {canRenderVisualPins &&
-              hotspots.map((spot) => {
-                const isSelected = spot.id === selectedHotspot?.id;
-                const x = Math.min(86, Math.max(14, spot.xPercent));
-                const y = Math.min(86, Math.max(14, spot.yPercent));
-                return (
-                  <button
-                    key={spot.id}
-                    type="button"
-                    className={`gen-hotspot-pin ${isSelected ? 'is-selected' : ''}`}
-                    style={{ left: `${x}%`, top: `${y}%` }}
-                    aria-pressed={isSelected}
-                    aria-label={`查看单品热点：${spot.label} ${spot.itemName}`}
-                    onClick={() => setActiveHotspotId(spot.id)}
-                  >
-                    <span className="gen-hotspot-dot" aria-hidden="true" />
-                    <span>{sanitizePlainText(spot.label, 12)}</span>
-                  </button>
-                );
-              })}
-          </div>
+      <div className="gen-inspo-stage" style={{ borderRadius: 14 }}>
+        <SafeCardImage
+          src={data.coverUrl}
+          alt={title}
+          fallbackLabel="穿搭封面"
+          onClick={onPreviewImage ? (url) => onPreviewImage(url, title) : undefined}
+        />
 
-          {/* Degraded checklist when no visual hotspot evidence is available */}
-          {!canRenderVisualPins && hotspots.length > 0 && (
-            <div className="gen-badge-row" aria-label="拆解单品清单">
-              {hotspots.map((spot) => (
-                <button
-                  key={spot.id}
-                  type="button"
-                  className={`gen-btn gen-btn--sm ${
-                    spot.id === selectedHotspot?.id ? 'gen-btn--active' : ''
-                  }`}
-                  onClick={() => setActiveHotspotId(spot.id)}
-                >
-                  ○ {sanitizePlainText(spot.label, 12)}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {selectedHotspot && (
-            <div className="gen-hotspot-detail">
-              <div style={{ minWidth: 0 }}>
-                <div className="gen-badge-row" style={{ marginBottom: 4 }}>
-                  <span className="gen-pill gen-pill--neutral">
-                    {SLOT_LABELS[selectedHotspot.slot] || selectedHotspot.label}
-                  </span>
-                  <span
-                    className={`gen-pill gen-tabular ${
-                      selectedHotspot.matchedSource === 'owned'
-                        ? 'gen-pill--owned'
-                        : 'gen-pill--candidate'
-                    }`}
-                  >
-                    {selectedHotspot.matchedSource === 'owned'
-                      ? '¥0 已有相似款'
-                      : `${formatFenYuan(selectedHotspot.priceFen)} 淘宝相似`}
-                  </span>
-                </div>
-                <strong style={{ fontSize: 12.5, display: 'block' }}>
-                  {sanitizePlainText(selectedHotspot.itemName, 48)}
-                </strong>
-              </div>
+        {canRenderVisualPins &&
+          hotspots.map((spot) => {
+            const isSelected = spot.id === selectedHotspot?.id;
+            const x = Math.min(86, Math.max(14, spot.xPercent));
+            const y = Math.min(86, Math.max(14, spot.yPercent));
+            return (
               <button
+                key={spot.id}
                 type="button"
-                className="gen-btn gen-btn--sm gen-btn--soft"
-                onClick={() =>
-                  emit({
-                    id:
-                      selectedHotspot.matchedSource === 'taobao'
-                        ? 'open_product'
-                        : 'try_on',
-                    label:
-                      selectedHotspot.matchedSource === 'taobao'
-                        ? '看相似商品'
-                        : '试穿这件',
-                    targetRef: selectedHotspot.refId,
-                    payload: {
-                      hotspotId: selectedHotspot.id,
-                      slot: selectedHotspot.slot,
-                      itemName: selectedHotspot.itemName,
-                      source: selectedHotspot.matchedSource,
-                    },
-                  })
-                }
+                className={`gen-hotspot-pin ${isSelected ? 'is-selected' : ''}`}
+                style={{ left: `${x}%`, top: `${y}%` }}
+                aria-pressed={isSelected}
+                onClick={() => setActiveHotspotId(spot.id)}
               >
-                {selectedHotspot.matchedSource === 'taobao'
-                  ? '查看商品'
-                  : '用衣橱搭'}
+                <span className="gen-hotspot-dot" aria-hidden="true" />
+                <span>{sanitizePlainText(spot.label, 12)}</span>
               </button>
-            </div>
-          )}
+            );
+          })}
+      </div>
 
-          {/* Owned Wardrobe Match Banner */}
-          <div className="gen-gain-strip">
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <CheckCircle2 size={14} />
-              <strong>
-                你已拥有其中 {data.matchedOwnedCount} 件相似单品
-              </strong>
+      <div className="gen-shelf-footer">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <strong style={{ fontSize: 14, color: 'var(--gen-ink)', lineHeight: 1.35 }}>
+            {title}
+          </strong>
+          {data.matchedOwnedCount > 0 && (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                fontSize: 12,
+                color: 'var(--gen-sage)',
+                fontWeight: 500,
+              }}
+            >
+              <CheckCircle2 size={13} />
+              你衣橱中已有 {data.matchedOwnedCount} 件相近单品可直接复刻
             </span>
-            <span style={{ fontSize: 11 }}>支持低预算混搭复刻</span>
-          </div>
-
-          {/* Mixed Replica Strip: ¥299 + ¥0 已有 + ¥159 */}
-          {mixedItems.length > 0 && (
-            <div className="gen-replica-strip" aria-label="混合复刻清单">
-              <span style={{ fontSize: 11, color: 'var(--gen-muted)', fontWeight: 600 }}>
-                复刻方案：
+          )}
+          {selectedHotspot && (
+            <div className="gen-clean-hotspot-pill">
+              <span>
+                {SLOT_LABELS[selectedHotspot.slot] || selectedHotspot.label} ·{' '}
+                {sanitizePlainText(selectedHotspot.itemName, 26)}
               </span>
-              {mixedItems.map((item, idx) => (
-                <span
-                  key={`${item.slot}-${item.refId}-${idx}`}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                >
-                  {idx > 0 && (
-                    <span style={{ color: 'var(--gen-muted)' }}>+</span>
-                  )}
-                  <span
-                    className={`gen-pill gen-tabular ${
-                      item.source === 'owned'
-                        ? 'gen-pill--owned'
-                        : 'gen-pill--candidate'
-                    }`}
-                  >
-                    {item.source === 'owned'
-                      ? `¥0 已有·${sanitizePlainText(item.label, 12)}`
-                      : `${formatFenYuan(item.priceFen)} ${sanitizePlainText(item.label, 12)}`}
-                  </span>
-                </span>
-              ))}
+              <small>
+                {selectedHotspot.matchedSource === 'owned' ? '衣橱已有' : '可替换单品'}
+              </small>
             </div>
           )}
-        </>
-      )}
-    </CardChrome>
+        </div>
+
+        <div className="gen-shelf-actions">
+          <button
+            type="button"
+            className="m2-btn sm primary"
+            style={{ flex: 1, height: 36, borderRadius: 10 }}
+            onClick={() =>
+              emit({
+                id: 'replicate_wardrobe',
+                label: '用衣橱复刻',
+                variant: 'primary',
+                targetRef: data.noteId,
+                payload: {
+                  noteId: data.noteId,
+                  title,
+                  matchedOwnedCount: data.matchedOwnedCount,
+                  selectedHotspotId: selectedHotspot?.id,
+                  prompt: `参考这套「${title}」的配色与轮廓比例，用我的衣橱生成可穿搭配。`,
+                },
+              })
+            }
+          >
+            <Layers size={13} />
+            用衣橱复刻
+          </button>
+          <button
+            type="button"
+            className="m2-btn sm soft"
+            style={{ flex: 1, height: 36, borderRadius: 10 }}
+            onClick={() =>
+              emit({
+                id: 'try_on',
+                label: '试穿这套',
+                variant: 'secondary',
+                targetRef: data.noteId,
+                payload: {
+                  noteId: data.noteId,
+                  outfitTitle: title,
+                },
+              })
+            }
+          >
+            <Sparkles size={13} />
+            试穿这套
+          </button>
+        </div>
+      </div>
+    </article>
   );
 }
 

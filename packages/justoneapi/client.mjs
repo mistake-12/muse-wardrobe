@@ -171,7 +171,7 @@ export class JustOneApiClient {
       response = await this.#fetch(this.#base + path + '?' + search, {
         method: 'GET',
         redirect: 'error',
-        headers: { Accept: 'application/json' },
+        headers: { Accept: 'application/json', Connection: 'close' },
         signal: AbortSignal.timeout(this.#timeout),
       });
       body = await readJson(response);

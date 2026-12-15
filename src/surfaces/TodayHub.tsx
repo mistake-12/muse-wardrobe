@@ -1,17 +1,13 @@
 import { useState, type ReactNode } from 'react';
 import {
-  AlertTriangle,
   Calendar,
   Check,
   ChevronDown,
   ChevronUp,
-  CloudRain,
+  Clock,
   Luggage,
   MessageSquareHeart,
-  RefreshCw,
-  Ruler,
   Sparkles,
-  Sun,
 } from 'lucide-react';
 import TodayHome from '../components/TodayHome.tsx';
 import type { CanvasLayout } from '../components/StyleStudio.tsx';
@@ -21,7 +17,6 @@ import type {
   MuseOutfit,
   WeatherCardData,
 } from '../types/muse2.ts';
-import { GarmentThumb } from './GarmentThumb.tsx';
 import type { DataProvenance } from './muse2Fixtures.ts';
 
 const WEAR_FEEDBACK_OPTIONS = [
@@ -30,6 +25,33 @@ const WEAR_FEEDBACK_OPTIONS = [
   { id: 'waist_tight', label: '裤腰略紧', fitTag: 'waist_tight' as const },
   { id: 'shoulder_great', label: '肩线比例很满意', fitTag: 'just_right' as const },
   { id: 'repeat_again', label: '下次见客户继续穿', fitTag: 'just_right' as const },
+];
+
+const DEFAULT_SCHEDULE_EXAMPLES = [
+  {
+    id: 'sched-morning-weather',
+    time: '每天 07:30',
+    title: '晨间天气穿搭提醒',
+    desc: '结合当日气温与日程，提前备好 1 套衣橱穿搭建议',
+    enabled: true,
+    prompt: '帮我设置每天早上 7:30 根据天气推送一套今日通勤穿搭',
+  },
+  {
+    id: 'sched-weekend-plan',
+    time: '每周五 18:00',
+    title: '周末出行灵感整理',
+    desc: '按周末天气与休闲场景，提前整理 2 套松弛感搭配',
+    enabled: true,
+    prompt: '帮我安排每周五晚上整理两套周末休闲穿搭方案',
+  },
+  {
+    id: 'sched-coat-watch',
+    time: '长期关注',
+    title: '百搭羊毛外套留意',
+    desc: '持续留意能与我现有西裤和针织衫搭配的浅色外套',
+    enabled: false,
+    prompt: '帮我持续留意适合搭配我衣橱里灰褐长裤的浅色羊毛外套',
+  },
 ];
 
 export interface TodayHubProps {
@@ -66,9 +88,6 @@ export interface TodayHubProps {
 
 export function TodayHub({
   live,
-  provenance,
-  briefing,
-  alternatives,
   weeklyCalendar,
   travelCapsule,
   outfit,
@@ -88,14 +107,11 @@ export function TodayHub({
   onRestoreScene,
   onInspiration,
   onAskLumi,
-  onOpenSizeConsultant,
-  onAdoptBriefingOutfit,
   onSubmitWearFeedback,
   recordedFeedbackIds,
   feed,
   aiStatus,
 }: TodayHubProps) {
-  const [altIndex, setAltIndex] = useState(0);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [calendarMode, setCalendarMode] = useState<'weekly' | 'travel_packing'>('weekly');
   const [packedIds, setPackedIds] = useState<Record<string, boolean>>(() =>
@@ -103,161 +119,109 @@ export function TodayHub({
       (travelCapsule.packingCapsule?.checklist || []).map((c) => [c.garmentId, c.packed]),
     ),
   );
-  const [tempOverride, setTempOverride] = useState<number | null>(null);
-  const [editingWeather, setEditingWeather] = useState(false);
-
-  const activeBriefingOutfit = alternatives[altIndex % alternatives.length] || briefing.recommendedOutfit;
-  const activeMaxTemp = tempOverride ?? briefing.tempMaxC;
-  const activeMinTemp = tempOverride !== null ? Math.max(2, tempOverride - 7) : briefing.tempMinC;
+  const [scheduleEnabled, setScheduleEnabled] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(DEFAULT_SCHEDULE_EXAMPLES.map((s) => [s.id, s.enabled])),
+  );
 
   const togglePacked = (id: string) =>
     setPackedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+
+  const toggleSchedule = (id: string) =>
+    setScheduleEnabled((prev) => ({ ...prev, [id]: !prev[id] }));
 
   const packedCount = Object.values(packedIds).filter(Boolean).length;
   const totalPackCount = travelCapsule.packingCapsule?.checklist.length || 7;
 
   return (
     <div className="m2-today-wrapper">
-      {/* 07:00 Lumi Daily Stylist Briefing Card */}
-      <div className="m2-surface" style={{ paddingBottom: 6 }}>
-        <header className="m2-masthead">
-          <div>
-            <span className="m2-wordmark">
-              muse<span>.</span>
-            </span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span className={`m2-badge ${provenance === 'live' ? 'sage' : 'wine'}`}>
-              {provenance === 'live' ? '云端衣橱' : 'MUSE 2.0 演示'}
-            </span>
-            <button
-              type="button"
-              className="m2-btn sm secondary"
-              onClick={onOpenSizeConsultant}
-              aria-label="打开尺码顾问"
-            >
-              <Ruler size={13} />
-              尺码
-            </button>
-          </div>
-        </header>
+      {/* Primary Hero: Original 3-Scene Interactive Flatlay Outfit Canvas */}
+      <div className="m2-preserved-today">
+        <TodayHome
+          live={live}
+          outfit={outfit}
+          items={items}
+          scene={scene}
+          layout={layout}
+          confirmed={confirmed}
+          renderItem={renderItem}
+          onPick={onPick}
+          onEdit={onEdit}
+          onSave={onSave}
+          onConfirm={onConfirm}
+          onTryOn={() => onTryOn()}
+          onCloset={onCloset}
+          onScene={onScene}
+          customized={customized}
+          onRestoreScene={onRestoreScene}
+          onInspiration={onInspiration}
+          onAI={() => onAskLumi()}
+          aiStatus={aiStatus}
+          feed={feed}
+        />
+      </div>
 
-        <section className="m2-card featured" aria-label="07:00 Lumi 每日穿搭助理">
-          <div className="m2-card-head">
-            <div>
-              <span className="m2-eyebrow">
-                {briefing.timeLabel} LUMI 每日穿搭助理 · {briefing.dateLabel}
-              </span>
-              <h2 style={{ marginTop: 4 }}>{activeBriefingOutfit.title}</h2>
+      {/* Secondary Planning & Feedback Cards Below Main Canvas */}
+      <div className="m2-surface" style={{ paddingTop: 4 }}>
+        {/* Scheduled Outfit Tasks (clean examples ready to toggle or customize) */}
+        <section className="m2-card paper" aria-label="定时穿搭计划">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+              <Clock size={15} style={{ color: 'var(--m2-wine)' }} />
+              <strong style={{ fontSize: 13 }}>定时穿搭计划</strong>
             </div>
             <button
               type="button"
-              className="m2-badge"
-              onClick={() => setEditingWeather((v) => !v)}
-              aria-expanded={editingWeather}
+              className="m2-btn sm ghost"
+              style={{ fontSize: 11, padding: '2px 8px' }}
+              onClick={() => onAskLumi('帮我新建一个定时穿搭提醒')}
             >
-              {briefing.rainProbability && briefing.rainProbability >= 50 ? (
-                <CloudRain size={12} />
-              ) : (
-                <Sun size={12} />
-              )}
-              <span className="m2-tabular">
-                {briefing.city} {activeMinTemp}–{activeMaxTemp}°C
-              </span>
+              + 新建
             </button>
           </div>
 
-          {editingWeather && (
-            <div className="m2-card paper" style={{ padding: 11, marginBottom: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--m2-muted)' }}>
-                <span>手动校准今日最高气温</span>
-                <strong className="m2-tabular" style={{ color: 'var(--m2-ink)' }}>
-                  {activeMinTemp}–{activeMaxTemp}°C
-                </strong>
-              </div>
-              <input
-                type="range"
-                min={5}
-                max={32}
-                value={activeMaxTemp}
-                aria-label="调整今日最高气温"
-                className="m2-slider-input"
-                onChange={(e) => setTempOverride(Number(e.target.value))}
-              />
-            </div>
-          )}
-
-          <div className="m2-briefing-meta">
-            <span className="m2-badge">
-              <CloudRain size={11} />
-              {briefing.condition}
-            </span>
-            {briefing.agendaSummary && (
-              <span className="m2-badge wine">
-                <Calendar size={11} />
-                {briefing.agendaSummary}
-              </span>
-            )}
-          </div>
-
-          {briefing.materialWarnings.map((warning) => (
-            <div className="m2-alert-bar" key={warning} role="note">
-              <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
-              <span>{warning}</span>
-            </div>
-          ))}
-
-          <div className="m2-mini-outfit-strip" aria-label="晨间推荐单品">
-            {activeBriefingOutfit.items.slice(0, 5).map((piece) => (
-              <div className="m2-mini-piece" key={`${activeBriefingOutfit.id}-${piece.slot}`}>
-                <GarmentThumb src={piece.imageUrl} alt={piece.name} />
-                <small>{piece.name.slice(0, 5)}</small>
-              </div>
-            ))}
-          </div>
-
-          <p className="m2-subtitle" style={{ marginTop: 4, color: 'var(--m2-ink-soft)' }}>
-            {activeBriefingOutfit.rationale}
-          </p>
-
-          <div className="m2-btn-row stretch">
-            <button
-              type="button"
-              className="m2-btn primary"
-              onClick={() => onAdoptBriefingOutfit(activeBriefingOutfit)}
-            >
-              <Check size={14} />
-              就穿这套
-            </button>
-            <button
-              type="button"
-              className="m2-btn secondary"
-              onClick={() => setAltIndex((prev) => (prev + 1) % alternatives.length)}
-            >
-              <RefreshCw size={13} />
-              换一套 ({(altIndex % alternatives.length) + 1}/{alternatives.length})
-            </button>
-          </div>
-          <div className="m2-btn-row stretch" style={{ marginTop: 8 }}>
-            <button
-              type="button"
-              className="m2-btn soft"
-              onClick={() => onTryOn(activeBriefingOutfit)}
-            >
-              <Sparkles size={13} />
-              查看上身效果
-            </button>
-            <button
-              type="button"
-              className="m2-btn ghost"
-              onClick={() =>
-                onAskLumi(
-                  `针对今天的「${briefing.agendaSummary || '日常出行'}」和 ${activeMinTemp}–${activeMaxTemp}°C 天气，我想微调「${activeBriefingOutfit.title}」，保留外套换一种内搭思路。`,
-                )
-              }
-            >
-              交给 Lumi 微调
-            </button>
+          <div style={{ display: 'grid', gap: 8 }}>
+            {DEFAULT_SCHEDULE_EXAMPLES.map((task) => {
+              const on = Boolean(scheduleEnabled[task.id]);
+              return (
+                <div
+                  key={task.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 10,
+                    padding: '10px 11px',
+                    borderRadius: 13,
+                    background: 'var(--m2-stone)',
+                    border: '1px solid var(--m2-line)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    style={{ flex: 1, minWidth: 0, textAlign: 'left' }}
+                    onClick={() => onAskLumi(task.prompt)}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span className={`m2-badge ${on ? 'wine' : ''}`}>{task.time}</span>
+                      <strong style={{ fontSize: 12.5, color: 'var(--m2-ink)' }}>{task.title}</strong>
+                    </div>
+                    <small style={{ display: 'block', fontSize: 11, color: 'var(--m2-muted)', marginTop: 4 }}>
+                      {task.desc}
+                    </small>
+                  </button>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={on}
+                    aria-label={`${on ? '暂停' : '开启'}${task.title}`}
+                    className={`m2-btn sm ${on ? 'soft' : 'secondary'}`}
+                    style={{ flexShrink: 0, minWidth: 52 }}
+                    onClick={() => toggleSchedule(task.id)}
+                  >
+                    {on ? '已开' : '暂停'}
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </section>
 
@@ -285,10 +249,10 @@ export function TodayHub({
               </span>
               <div>
                 <strong style={{ display: 'block', fontSize: 14 }}>
-                  一周穿搭日历 &amp; 旅行胶囊打包
+                  一周穿搭日历 &amp; 旅行打包
                 </strong>
                 <small style={{ fontSize: 11, color: 'var(--m2-muted)' }}>
-                  {weeklyCalendar.rangeLabel} · 含东京 5 天 7 件打包方案
+                  {weeklyCalendar.rangeLabel || '本周穿搭安排'} · 含 5 天 7 件行李方案
                 </small>
               </div>
             </div>
@@ -306,7 +270,7 @@ export function TodayHub({
                   onClick={() => setCalendarMode('weekly')}
                 >
                   <Calendar size={12} />
-                  一周穿搭排期 (7天)
+                  一周衣历
                 </button>
                 <button
                   type="button"
@@ -316,38 +280,47 @@ export function TodayHub({
                   onClick={() => setCalendarMode('travel_packing')}
                 >
                   <Luggage size={12} />
-                  东京 5 天 · 7 件行李
+                  5 天 · 7 件行李
                 </button>
               </div>
 
               {calendarMode === 'weekly' ? (
                 <div style={{ marginTop: 6 }}>
-                  {weeklyCalendar.days.map((day) => (
-                    <div className="m2-calendar-day" key={day.date}>
-                      <div className="m2-day-pill">
-                        <strong>{day.weekdayLabel}</strong>
-                        <span>{day.sceneLabel.slice(0, 4)}</span>
+                  {(weeklyCalendar.days || []).map((day, idx) => {
+                    const sceneText = day.sceneLabel || '日常';
+                    const weekdayText = day.weekdayLabel || (day.date ? day.date.slice(5) : `第${idx + 1}天`);
+                    const titleText = day.outfitTitle || '待定穿搭方案';
+                    const weatherText =
+                      day.weatherSummary && day.weatherSummary.toLowerCase() !== 'unknown'
+                        ? day.weatherSummary
+                        : '天气舒适';
+                    return (
+                      <div className="m2-calendar-day" key={day.date || idx}>
+                        <div className="m2-day-pill">
+                          <strong>{weekdayText}</strong>
+                          <span>{sceneText.slice(0, 4)}</span>
+                        </div>
+                        <div className="m2-day-body">
+                          <strong>{titleText}</strong>
+                          <small>
+                            {weatherText}
+                            {day.conflictNote ? ` · ${day.conflictNote}` : ''}
+                          </small>
+                        </div>
+                        <button
+                          type="button"
+                          className={`m2-btn sm ${day.confirmed ? 'soft' : 'secondary'}`}
+                          onClick={() =>
+                            onAskLumi(
+                              `帮我优化${weekdayText}（${sceneText}，${weatherText}）的穿搭：${titleText}`,
+                            )
+                          }
+                        >
+                          {day.confirmed ? '已定' : '微调'}
+                        </button>
                       </div>
-                      <div className="m2-day-body">
-                        <strong>{day.outfitTitle}</strong>
-                        <small>
-                          {day.weatherSummary}
-                          {day.conflictNote ? ` · ${day.conflictNote}` : ''}
-                        </small>
-                      </div>
-                      <button
-                        type="button"
-                        className={`m2-btn sm ${day.confirmed ? 'soft' : 'secondary'}`}
-                        onClick={() =>
-                          onAskLumi(
-                            `帮我优化${day.weekdayLabel}（${day.sceneLabel}，${day.weatherSummary}）的穿搭：${day.outfitTitle}`,
-                          )
-                        }
-                      >
-                        {day.confirmed ? '已定' : '微调'}
-                      </button>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <div style={{ marginTop: 8 }}>
@@ -395,11 +368,11 @@ export function TodayHub({
                     type="button"
                     className="m2-btn full soft"
                     onClick={() =>
-                      onAskLumi('下周去东京出差兼逛展 5 天，帮我规划仅带 7 件衣服的胶囊行李清单和每日穿搭')
+                      onAskLumi('帮我规划下周 5 天出行的 7 件胶囊行李清单和每日穿搭')
                     }
                   >
                     <Sparkles size={14} />
-                    让 Lumi 按新行程重排胶囊行李
+                    让 Lumi 重排胶囊行李
                   </button>
                 </div>
               )}
@@ -408,16 +381,13 @@ export function TodayHub({
         </section>
 
         {/* 1-Tap Wear Comfort & Fit Feedback */}
-        <section className="m2-card paper" aria-label="待反馈事项" style={{ marginBottom: 4 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-              <MessageSquareHeart size={15} style={{ color: 'var(--m2-wine)' }} />
-              <strong style={{ fontSize: 13 }}>待反馈事项 · 昨日实穿感受</strong>
-            </div>
-            <span className="m2-badge">更新五层记忆</span>
+        <section className="m2-card paper" aria-label="昨日实穿感受" style={{ marginBottom: 4 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+            <MessageSquareHeart size={15} style={{ color: 'var(--m2-wine)' }} />
+            <strong style={{ fontSize: 13 }}>昨日实穿感受</strong>
           </div>
           <p className="m2-subtitle" style={{ marginTop: 4 }}>
-            轻点 1 下记录昨日「燕麦西装 + 垂感阔腿西裤」的舒适度与松紧，让 Lumi 越穿越懂你。
+            轻点 1 下记录昨日穿搭的舒适度，让 Lumi 越穿越懂你。
           </p>
           <div className="m2-feedback-chips">
             {WEAR_FEEDBACK_OPTIONS.map((opt) => {
@@ -437,32 +407,6 @@ export function TodayHub({
             })}
           </div>
         </section>
-      </div>
-
-      {/* Preserved 3-Scene Interactive Outfit Canvas & Drafts */}
-      <div className="m2-preserved-today">
-        <TodayHome
-          live={live}
-          outfit={outfit}
-          items={items}
-          scene={scene}
-          layout={layout}
-          confirmed={confirmed}
-          renderItem={renderItem}
-          onPick={onPick}
-          onEdit={onEdit}
-          onSave={onSave}
-          onConfirm={onConfirm}
-          onTryOn={() => onTryOn()}
-          onCloset={onCloset}
-          onScene={onScene}
-          customized={customized}
-          onRestoreScene={onRestoreScene}
-          onInspiration={onInspiration}
-          onAI={() => onAskLumi()}
-          aiStatus={aiStatus}
-          feed={feed}
-        />
       </div>
     </div>
   );

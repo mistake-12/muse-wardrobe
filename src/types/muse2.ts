@@ -762,6 +762,7 @@ export interface InspirationCardData {
   title: string;
   summary: string;
   coverUrl: string | null;
+  images?: string[];
   authorName: string;
   authorId?: string;
   noteUrl: string;

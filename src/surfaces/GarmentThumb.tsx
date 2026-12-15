@@ -19,9 +19,10 @@ export function GarmentThumb({
     <div className={`m2-thumb${cover ? ' cover' : ''} ${className}`}>
       {src && !failed ? (
         <img
+          key={src}
           src={src}
           alt={alt}
-          loading="lazy"
+          referrerPolicy="no-referrer"
           onError={() => setFailed(true)}
         />
       ) : (

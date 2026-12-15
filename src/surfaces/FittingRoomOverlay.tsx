@@ -3,38 +3,35 @@ import {
   Camera,
   Check,
   Columns2,
-  Mic,
+  Plus,
   Power,
   Ruler,
-  ShieldAlert,
-  ShoppingBag,
+  Send,
   Sparkles,
   Video,
 } from 'lucide-react';
-import {
-  formatFenYuan,
-  type FittingRoomMode,
-  type GarmentCategory,
-  type MuseGarment,
-  type MuseOutfit,
-  type MuseProduct,
-  type RealtimeTryOnExecutionMode,
-  type VirtualCartItem,
+import type {
+  FittingRoomMode,
+  GarmentCategory,
+  MuseGarment,
+  MuseOutfit,
+  MuseProduct,
+  RealtimeTryOnExecutionMode,
+  VirtualCartItem,
 } from '../types/muse2.ts';
 import type { Muse2Client } from '../api/muse2Client.ts';
 import {
   startIkawnMirrorSession,
   type ActiveMirrorSessionController,
 } from './ikawnAdapter.ts';
-import { CATEGORY_LABELS } from './muse2Fixtures.ts';
 import { GarmentThumb } from './GarmentThumb.tsx';
 import { MuseSheet } from './MuseSheet.tsx';
+import { cleanGarmentDisplayTitle, isClothingProductTitle } from '../generative/cards/ProductCard.tsx';
 
 const QUICK_MIRROR_PROMPTS = [
-  '太正式了，换件更松弛休闲的外套',
-  '把下装换成高腰垂感阔腿西裤',
-  '保留内搭，叠穿深棕色短款皮夹克',
-  '换成适合下午小雨的通勤造型',
+  '换件更休闲的外套',
+  '下装换成垂感西裤',
+  '更适合微凉通勤',
 ];
 
 interface SwitchableGarment {
@@ -46,12 +43,20 @@ interface SwitchableGarment {
   priceFen: number | null;
 }
 
+interface CompareLook {
+  id: string;
+  title: string;
+  cue: string;
+  image: string;
+  accentGarment?: string;
+  product?: MuseProduct;
+}
+
 const MIRROR_SLOTS: ReadonlyArray<{ id: GarmentCategory | 'full_outfit'; label: string }> = [
   { id: 'coat', label: '外套' },
   { id: 'top', label: '上装' },
   { id: 'bottom', label: '下装' },
   { id: 'shoes', label: '鞋履' },
-  { id: 'full_outfit', label: '全套' },
 ];
 
 export interface FittingRoomOverlayProps {
@@ -81,13 +86,10 @@ export function FittingRoomOverlay({
   targetOutfit,
   garments,
   products,
-  virtualCart,
   ikawnBackendReady,
   seedreamBackendReady,
   muse2Client,
   onClose,
-  onToggleCartCompare,
-  onAddProductToCart,
   onOpenSizeConsultant,
   onAskLumi,
   onOpenLegacyLiveTryon,
@@ -97,26 +99,35 @@ export function FittingRoomOverlay({
   const [personModel, setPersonModel] = useState<'female' | 'male' | 'upload'>('female');
   const [uploadedPreview, setUploadedPreview] = useState('');
   const [photoScope, setPhotoScope] = useState<'outfit' | 'single'>('outfit');
-  const [photoConsent, setPhotoConsent] = useState(false);
-  const [showBeforePhoto, setShowBeforePhoto] = useState(false);
+  const [photoView, setPhotoView] = useState<'after' | 'split' | 'before'>('after');
+  const [photoSplitPct, setPhotoSplitPct] = useState(50);
   const [photoPreviewGenerated, setPhotoPreviewGenerated] = useState(false);
 
-  // iKawn Mirror Realtime State — ALWAYS defaults to Safe Preview (zero quota burn!)
+  // Realtime Mirror State
+  const defaultGarmentId =
+    targetProduct?.id ||
+    targetOutfit?.items?.find((i) => i.slot === 'coat')?.refId ||
+    targetOutfit?.items?.[0]?.refId ||
+    garments.find((g) => g.category === 'coat')?.id ||
+    garments[0]?.id ||
+    'oat';
+
   const [mirrorSlot, setMirrorSlot] = useState<GarmentCategory | 'full_outfit'>(
     targetProduct?.category || 'coat',
   );
-  const [activeMirrorItemId, setActiveMirrorItemId] = useState<string>(
-    targetProduct?.id || garments[0]?.id || 'oat',
-  );
+  const [activeMirrorItemId, setActiveMirrorItemId] = useState<string>(defaultGarmentId);
   const [mirrorPrompt, setMirrorPrompt] = useState('');
   const [lastMirrorPrompt, setLastMirrorPrompt] = useState('');
-  const [liveQuotaOptIn, setLiveQuotaOptIn] = useState(false);
-  const [cameraConsent, setCameraConsent] = useState(false);
   const [mirrorStatus, setMirrorStatus] = useState<'idle' | 'safe_preview' | 'connecting' | 'live'>('safe_preview');
-  const [mirrorNotice, setMirrorNotice] = useState(
-    '默认处于「安全预览 · 零额度消耗」模式：可自由切换衣橱单品、淘宝商品、口令微调与虚拟购物车，不会调用计费推理。',
-  );
-  const [switchHistory, setSwitchHistory] = useState<string[]>([]);
+
+  // Interactive A/B Comparison State
+  const [customSnapshots, setCustomSnapshots] = useState<CompareLook[]>([]);
+  const [compareLayout, setCompareLayout] = useState<'side' | 'split'>('side');
+  const [compareSplitPct, setCompareSplitPct] = useState(50);
+  const [slotAId, setSlotAId] = useState<string>('cmp-1');
+  const [slotBId, setSlotBId] = useState<string>('cmp-2');
+  const [activeCompareTarget, setActiveCompareTarget] = useState<'A' | 'B'>('B');
+  const [preferredSlot, setPreferredSlot] = useState<'A' | 'B'>('A');
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const controllerRef = useRef<ActiveMirrorSessionController | null>(null);
@@ -127,11 +138,20 @@ export function FittingRoomOverlay({
     if (open) {
       setMode(initialMode);
       if (targetProduct) {
+        setPhotoScope('single');
         setMirrorSlot(targetProduct.category || 'coat');
         setActiveMirrorItemId(targetProduct.id);
+      } else {
+        setPhotoScope('outfit');
+        const firstOutfitItem =
+          targetOutfit?.items?.find((i) => i.slot === 'coat') || targetOutfit?.items?.[0];
+        if (firstOutfitItem) {
+          setMirrorSlot(firstOutfitItem.slot);
+          setActiveMirrorItemId(firstOutfitItem.refId);
+        }
       }
     }
-  }, [open, initialMode, targetProduct]);
+  }, [open, initialMode, targetProduct, targetOutfit]);
 
   const releaseMirrorSession = async () => {
     const activeCtrl = controllerRef.current;
@@ -150,7 +170,6 @@ export function FittingRoomOverlay({
     }
   };
 
-  // Explicit teardown on modal close, mode switch away from realtime, or unmount
   useEffect(() => {
     if (!open || mode !== 'realtime') {
       void releaseMirrorSession();
@@ -163,20 +182,25 @@ export function FittingRoomOverlay({
     };
   }, [open, mode]);
 
+  const cleanProducts = useMemo(() => {
+    const filtered = products.filter((p) => isClothingProductTitle(p.title));
+    return filtered.length > 0 ? filtered : products;
+  }, [products]);
+
   const allSwitchableItems = useMemo<SwitchableGarment[]>(() => {
     const ownedEntries = garments
       .filter((g) => g.lifecycleState !== 'archived')
       .map((g) => ({
         id: g.id,
-        name: g.name,
+        name: g.name.replace(/^体验\s*·\s*/, ''),
         slot: g.category as GarmentCategory | 'full_outfit',
         source: 'owned' as const,
         imageUrl: g.imageUrl || '/assets/garments/oat.png',
         priceFen: 0,
       }));
-    const taobaoEntries = products.map((p) => ({
+    const recEntries = cleanProducts.slice(0, 12).map((p) => ({
       id: p.id,
-      name: p.title,
+      name: cleanGarmentDisplayTitle(p.title, 16),
       slot: (p.category || 'coat') as GarmentCategory | 'full_outfit',
       source: 'taobao' as const,
       imageUrl: p.imageUrls[0] || '/assets/garments/navy.png',
@@ -194,13 +218,13 @@ export function FittingRoomOverlay({
           },
         ]
       : [];
-    return [...taobaoEntries, ...ownedEntries, ...outfitEntry];
-  }, [garments, products, targetOutfit]);
+    return [...ownedEntries, ...recEntries, ...outfitEntry];
+  }, [garments, cleanProducts, targetOutfit]);
 
   const slotItems = useMemo(
     () =>
       mirrorSlot === 'full_outfit'
-        ? allSwitchableItems.slice(0, 6)
+        ? allSwitchableItems.slice(0, 8)
         : allSwitchableItems.filter((item) => item.slot === mirrorSlot),
     [allSwitchableItems, mirrorSlot],
   );
@@ -210,15 +234,37 @@ export function FittingRoomOverlay({
     slotItems[0] ||
     allSwitchableItems[0];
 
+  // Pieces included in the current full-outfit photo try-on
+  const currentOutfitPieces = useMemo<SwitchableGarment[]>(() => {
+    const rawItems = targetOutfit?.items || [];
+    if (rawItems.length > 0) {
+      return rawItems.map((it) => {
+        const matched = allSwitchableItems.find(
+          (g) => g.id === it.refId || g.name === it.name.replace(/^体验\s*·\s*/, ''),
+        );
+        return {
+          id: it.refId,
+          name: it.name.replace(/^体验\s*·\s*/, ''),
+          slot: it.slot,
+          source: it.source === 'owned' ? 'owned' : 'taobao',
+          imageUrl: it.imageUrl || matched?.imageUrl || '/assets/garments/oat.png',
+          priceFen: it.priceFen ?? 0,
+        };
+      });
+    }
+    const slots: GarmentCategory[] = ['coat', 'top', 'bottom', 'shoes', 'bag'];
+    return slots
+      .map((sl) => allSwitchableItems.find((g) => g.source === 'owned' && g.slot === sl))
+      .filter((x): x is SwitchableGarment => Boolean(x));
+  }, [targetOutfit, allSwitchableItems]);
+
   const activeProductForSize =
-    products.find((p) => p.id === activeMirrorItem?.id) || targetProduct || products[0];
+    cleanProducts.find((p) => p.id === activeMirrorItem?.id) ||
+    targetProduct ||
+    cleanProducts[0];
 
   const handleSelectMirrorGarment = async (item: SwitchableGarment) => {
     setActiveMirrorItemId(item.id);
-    setSwitchHistory((prev) => [
-      `${item.source === 'owned' ? '衣橱' : '淘宝'} · ${item.name.slice(0, 12)}`,
-      ...prev.filter((x) => !x.includes(item.name.slice(0, 12))),
-    ].slice(0, 6));
 
     const payload = {
       referenceImageUrl: item.imageUrl,
@@ -238,7 +284,7 @@ export function FittingRoomOverlay({
           );
         }
       } catch {
-        setMirrorNotice('单品切换指令已回落至安全预览状态。');
+        /* fallback silently to preview */
       }
     }
   };
@@ -249,15 +295,18 @@ export function FittingRoomOverlay({
     setLastMirrorPrompt(trimmed);
     setMirrorPrompt('');
 
-    if (trimmed.includes('休闲') || trimmed.includes('皮衣')) {
-      const leather = products.find((p) => p.id === 'prod-brown-leather');
-      if (leather) {
+    if (trimmed.includes('休闲') || trimmed.includes('外套')) {
+      const coat = allSwitchableItems.find((i) => i.slot === 'coat' && i.id !== activeMirrorItem?.id);
+      if (coat) {
         setMirrorSlot('coat');
-        setActiveMirrorItemId(leather.id);
+        setActiveMirrorItemId(coat.id);
       }
-    } else if (trimmed.includes('西裤')) {
-      setMirrorSlot('bottom');
-      setActiveMirrorItemId('trouser');
+    } else if (trimmed.includes('西裤') || trimmed.includes('下装')) {
+      const bottom = allSwitchableItems.find((i) => i.slot === 'bottom');
+      if (bottom) {
+        setMirrorSlot('bottom');
+        setActiveMirrorItemId(bottom.id);
+      }
     }
 
     if (controllerRef.current) {
@@ -270,18 +319,14 @@ export function FittingRoomOverlay({
         })
         .catch(() => {});
     }
-    onNotify(`试衣镜已响应口令：「${trimmed}」`);
+    onNotify(`已按「${trimmed}」调整试穿造型`);
   };
 
-  const handleToggleLiveIkawn = async () => {
+  const handleToggleCamera = async () => {
     if (mirrorStatus === 'live') {
       await releaseMirrorSession();
       setMirrorStatus('safe_preview');
-      setMirrorNotice('已主动释放 iKawn Mirror 会话与摄像头资源，切回安全预览模式。');
-      return;
-    }
-    if (!liveQuotaOptIn || !cameraConsent) {
-      setMirrorNotice('请先同时勾选「开启真实 iKawn 实时推理（消耗额度）」与「授权前置摄像头」后再启动。');
+      onNotify('已关闭实时摄像头');
       return;
     }
 
@@ -323,21 +368,16 @@ export function FittingRoomOverlay({
       });
       controllerRef.current = controller;
       setMirrorStatus(controller.mode === 'live_inference' ? 'live' : 'safe_preview');
-      setMirrorNotice(
+      onNotify(
         controller.mode === 'live_inference'
-          ? 'iKawn Mirror 实时试衣镜已连接，切换下方单品将调用 live.set({ referenceImage }) 连续换装。'
-          : created.notice || '后端 iKawn Mirror 实时推理未开启，当前保持安全预览模式（零额度消耗）。',
+          ? '实时试衣镜已开启，点击下方单品即可换装'
+          : '当前为预览模式，切换下方单品即可查看搭配',
       );
     } catch {
       setMirrorStatus('safe_preview');
-      setMirrorNotice('摄像头或 iKawn 实时会话暂不可用，已安全切回预览模式并释放资源。');
+      onNotify('未检测到可用摄像头，已保持模特预览模式');
     }
   };
-
-  const selectedCartItems = virtualCart.filter((c) => c.selectedForCompare);
-  const topCartPick = [...virtualCart]
-    .filter((c) => c.source === 'taobao')
-    .sort((a, b) => (b.wardrobeGainCount || 0) - (a.wardrobeGainCount || 0))[0];
 
   const personImage =
     personModel === 'upload' && uploadedPreview
@@ -346,54 +386,76 @@ export function FittingRoomOverlay({
         ? '/assets/models/male.png'
         : '/assets/models/female.png';
 
-  const compareSnapshots = useMemo(() => {
-    const base = [
+  const compareSnapshots = useMemo<CompareLook[]>(() => {
+    const p0 = cleanProducts[0];
+    const p1 = cleanProducts[1];
+    const p2 = cleanProducts[2];
+    const base: CompareLook[] = [
       {
         id: 'cmp-1',
-        title: targetOutfit?.title || '燕麦西装 + 垂感西裤（纯衣橱）',
-        badge: '已有 ¥0',
-        gain: '衣橱主力套',
+        title: targetOutfit?.title || '燕麦西装 + 垂感西裤',
+        cue: '衣橱主力套',
         image: '/assets/models/female.png',
         accentGarment: '/assets/garments/oat.png',
-        product: undefined as MuseProduct | undefined,
       },
       {
         id: 'cmp-2',
-        title: products[0]?.title.slice(0, 14) || '深棕短款皮夹克',
-        badge: formatFenYuan(products[0]?.priceFen),
-        gain: `+${products[0]?.wardrobeGain.unlockedOutfitCount || 8} 套新穿搭`,
-        image: '/images/city.jpg',
-        accentGarment: products[0]?.imageUrls[0] || '/assets/garments/navy.png',
-        product: products[0],
+        title: cleanGarmentDisplayTitle(p0?.title, 14) || '深棕短款皮夹克',
+        cue: `可搭 +${p0?.wardrobeGain?.unlockedOutfitCount || 6} 套`,
+        image: p0?.imageUrls[0] || '/assets/garments/navy.png',
+        accentGarment: p0?.imageUrls[0] || '/assets/garments/navy.png',
+        product: p0,
       },
       {
         id: 'cmp-3',
-        title: products[2]?.title.slice(0, 14) || '蓝白细条纹衬衫',
-        badge: formatFenYuan(products[2]?.priceFen),
-        gain: `+${products[2]?.wardrobeGain.unlockedOutfitCount || 9} 套新穿搭`,
-        image: '/images/editorial.jpg',
-        accentGarment: products[2]?.imageUrls[0] || '/images/knit.jpg',
-        product: products[2],
+        title: cleanGarmentDisplayTitle(p1?.title, 14) || '午夜蓝羊毛西装',
+        cue: `可搭 +${p1?.wardrobeGain?.unlockedOutfitCount || 7} 套`,
+        image: p1?.imageUrls[0] || '/assets/garments/oat.png',
+        accentGarment: p1?.imageUrls[0] || '/assets/garments/oat.png',
+        product: p1,
       },
       {
         id: 'cmp-4',
-        title: products[5]?.title.slice(0, 14) || '鼠尾草绿冲锋衣',
-        badge: formatFenYuan(products[5]?.priceFen),
-        gain: `+${products[5]?.wardrobeGain.unlockedOutfitCount || 6} 套新穿搭`,
-        image: '/images/denim.jpg',
-        accentGarment: products[5]?.imageUrls[0] || '/images/denim.jpg',
-        product: products[5],
+        title: cleanGarmentDisplayTitle(p2?.title, 14) || '简约条纹衬衫',
+        cue: `可搭 +${p2?.wardrobeGain?.unlockedOutfitCount || 5} 套`,
+        image: p2?.imageUrls[0] || '/assets/garments/white.png',
+        accentGarment: p2?.imageUrls[0] || '/assets/garments/white.png',
+        product: p2,
       },
     ];
-    return base;
-  }, [products, targetOutfit]);
+    return [...customSnapshots, ...base];
+  }, [cleanProducts, targetOutfit, customSnapshots]);
+
+  const lookA = compareSnapshots.find((s) => s.id === slotAId) || compareSnapshots[0];
+  const lookB =
+    compareSnapshots.find((s) => s.id === slotBId && s.id !== lookA?.id) ||
+    compareSnapshots.find((s) => s.id !== lookA?.id) ||
+    compareSnapshots[0];
+  const chosenLook = preferredSlot === 'A' ? lookA : lookB;
+
+  const handleSaveCurrentToCompare = (goToCompare = false) => {
+    const title = activeMirrorItem?.name || targetOutfit?.title || '当前试穿方案';
+    const snapId = `snap-${Date.now()}`;
+    const snap: CompareLook = {
+      id: snapId,
+      title,
+      cue: activeMirrorItem?.source === 'owned' ? '衣橱搭配' : '刚存快照',
+      image: photoPreviewGenerated ? '/images/editorial.jpg' : personImage,
+      accentGarment: activeMirrorItem?.imageUrl,
+      product: cleanProducts.find((p) => p.id === activeMirrorItem?.id),
+    };
+    setCustomSnapshots((prev) => [snap, ...prev].slice(0, 4));
+    setSlotBId(snapId);
+    onNotify(`已加入对比：${title}`);
+    if (goToCompare) setMode('compare');
+  };
 
   return (
     <MuseSheet
       open={open}
       fullHeight
       title="虚拟试衣间"
-      subtitle="三模式共享工作区 · 视觉参考不替代真实尺码判断"
+      subtitle="选人物、换单品，并排对比上身氛围"
       onClose={onClose}
       headerAction={
         <button
@@ -406,263 +468,352 @@ export function FittingRoomOverlay({
         </button>
       }
     >
-      {/* 3-Mode Switcher */}
-      <div className="m2-rail" role="tablist" aria-label="试衣间模式" style={{ marginBottom: 12 }}>
+      {/* Clean Non-Clipping 3-Mode Segmented Switcher */}
+      <div className="m2-fit-seg" role="tablist" aria-label="试衣间模式">
         <button
           type="button"
           role="tab"
           aria-selected={mode === 'photo'}
-          className={`m2-pill wine-active${mode === 'photo' ? ' active' : ''}`}
+          className={mode === 'photo' ? 'active' : ''}
           onClick={() => setMode('photo')}
         >
-          <Sparkles size={12} />
-          高清照片 Seedream
+          <Sparkles size={13} />
+          照片试穿
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={mode === 'realtime'}
-          className={`m2-pill wine-active${mode === 'realtime' ? ' active' : ''}`}
+          className={mode === 'realtime' ? 'active' : ''}
           onClick={() => setMode('realtime')}
         >
-          <Video size={12} />
-          实时试衣 iKawn Mirror
+          <Video size={13} />
+          实时换装
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={mode === 'compare'}
-          className={`m2-pill wine-active${mode === 'compare' ? ' active' : ''}`}
+          className={mode === 'compare' ? 'active' : ''}
           onClick={() => setMode('compare')}
         >
-          <Columns2 size={12} />
-          多套对比 ({compareSnapshots.length})
+          <Columns2 size={13} />
+          效果对比 ({compareSnapshots.length})
         </button>
       </div>
 
-      {/* Truthful Visual-vs-Fit Boundary Link */}
-      <div className="m2-alert-bar" style={{ marginTop: 0, marginBottom: 12 }}>
-        <ShieldAlert size={15} style={{ flexShrink: 0, marginTop: 1 }} />
-        <div style={{ flex: 1 }}>
-          <span>视觉试穿仅用于审美、配色与廓形氛围判断，松紧合身度请以成衣尺码差值为准。</span>{' '}
-          <button
-            type="button"
-            className="m2-link-btn"
-            style={{ display: 'inline', padding: 0, textDecoration: 'underline' }}
-            onClick={() => onOpenSizeConsultant(activeProductForSize)}
-          >
-            打开尺码顾问对比 M/L/XL →
-          </button>
-        </div>
-      </div>
-
-      {/* MODE 1: High-Res Photo Seedream */}
+      {/* MODE 1: Clean Photo Try-On */}
       {mode === 'photo' && (
-        <div>
+        <div className="m2-fit-panel">
           <div className="m2-fitting-stage">
-            <img
-              src={showBeforePhoto ? personImage : photoPreviewGenerated ? '/images/editorial.jpg' : personImage}
-              alt={photoPreviewGenerated && !showBeforePhoto ? '高清试穿示例效果' : '待试穿人物参考图'}
-            />
-            <span
-              className="m2-badge ink"
-              style={{ position: 'absolute', left: 12, top: 12 }}
-            >
-              {seedreamBackendReady ? 'Seedream 云端可用' : 'Seedream 离线示例 · 未计费'}
-            </span>
-            {photoPreviewGenerated && (
-              <button
-                type="button"
-                className="m2-btn sm secondary"
-                style={{ position: 'absolute', right: 12, top: 12 }}
-                onClick={() => setShowBeforePhoto((v) => !v)}
-              >
-                {showBeforePhoto ? '看试穿效果' : '对比人物原图'}
-              </button>
+            {photoPreviewGenerated && photoView === 'split' ? (
+              <div className="live-split-compare" aria-label="左右拖动对比试穿前后">
+                <img
+                  className="m2-fit-stage-img"
+                  src="/images/editorial.jpg"
+                  alt="试穿后效果"
+                />
+                <div
+                  className="live-split-before-wrap"
+                  style={{ clipPath: `inset(0 ${100 - photoSplitPct}% 0 0)` }}
+                >
+                  <img
+                    className="m2-fit-stage-img"
+                    src={personImage}
+                    alt="试穿前原图"
+                  />
+                </div>
+                <div
+                  className="live-split-divider"
+                  style={{ left: `${photoSplitPct}%` }}
+                  aria-hidden="true"
+                >
+                  <span className="live-split-knob">⇄</span>
+                </div>
+                <span className="live-split-tag left">原图</span>
+                <span className="live-split-tag right">试穿后</span>
+                <input
+                  type="range"
+                  min={8}
+                  max={92}
+                  value={photoSplitPct}
+                  aria-label="左右拖动对比原图与试穿效果"
+                  className="live-split-range"
+                  onChange={(e) => setPhotoSplitPct(Number(e.target.value))}
+                />
+              </div>
+            ) : (
+              <img
+                className="m2-fit-stage-img"
+                src={
+                  photoPreviewGenerated && photoView !== 'before'
+                    ? '/images/editorial.jpg'
+                    : personImage
+                }
+                alt={photoPreviewGenerated && photoView !== 'before' ? '高清试穿效果' : '待试穿人物'}
+              />
             )}
-            {activeMirrorItem && (
-              <div className="m2-fitting-garment-pip">
-                <GarmentThumb src={activeMirrorItem.imageUrl} alt={activeMirrorItem.name} />
-                <small>{activeMirrorItem.name}</small>
+
+            {photoPreviewGenerated && (
+              <div className="live-stage-view-pills" role="tablist" aria-label="试穿前后对比">
+                {(
+                  [
+                    ['after', '效果'],
+                    ['split', '滑屏对比'],
+                    ['before', '原图'],
+                  ] as const
+                ).map(([v, label]) => (
+                  <button
+                    key={v}
+                    type="button"
+                    role="tab"
+                    aria-selected={photoView === v}
+                    className={photoView === v ? 'active' : ''}
+                    onClick={() => setPhotoView(v)}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
             )}
+
+            {photoView !== 'split' &&
+              (photoScope === 'single' ? (
+                activeMirrorItem && (
+                  <div className="m2-fitting-garment-pip">
+                    <GarmentThumb src={activeMirrorItem.imageUrl} alt={activeMirrorItem.name} />
+                    <small>{activeMirrorItem.name}</small>
+                  </div>
+                )
+              ) : (
+                currentOutfitPieces.length > 0 && (
+                  <div className="m2-fitting-outfit-pip" aria-label={`当前整套共 ${currentOutfitPieces.length} 件单品`}>
+                    <div className="m2-fitting-outfit-pip-thumbs">
+                      {currentOutfitPieces.slice(0, 3).map((piece) => (
+                        <div className="m2-fitting-outfit-pip-thumb" key={piece.id}>
+                          <GarmentThumb src={piece.imageUrl} alt={piece.name} />
+                        </div>
+                      ))}
+                    </div>
+                    <small>整套 {currentOutfitPieces.length} 件</small>
+                  </div>
+                )
+              ))}
           </div>
 
-          <div className="m2-rail" aria-label="人物选择">
-            {(
-              [
-                ['female', 'AI 女模特示例'],
-                ['male', 'AI 男模特示例'],
-                ['upload', '我的全身照'],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                className={`m2-pill${personModel === key ? ' active' : ''}`}
-                onClick={() => setPersonModel(key)}
-              >
-                {label}
-              </button>
-            ))}
+          {/* Preview & Pick Garments to Try On (consistent with Realtime Mirror) */}
+          <div className="m2-fit-preview-section">
+            <div className="m2-fit-preview-head">
+              <span>
+                {photoScope === 'outfit'
+                  ? `本次试穿搭配（${currentOutfitPieces.length} 件）`
+                  : '选择要替换试穿的单品'}
+              </span>
+              {photoScope === 'outfit' && (
+                <small>点任意单品可单独替换</small>
+              )}
+            </div>
+
+            {photoScope === 'single' && (
+              <div className="m2-fit-slot-row" role="tablist" aria-label="按品类选择单品">
+                {MIRROR_SLOTS.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={mirrorSlot === s.id}
+                    className={mirrorSlot === s.id ? 'active' : ''}
+                    onClick={() => setMirrorSlot(s.id)}
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="m2-fit-garment-rail" aria-label="预览试穿衣物">
+              {(photoScope === 'outfit' ? currentOutfitPieces : slotItems).map((item) => {
+                const isSelected =
+                  photoScope === 'single' && activeMirrorItem?.id === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`m2-fit-garment-card${isSelected ? ' active' : ''}`}
+                    onClick={() => {
+                      if (photoScope === 'outfit') {
+                        setPhotoScope('single');
+                        if (item.slot !== 'full_outfit') setMirrorSlot(item.slot);
+                      }
+                      void handleSelectMirrorGarment(item);
+                    }}
+                  >
+                    <div className="m2-fit-garment-thumb">
+                      <GarmentThumb src={item.imageUrl} alt={item.name} cover={item.source !== 'owned'} />
+                    </div>
+                    <strong>{item.name}</strong>
+                    <span>{item.source === 'owned' ? '衣橱' : '推荐'}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {personModel === 'upload' && (
-            <label
-              className="m2-btn secondary full"
-              style={{ marginTop: 6, marginBottom: 10, cursor: 'pointer' }}
-            >
-              <Camera size={14} />
-              {uploadedPreview ? '更换本地全身照' : '选择本地正面全身照'}
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                style={{ display: 'none' }}
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) {
-                    const reader = new FileReader();
-                    reader.onload = () => setUploadedPreview(String(reader.result || ''));
-                    reader.readAsDataURL(f);
-                  }
-                  e.target.value = '';
-                }}
-              />
-            </label>
-          )}
+          {/* Single Unified Control Card (replaces 2 black pill rows + warning + checkbox) */}
+          <div className="live-control-card">
+            <div className="live-control-row">
+              <span className="live-control-label">人物</span>
+              <div className="live-seg-group" role="tablist" aria-label="选择试穿人物">
+                {(
+                  [
+                    ['female', '女模特'],
+                    ['male', '男模特'],
+                    ['upload', '我的照片'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={personModel === key}
+                    className={personModel === key ? 'active' : ''}
+                    onClick={() => setPersonModel(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-          <div className="m2-rail" aria-label="试穿范围" style={{ marginTop: 6 }}>
-            <button
-              type="button"
-              className={`m2-pill${photoScope === 'outfit' ? ' active' : ''}`}
-              onClick={() => setPhotoScope('outfit')}
-            >
-              整套试穿（以原图重新生成）
-            </button>
-            <button
-              type="button"
-              className={`m2-pill${photoScope === 'single' ? ' active' : ''}`}
-              onClick={() => setPhotoScope('single')}
-            >
-              单件替换试穿
-            </button>
+            {personModel === 'upload' && (
+              <label className="live-upload-inline">
+                <Camera size={14} />
+                <span>{uploadedPreview ? '更换本地全身照' : '选择正面全身照'}</span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) {
+                      const reader = new FileReader();
+                      reader.onload = () => setUploadedPreview(String(reader.result || ''));
+                      reader.readAsDataURL(f);
+                    }
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            )}
+
+            <div className="live-control-row">
+              <span className="live-control-label">范围</span>
+              <div className="live-seg-group" role="tablist" aria-label="试穿范围">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={photoScope === 'outfit'}
+                  className={photoScope === 'outfit' ? 'active' : ''}
+                  onClick={() => setPhotoScope('outfit')}
+                >
+                  穿整套
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={photoScope === 'single'}
+                  className={photoScope === 'single' ? 'active' : ''}
+                  onClick={() => setPhotoScope('single')}
+                >
+                  换单件
+                </button>
+              </div>
+            </div>
           </div>
-
-          <label
-            style={{
-              display: 'flex',
-              alignItems: 'flex-start',
-              gap: 8,
-              fontSize: 11,
-              color: 'var(--m2-ink-soft)',
-              lineHeight: 1.6,
-              margin: '10px 0 12px',
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={photoConsent}
-              onChange={(e) => setPhotoConsent(e.target.checked)}
-              style={{ marginTop: 3, accentColor: 'var(--m2-wine)' }}
-            />
-            <span>
-              我确认有权使用所选人物图片，理解试穿结果仅作视觉审美参考，不承诺物理尺码合身。
-            </span>
-          </label>
 
           <div className="m2-btn-row stretch">
             <button
               type="button"
               className="m2-btn wine"
-              disabled={!photoConsent}
               onClick={() => {
                 if (seedreamBackendReady && onOpenLegacyLiveTryon) {
                   onOpenLegacyLiveTryon();
                   return;
                 }
                 setPhotoPreviewGenerated(true);
-                setShowBeforePhoto(false);
-                onNotify('已加载离线示例效果预览（未消耗 Seedream 生图额度）');
+                setPhotoView('after');
+                onNotify('已生成上身预览，可点击「滑屏对比」查看变化');
               }}
             >
               <Sparkles size={14} />
-              {seedreamBackendReady ? '前往 Seedream 云端生成' : '查看示例上身效果（零计费）'}
+              生成上身效果
             </button>
             <button
               type="button"
               className="m2-btn secondary"
-              onClick={() => setMode('compare')}
+              onClick={() => handleSaveCurrentToCompare(true)}
             >
-              加入多套对比
+              加入对比
             </button>
           </div>
+
+          <p className="live-tryon-footnote">
+            视觉试穿仅用于搭配风格参考，合身度可点右上角「查尺码」确认。
+          </p>
         </div>
       )}
 
-      {/* MODE 2: Realtime Try-On (iKawn Mirror with Safe Preview Default & Virtual Cart) */}
+      {/* MODE 2: Streamlined Realtime Garment Switcher */}
       {mode === 'realtime' && (
-        <div>
+        <div className="m2-fit-panel">
           <div className="m2-fitting-stage">
             {mirrorStatus === 'live' ? (
               <video ref={videoRef} autoPlay playsInline muted />
             ) : (
-              <img src={personImage} alt="iKawn Mirror 安全预览舞台" />
+              <img className="m2-fit-stage-img" src={personImage} alt="试穿预览" />
             )}
-            <div
-              style={{
-                position: 'absolute',
-                left: 12,
-                top: 12,
-                right: 12,
-                display: 'flex',
-                justifyContent: 'space-between',
-                gap: 6,
-              }}
-            >
-              <span className={`m2-badge ${mirrorStatus === 'live' ? 'wine' : 'sage'}`}>
+
+            <div className="m2-fit-stage-topbar">
+              <button
+                type="button"
+                className={`m2-fit-cam-pill${mirrorStatus === 'live' ? ' live' : ''}`}
+                disabled={mirrorStatus === 'connecting'}
+                onClick={() => void handleToggleCamera()}
+              >
+                {mirrorStatus === 'live' ? <Power size={12} /> : <Video size={12} />}
                 {mirrorStatus === 'live'
-                  ? 'iKawn Mirror · 实时推理中'
-                  : 'iKawn Mirror · 安全预览（零额度消耗）'}
-              </span>
-              {mirrorStatus === 'live' && (
-                <button
-                  type="button"
-                  className="m2-btn sm primary"
-                  onClick={() => void handleToggleLiveIkawn()}
-                >
-                  <Power size={12} />
-                  结束释放
-                </button>
-              )}
+                  ? '关闭摄像头'
+                  : mirrorStatus === 'connecting'
+                    ? '连接中…'
+                    : '开启摄像头'}
+              </button>
+
+              <button
+                type="button"
+                className="m2-fit-cam-pill"
+                onClick={() => handleSaveCurrentToCompare(false)}
+              >
+                <Plus size={12} />
+                存为对比
+              </button>
             </div>
 
             {activeMirrorItem && (
               <div className="m2-fitting-garment-pip">
-                <GarmentThumb src={activeMirrorItem.imageUrl} alt={activeMirrorItem.name} />
+                <GarmentThumb src={activeMirrorItem.imageUrl} alt={activeMirrorItem.name} cover />
                 <small>{activeMirrorItem.name}</small>
-                <span style={{ fontSize: 9, color: 'var(--m2-wine)', fontWeight: 600 }}>
-                  {activeMirrorItem.source === 'owned' ? '衣橱已有' : formatFenYuan(activeMirrorItem.priceFen)}
-                </span>
               </div>
             )}
           </div>
 
-          <div className="m2-alert-bar sage" style={{ marginTop: 0 }}>
-            <Video size={14} style={{ flexShrink: 0, marginTop: 1 }} />
-            <span>{mirrorNotice}</span>
-          </div>
-
-          {/* Continuous Garment Switcher across Slots */}
-          <div className="m2-section-bar" style={{ marginTop: 10 }}>
-            <h2 style={{ fontSize: 14 }}>连续换装槽位（live.set 切换）</h2>
-            <span style={{ fontSize: 11, color: 'var(--m2-muted)' }}>衣橱 + 淘宝 + Lumi</span>
-          </div>
-          <div className="m2-rail" aria-label="换装品类槽位">
+          {/* Clean Category Filter + Horizontal Garment Strip */}
+          <div className="m2-fit-slot-row" role="tablist" aria-label="按品类换装">
             {MIRROR_SLOTS.map((s) => (
               <button
                 key={s.id}
                 type="button"
-                className={`m2-pill${mirrorSlot === s.id ? ' active' : ''}`}
+                role="tab"
+                aria-selected={mirrorSlot === s.id}
+                className={mirrorSlot === s.id ? 'active' : ''}
                 onClick={() => setMirrorSlot(s.id)}
               >
                 {s.label}
@@ -670,62 +821,33 @@ export function FittingRoomOverlay({
             ))}
           </div>
 
-          <div className="m2-mixed-strip" aria-label="可切换服装列表" style={{ marginBottom: 10 }}>
+          <div className="m2-fit-garment-rail" aria-label="点击切换试穿单品">
             {slotItems.map((item) => {
               const isSelected = activeMirrorItem?.id === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
+                  className={`m2-fit-garment-card${isSelected ? ' active' : ''}`}
                   onClick={() => void handleSelectMirrorGarment(item)}
-                  style={{
-                    flex: 'none',
-                    width: 96,
-                    padding: 6,
-                    borderRadius: 13,
-                    border: `1.5px solid ${isSelected ? 'var(--m2-wine)' : 'var(--m2-line)'}`,
-                    background: isSelected ? 'var(--m2-wine-soft)' : 'var(--m2-stone)',
-                    textAlign: 'left',
-                  }}
                 >
-                  <div style={{ height: 68 }}>
-                    <GarmentThumb src={item.imageUrl} alt={item.name} />
+                  <div className="m2-fit-garment-thumb">
+                    <GarmentThumb src={item.imageUrl} alt={item.name} cover />
                   </div>
-                  <strong
-                    style={{
-                      display: 'block',
-                      fontSize: 10,
-                      marginTop: 5,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    {item.name}
-                  </strong>
-                  <span style={{ fontSize: 9, color: item.source === 'owned' ? 'var(--m2-sage)' : 'var(--m2-wine)', fontWeight: 600 }}>
-                    {item.source === 'owned' ? '已有 · ¥0' : `${formatFenYuan(item.priceFen)} 淘宝`}
-                  </span>
+                  <strong>{item.name}</strong>
+                  <span>{item.source === 'owned' ? '衣橱' : '推荐'}</span>
                 </button>
               );
             })}
           </div>
 
-          {/* Voice / Text Prompt Adjustment */}
-          <div className="m2-card paper" style={{ padding: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 7 }}>
-              <strong style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
-                <Mic size={13} style={{ color: 'var(--m2-wine)' }} />
-                实时语音 / 口令微调
-              </strong>
-              {lastMirrorPrompt && <span className="m2-badge wine">已应用</span>}
-            </div>
-            <div className="m2-rail" style={{ paddingBottom: 6 }}>
+          {/* Lightweight 1-Line Prompt Adjust Bar */}
+          <div className="m2-fit-adjust-box">
+            <div className="m2-fit-quick-chips">
               {QUICK_MIRROR_PROMPTS.map((q) => (
                 <button
                   key={q}
                   type="button"
-                  className="m2-chip-toggle"
                   onClick={() => void handleApplyMirrorPrompt(q)}
                 >
                   {q}
@@ -733,234 +855,209 @@ export function FittingRoomOverlay({
               ))}
             </div>
             <form
-              style={{ display: 'flex', gap: 7, marginTop: 6 }}
+              className="m2-fit-adjust-form"
               onSubmit={(e) => {
                 e.preventDefault();
                 void handleApplyMirrorPrompt(mirrorPrompt);
               }}
             >
               <input
-                className="m2-input"
-                aria-label="输入试衣镜微调指令"
-                placeholder="例如：太正式了换件休闲的…"
+                aria-label="输入试穿微调想法"
+                placeholder="说一句想怎么调，比如：换件宽松外套…"
                 value={mirrorPrompt}
                 onChange={(e) => setMirrorPrompt(e.target.value)}
               />
-              <button type="submit" className="m2-btn primary">
-                调整
+              <button type="submit" aria-label="应用微调" disabled={!mirrorPrompt.trim()}>
+                <Send size={14} />
               </button>
             </form>
-            {!!switchHistory.length && (
-              <p className="m2-subtitle" style={{ marginTop: 7, fontSize: 10 }}>
-                本次连续试穿轨迹：{switchHistory.join(' → ')}
-              </p>
-            )}
           </div>
-
-          {/* Pre-Purchase Virtual Shopping Cart */}
-          <section className="m2-card featured" aria-label="购物前虚拟购物车">
-            <div className="m2-card-head" style={{ marginBottom: 8 }}>
-              <div>
-                <span className="m2-eyebrow">VIRTUAL CART · 购物前虚拟购物车</span>
-                <h3 style={{ fontSize: 14 }}>多件候选连试 &amp; 购买优先级建议</h3>
-              </div>
-              <span className="m2-badge wine m2-tabular">
-                <ShoppingBag size={11} />
-                已勾选 {selectedCartItems.length}/{virtualCart.length}
-              </span>
-            </div>
-
-            <div style={{ display: 'grid', gap: 7 }}>
-              {virtualCart.map((cartItem) => (
-                <div
-                  key={cartItem.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 9,
-                    padding: 8,
-                    borderRadius: 12,
-                    background: 'var(--m2-paper)',
-                    border: '1px solid var(--m2-line)',
-                  }}
-                >
-                  <button
-                    type="button"
-                    aria-label={`勾选对比 ${cartItem.name}`}
-                    className={`m2-milestone-dot${cartItem.selectedForCompare ? ' done' : ''}`}
-                    style={{ marginTop: 0 }}
-                    onClick={() => onToggleCartCompare(cartItem.id)}
-                  >
-                    <Check size={11} />
-                  </button>
-                  <div style={{ width: 40, height: 40, flexShrink: 0 }}>
-                    <GarmentThumb src={cartItem.imageUrl} alt={cartItem.name} />
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <strong style={{ display: 'block', fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {cartItem.name}
-                    </strong>
-                    <small style={{ fontSize: 10, color: 'var(--m2-muted)' }}>
-                      {cartItem.source === 'owned'
-                        ? '已有参照单品 · ¥0'
-                        : `${formatFenYuan(cartItem.priceFen)} · +${cartItem.wardrobeGainCount || 6} 套新穿搭`}
-                    </small>
-                  </div>
-                  <button
-                    type="button"
-                    className="m2-btn sm secondary"
-                    onClick={() => {
-                      const rawId = cartItem.id.replace(/^cart-(?:owned-)?/, '');
-                      const matched =
-                        allSwitchableItems.find((item) => item.id === rawId) ||
-                        allSwitchableItems.find((item) => item.name.includes(cartItem.name.slice(0, 4)));
-                      const nextItem = matched || {
-                        id: cartItem.id,
-                        name: cartItem.name,
-                        slot: cartItem.slot,
-                        source: cartItem.source,
-                        imageUrl: cartItem.imageUrl,
-                        priceFen: cartItem.priceFen,
-                      };
-                      setMirrorSlot(nextItem.slot);
-                      void handleSelectMirrorGarment(nextItem);
-                    }}
-                  >
-                    试穿
-                  </button>
-                </div>
-              ))}
-            </div>
-
-            {topCartPick && (
-              <p className="m2-subtitle" style={{ marginTop: 9, color: 'var(--m2-ink-soft)' }}>
-                <strong>Lumi 优先级点评：</strong>
-                优先考虑「{topCartPick.name}」（{formatFenYuan(topCartPick.priceFen)}，衣橱增益 +{topCartPick.wardrobeGainCount} 套），性价比与实穿复用率最高。
-              </p>
-            )}
-
-            <div className="m2-btn-row stretch">
-              <button
-                type="button"
-                className="m2-btn sm primary"
-                onClick={() => setMode('compare')}
-              >
-                对比已选 {selectedCartItems.length} 件
-              </button>
-              <button
-                type="button"
-                className="m2-btn sm ghost"
-                onClick={() => {
-                  onClose();
-                  onAskLumi(
-                    `帮我比较虚拟购物车里的 ${selectedCartItems.map((i) => i.name).join('、')}，按预算和衣橱增益给出购买顺序建议。`,
-                  );
-                }}
-              >
-                让 Lumi 排优先级
-              </button>
-            </div>
-          </section>
-
-          {/* Guarded Live iKawn Quota Opt-In (Strictly OFF by default) */}
-          <section className="m2-card paper" aria-label="iKawn 真实推理额度保护开关">
-            <strong style={{ fontSize: 12, display: 'block', marginBottom: 6 }}>
-              高级选项 · 真实 iKawn Mirror 推理开关（默认关闭）
-            </strong>
-            <label style={{ display: 'flex', gap: 8, fontSize: 11, color: 'var(--m2-ink-soft)', marginBottom: 7 }}>
-              <input
-                type="checkbox"
-                checked={liveQuotaOptIn}
-                onChange={(e) => setLiveQuotaOptIn(e.target.checked)}
-                style={{ marginTop: 2, accentColor: 'var(--m2-wine)' }}
-              />
-              <span>开启真实 iKawn 实时推理（消耗额度）</span>
-            </label>
-            <label style={{ display: 'flex', gap: 8, fontSize: 11, color: 'var(--m2-ink-soft)', marginBottom: 10 }}>
-              <input
-                type="checkbox"
-                checked={cameraConsent}
-                onChange={(e) => setCameraConsent(e.target.checked)}
-                style={{ marginTop: 2, accentColor: 'var(--m2-wine)' }}
-              />
-              <span>授权使用本机前置摄像头（关闭窗口或切页时自动断开并释放）</span>
-            </label>
-            <button
-              type="button"
-              className="m2-btn full secondary"
-              disabled={!liveQuotaOptIn || !cameraConsent || mirrorStatus === 'connecting'}
-              onClick={() => void handleToggleLiveIkawn()}
-            >
-              <Video size={14} />
-              {mirrorStatus === 'live'
-                ? '停止实时推理并释放摄像头'
-                : ikawnBackendReady
-                  ? '连接真实 iKawn Mirror 试衣镜'
-                  : '检查实时试衣服务（后端未开启时保持安全预览）'}
-            </button>
-          </section>
         </div>
       )}
 
-      {/* MODE 3: Multi-Look Comparison & History */}
-      {mode === 'compare' && (
-        <div>
-          <p className="m2-subtitle" style={{ marginTop: 0, marginBottom: 12 }}>
-            并排对比纯衣橱组合与淘宝候选单品的上身氛围、价格与衣橱增益，避免冲动下单。
-          </p>
-          <div className="m2-fitting-compare-grid">
-            {compareSnapshots.map((snap) => (
-              <article className="m2-compare-slot" key={snap.id}>
-                <div style={{ position: 'relative' }}>
-                  <img src={snap.image} alt={snap.title} />
-                  <span
-                    className="m2-badge ink"
-                    style={{ position: 'absolute', left: 8, top: 8 }}
-                  >
-                    {snap.badge}
-                  </span>
-                </div>
-                <div style={{ padding: 10 }}>
-                  <strong style={{ display: 'block', fontSize: 12, lineHeight: 1.4 }}>{snap.title}</strong>
-                  <span className="m2-badge wine" style={{ marginTop: 6 }}>{snap.gain}</span>
-                  <div className="m2-btn-row" style={{ marginTop: 8 }}>
-                    {snap.product && (
-                      <button
-                        type="button"
-                        className="m2-btn sm secondary"
-                        style={{ flex: 1 }}
-                        onClick={() => onOpenSizeConsultant(snap.product)}
-                      >
-                        尺码
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="m2-btn sm primary"
-                      style={{ flex: 1 }}
-                      onClick={() => {
-                        if (snap.product) onAddProductToCart(snap.product);
-                        setMode('realtime');
-                        if (snap.product) setActiveMirrorItemId(snap.product.id);
-                      }}
-                    >
-                      连试
-                    </button>
-                  </div>
-                </div>
-              </article>
-            ))}
+      {/* MODE 3: Interactive A/B Visual Comparison (Side-by-Side + Split Slider) */}
+      {mode === 'compare' && lookA && lookB && (
+        <div className="m2-fit-panel">
+          {/* Layout Switcher: Side-by-Side vs Split Curtain */}
+          <div className="m2-cmp-toolbar">
+            <div className="live-seg-group" role="tablist" aria-label="对比方式">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={compareLayout === 'side'}
+                className={compareLayout === 'side' ? 'active' : ''}
+                onClick={() => setCompareLayout('side')}
+              >
+                左右并排
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={compareLayout === 'split'}
+                className={compareLayout === 'split' ? 'active' : ''}
+                onClick={() => setCompareLayout('split')}
+              >
+                滑屏叠图
+              </button>
+            </div>
+            <span className="m2-cmp-hint">点下方缩略图可替换 {activeCompareTarget}</span>
           </div>
-          <div className="m2-btn-row" style={{ marginTop: 14 }}>
+
+          {compareLayout === 'side' ? (
+            <div className="m2-cmp-ab-grid">
+              {(
+                [
+                  ['A', lookA],
+                  ['B', lookB],
+                ] as const
+              ).map(([slot, look]) => {
+                const isPreferred = preferredSlot === slot;
+                return (
+                  <button
+                    key={slot}
+                    type="button"
+                    className={`m2-cmp-ab-card${isPreferred ? ' is-preferred' : ''}`}
+                    onClick={() => {
+                      setPreferredSlot(slot);
+                      setActiveCompareTarget(slot);
+                    }}
+                  >
+                    <div className="m2-cmp-ab-photo">
+                      <img key={look.id} src={look.image} alt={look.title} referrerPolicy="no-referrer" />
+                      <span className={`m2-cmp-slot-badge${isPreferred ? ' active' : ''}`}>
+                        {isPreferred ? <Check size={10} /> : null}
+                        方案 {slot}
+                      </span>
+                    </div>
+                    <div className="m2-cmp-ab-meta">
+                      <strong>{look.title}</strong>
+                      <span>{look.cue}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="m2-fitting-stage" style={{ aspectRatio: 0.78 }}>
+              <div className="live-split-compare" aria-label="左右拖动对比方案 A 与方案 B">
+                <img key={lookB.id} className="m2-fit-stage-img" src={lookB.image} alt={lookB.title} referrerPolicy="no-referrer" />
+                <div
+                  className="live-split-before-wrap"
+                  style={{ clipPath: `inset(0 ${100 - compareSplitPct}% 0 0)` }}
+                >
+                  <img key={lookA.id} className="m2-fit-stage-img" src={lookA.image} alt={lookA.title} referrerPolicy="no-referrer" />
+                </div>
+                <div
+                  className="live-split-divider"
+                  style={{ left: `${compareSplitPct}%` }}
+                  aria-hidden="true"
+                >
+                  <span className="live-split-knob">⇄</span>
+                </div>
+                <span className="live-split-tag left">A · {lookA.title.slice(0, 8)}</span>
+                <span className="live-split-tag right">B · {lookB.title.slice(0, 8)}</span>
+                <input
+                  type="range"
+                  min={8}
+                  max={92}
+                  value={compareSplitPct}
+                  aria-label="左右拖动对比两套造型"
+                  className="live-split-range"
+                  onChange={(e) => setCompareSplitPct(Number(e.target.value))}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Candidate Picker Strip to swap A or B */}
+          <div className="m2-cmp-picker-head">
+            <span>选择要替换的对比位</span>
+            <div className="m2-cmp-target-pills">
+              <button
+                type="button"
+                className={activeCompareTarget === 'A' ? 'active' : ''}
+                onClick={() => setActiveCompareTarget('A')}
+              >
+                替换 A
+              </button>
+              <button
+                type="button"
+                className={activeCompareTarget === 'B' ? 'active' : ''}
+                onClick={() => setActiveCompareTarget('B')}
+              >
+                替换 B
+              </button>
+            </div>
+          </div>
+
+          <div className="m2-fit-garment-rail" aria-label="选择对比方案">
+            {compareSnapshots.map((snap) => {
+              const isA = snap.id === lookA.id;
+              const isB = snap.id === lookB.id;
+              return (
+                <button
+                  key={snap.id}
+                  type="button"
+                  className={`m2-fit-garment-card${isA || isB ? ' active' : ''}`}
+                  onClick={() => {
+                    if (activeCompareTarget === 'A') {
+                      if (snap.id !== lookB.id) setSlotAId(snap.id);
+                    } else {
+                      if (snap.id !== lookA.id) setSlotBId(snap.id);
+                    }
+                  }}
+                >
+                  <div className="m2-fit-garment-thumb" style={{ position: 'relative' }}>
+                    <img
+                      key={snap.id}
+                      src={snap.image}
+                      alt={snap.title}
+                      referrerPolicy="no-referrer"
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'cover',
+                        objectPosition: 'center top',
+                        borderRadius: 9,
+                      }}
+                    />
+                    {(isA || isB) && (
+                      <span className="m2-cmp-mini-tag">{isA ? 'A' : 'B'}</span>
+                    )}
+                  </div>
+                  <strong>{snap.title}</strong>
+                  <span>{snap.cue}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="m2-btn-row stretch">
             <button
               type="button"
-              className="m2-btn full wine"
+              className="m2-btn wine"
               onClick={() => {
-                onClose();
-                onAskLumi('请帮我对比「深棕短款皮夹克 ¥469」和「蓝白细条纹衬衫 ¥169」，告诉我先买哪一件对衣橱提升最大。');
+                if (chosenLook.product) {
+                  setActiveMirrorItemId(chosenLook.product.id);
+                }
+                setMode('realtime');
+                onNotify(`已切回试穿「${chosenLook.title}」`);
               }}
             >
-              让 Lumi 输出横向选购结论
+              <Sparkles size={14} />
+              去试穿方案 {preferredSlot}
+            </button>
+            <button
+              type="button"
+              className="m2-btn secondary"
+              onClick={() => {
+                onClose();
+                onAskLumi(
+                  `请帮我对比「${lookA.title}」和「${lookB.title}」，结合我的衣橱告诉我哪一套更适合日常实穿？`,
+                );
+              }}
+            >
+              让 Lumi 帮我选
             </button>
           </div>
         </div>

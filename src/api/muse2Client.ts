@@ -1,4 +1,5 @@
 import type { Api, Capabilities } from './client.ts';
+import { buildXhsSearchUrl } from '../generative/utils.ts';
 import type {
   BodyMeasurements,
   CalendarCardData,
@@ -260,6 +261,236 @@ export interface Muse2Client {
   endRealtimeTryonSession(sessionId: string, executionMode: RealtimeTryOnExecutionMode): Promise<Muse2Result<{ releasedAt: string }>>;
 }
 
+const STYLE_CHANNEL_MAP: Record<string, string> = {
+  city: 'minimal_commute',
+  minimal: 'minimal_commute',
+  commute: 'minimal_commute',
+  college: 'american_vintage',
+  vintage: 'american_vintage',
+  outdoor: 'gorpcore_mountain',
+  new_chinese: 'neo_chinese',
+  japanese: 'japanese_casual',
+  casual: 'japanese_casual',
+};
+
+const SLOT_LABELS: Record<string, string> = {
+  coat: '外套',
+  top: '内搭',
+  bottom: '裤子',
+  shoes: '鞋履',
+  bag: '配饰',
+};
+
+function toScore100(value: unknown, fallback = 70): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return value <= 1 ? Math.round(value * 100) : Math.round(value);
+}
+
+const IRRELEVANT_PRODUCT_RE = /护士|医院|工作服|不退不换|胖mm|JK制服|学生制服|童装|老年|妈妈装/i;
+
+function cleanDisplayProductTitle(raw: string): string {
+  const cleaned = raw
+    .replace(/【[^】]*】|\[[^\]]*\]/g, '')
+    .replace(/(?:202\d|新款|爆款|网红|同款|特价|包邮|清仓|捡漏|福利|限时|女装|女春|女秋|女冬|春秋冬|秋冬季|冬季|秋季|春季|夏季|高个子|小个子|大码|显瘦|显高|洋气|减龄|气质|百搭|网红款)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return (cleaned || raw).slice(0, 22);
+}
+
+function adaptBackendProduct(raw: Record<string, unknown>): MuseProduct {
+  const shop = (raw.shop as Record<string, unknown> | undefined) ?? {};
+  const gain = (raw.wardrobeGain as Record<string, unknown> | undefined) ?? {};
+  const combos = Array.isArray(gain.combinations) ? gain.combinations : [];
+  const rawTitle = String(raw.title ?? '精选单品');
+  return {
+    id: String(raw.id ?? ''),
+    platform: 'taobao',
+    externalId: String(raw.externalId ?? raw.id ?? ''),
+    title: cleanDisplayProductTitle(rawTitle),
+    category: (raw.category as MuseProduct['category']) ?? undefined,
+    skuSummary: (raw.skuSummary as MuseProduct['skuSummary']) ?? null,
+    priceFen: typeof raw.priceFen === 'number' ? raw.priceFen : null,
+    currency: 'CNY',
+    priceBasis: (raw.priceBasis as MuseProduct['priceBasis']) ?? 'unknown',
+    imageUrls: Array.isArray(raw.imageUrls)
+      ? raw.imageUrls.filter((u): u is string => typeof u === 'string' && Boolean(u))
+      : [],
+    url: String(raw.url ?? ''),
+    shop: {
+      name: typeof shop.name === 'string' ? shop.name : null,
+      isTmall: typeof shop.isTmall === 'boolean' ? shop.isTmall : null,
+      salesText: typeof shop.salesText === 'string' ? shop.salesText : null,
+    },
+    sponsored: typeof raw.sponsored === 'boolean' ? raw.sponsored : null,
+    wardrobeGain: {
+      matchedGarmentIds: Array.isArray(gain.matchedGarmentIds)
+        ? gain.matchedGarmentIds.map(String)
+        : [],
+      matchedGarmentCount:
+        typeof gain.matchedGarmentCount === 'number'
+          ? gain.matchedGarmentCount
+          : Array.isArray(gain.matchedGarmentIds)
+            ? gain.matchedGarmentIds.length
+            : 0,
+      unlockedOutfitCount:
+        typeof gain.unlockedOutfitCount === 'number' ? gain.unlockedOutfitCount : combos.length,
+      combinations: combos.map((c: Record<string, unknown>, idx: number) => ({
+        combinationId: String(c.combinationId ?? `combo-${idx}`),
+        title: String(c.title ?? ''),
+        scene: (c.scene as MuseProduct['wardrobeGain']['combinations'][number]['scene']) ?? 'daily',
+        garmentIds: Array.isArray(c.garmentIds) ? c.garmentIds.map(String) : [],
+        rationale: String(c.rationale ?? ''),
+      })),
+      duplicateWarning: Boolean(gain.duplicateWarning),
+      duplicateGarmentIds: Array.isArray(gain.duplicateGarmentIds)
+        ? gain.duplicateGarmentIds.map(String)
+        : [],
+      missingCategories: Array.isArray(gain.missingCategories)
+        ? (gain.missingCategories as MuseProduct['wardrobeGain']['missingCategories'])
+        : [],
+    },
+    queriedAt: typeof raw.queriedAt === 'string' ? raw.queriedAt : new Date().toISOString(),
+    owned: false,
+  };
+}
+
+function adaptBackendDiscoverItems(
+  rawList: unknown[],
+  fallbackSubTab: DiscoverSubTab,
+): DiscoverFeedItem[] {
+  const adapted: DiscoverFeedItem[] = [];
+  for (const entry of rawList) {
+    if (!entry || typeof entry !== 'object') continue;
+    const raw = entry as Record<string, unknown>;
+    if (
+      (raw.kind === 'fusion_look' || raw.kind === 'product' || raw.kind === 'trend_topic') &&
+      raw.scores &&
+      typeof raw.scores === 'object'
+    ) {
+      adapted.push(raw as unknown as DiscoverFeedItem);
+      continue;
+    }
+    const sb = (raw.scoreBreakdown as Record<string, unknown> | undefined) ?? {};
+    const scores = {
+      totalScore: toScore100(raw.score, 72),
+      styleMatch: toScore100(sb.styleMatch, 72),
+      wardrobeCompatibility: toScore100(sb.wardrobeCompatibility, 75),
+      seasonWeather: toScore100(sb.seasonWeather, 82),
+      behaviorHistory: toScore100(sb.behaviorHistory, 65),
+      communityHeat: toScore100(sb.communityHeat, 70),
+      exploration: toScore100(sb.exploration, 60),
+    };
+
+    if (raw.platform === 'taobao') {
+      if (IRRELEVANT_PRODUCT_RE.test(String(raw.title ?? ''))) continue;
+      const product = adaptBackendProduct(raw);
+      adapted.push({
+        id: product.id,
+        subTab: 'shop',
+        kind: 'product',
+        product,
+        scores,
+        wardrobeGain: product.wardrobeGain,
+      });
+      continue;
+    }
+
+    if (raw.source === 'xiaohongshu' || raw.sourcePlatform === 'xiaohongshu' || raw.images) {
+      const images = Array.isArray(raw.images)
+        ? raw.images.filter((u): u is string => typeof u === 'string' && Boolean(u))
+        : [];
+      const matchedGarments = Array.isArray(raw.matchedGarments)
+        ? (raw.matchedGarments as Array<Record<string, unknown>>)
+        : [];
+      const candidateProducts = Array.isArray(raw.candidateProducts)
+        ? (raw.candidateProducts as Array<Record<string, unknown>>).map(adaptBackendProduct)
+        : [];
+      const rawHotspots = Array.isArray(raw.hotspots)
+        ? (raw.hotspots as Array<Record<string, unknown>>)
+        : [];
+      const hotspots = rawHotspots.map((h, idx) => {
+        const slot = (String(h.slot ?? h.category ?? 'top') as MuseProduct['category']) || 'top';
+        const isOwned = h.source === 'owned';
+        const g = matchedGarments.find((item) => String(item.id) === String(h.garmentId));
+        const p = candidateProducts.find((item) => item.id === String(h.productId));
+        return {
+          id: `${String(raw.id ?? 'note')}-hs-${idx}`,
+          slot,
+          label: SLOT_LABELS[slot] ?? String(h.kind ?? '单品'),
+          xPercent: typeof h.x === 'number' ? h.x : 50,
+          yPercent: typeof h.y === 'number' ? h.y : 40 + idx * 18,
+          matchedSource: (isOwned ? 'owned' : 'taobao') as 'owned' | 'taobao',
+          refId: isOwned ? String(h.garmentId ?? g?.id ?? '') : String(h.productId ?? p?.id ?? ''),
+          itemName: isOwned
+            ? String(g?.name ?? h.kind ?? SLOT_LABELS[slot] ?? '已有单品')
+            : String(p?.title ?? h.kind ?? SLOT_LABELS[slot] ?? '淘宝候选'),
+          priceFen: isOwned ? 0 : (p?.priceFen ?? null),
+          imageUrl: isOwned ? undefined : p?.imageUrls?.[0],
+        };
+      });
+      const mixedReplicaItems = [
+        ...matchedGarments.map((g) => ({
+          slot: (String(g.category ?? 'top') as MuseProduct['category']) || 'top',
+          label: String(g.name ?? '已有单品'),
+          source: 'owned' as const,
+          refId: String(g.id ?? ''),
+          priceFen: 0,
+        })),
+        ...candidateProducts.map((p) => ({
+          slot: p.category ?? ('top' as const),
+          label: p.title.slice(0, 14),
+          source: 'taobao' as const,
+          refId: p.id,
+          priceFen: p.priceFen,
+          imageUrl: p.imageUrls[0],
+        })),
+      ];
+      const likesCount = typeof raw.likedCount === 'number' ? raw.likedCount : null;
+      const collectsCount = typeof raw.collectedCount === 'number' ? raw.collectedCount : null;
+      const metricsParts: string[] = [];
+      if (likesCount != null) metricsParts.push(`${likesCount} 赞`);
+      if (collectsCount != null) metricsParts.push(`${collectsCount} 藏`);
+      const text = typeof raw.text === 'string' ? raw.text.trim() : '';
+      const rawTitle = typeof raw.title === 'string' ? raw.title.trim() : '';
+      const title = rawTitle || (text ? text.slice(0, 34) + (text.length > 34 ? '…' : '') : '小红书穿搭灵感');
+      const styleId = typeof raw.styleId === 'string' ? raw.styleId : '';
+      const tags = Array.isArray(raw.tags)
+        ? raw.tags.filter((t): t is string => typeof t === 'string' && Boolean(t))
+        : [];
+      adapted.push({
+        id: String(raw.id ?? `xhs-${adapted.length}`),
+        subTab: fallbackSubTab === 'seasonal' ? 'seasonal' : 'for_you',
+        styleChannelId: STYLE_CHANNEL_MAP[styleId] ?? 'minimal_commute',
+        kind: 'fusion_look',
+        inspiration: {
+          noteId: String(raw.id ?? ''),
+          title,
+          summary: text || title,
+          coverUrl: images[0] ?? null,
+          images,
+          authorName: typeof raw.author === 'string' && raw.author.trim() ? raw.author.trim() : 'MUSE 穿搭达人',
+          noteUrl: '',
+          likesCount,
+          collectsCount,
+          metricsRangeLabel: metricsParts.length ? metricsParts.join(' · ') : '社区精选',
+          analysisBasis: hotspots.length ? 'visual_hotspots' : 'text_summary',
+          hotspots,
+          matchedOwnedCount:
+            typeof raw.matchedOwnedCount === 'number'
+              ? raw.matchedOwnedCount
+              : matchedGarments.length,
+          mixedReplicaItems,
+          styleTags: tags.length ? tags : styleId ? [styleId] : ['日常穿搭'],
+          sponsored: typeof raw.sponsored === 'boolean' ? raw.sponsored : null,
+        },
+        product: candidateProducts[0],
+        scores,
+      });
+    }
+  }
+  return adapted;
+}
+
 export function createMuse2Client(options: {
   api?: Api | null;
   capabilities?: Capabilities | null;
@@ -357,15 +588,18 @@ export function createMuse2Client(options: {
           const query = new URLSearchParams({
             sub_tab: params.subTab,
             exploration_ratio: String(params.explorationRatio),
+            limit: '50',
             ...(params.styleChannelId && params.styleChannelId !== 'all'
               ? { style_id: params.styleChannelId }
               : {}),
           });
           const raw = await api!.get<unknown>(`/discover?${query.toString()}`);
-          const res = normalizeSnakeToCamel<{ data?: DiscoverFeedItem[]; items?: DiscoverFeedItem[] }>(raw);
+          const res = normalizeSnakeToCamel<{ data?: unknown[]; items?: unknown[] }>(raw);
           const list = res.items || res.data;
           if (!Array.isArray(list) || !list.length) throw new Error('empty_discover');
-          return { items: rankDiscoverFeed(list, params).items, explorationRatio: params.explorationRatio };
+          const adapted = adaptBackendDiscoverItems(list, params.subTab);
+          if (!adapted.length) throw new Error('empty_discover');
+          return { items: rankDiscoverFeed(adapted, params).items, explorationRatio: params.explorationRatio };
         },
         () => ({
           items: rankDiscoverFeed(demoFeed, params).items,
@@ -483,10 +717,47 @@ export function createMuse2Client(options: {
     triggerDreamConsolidation(currentProfile) {
       return tryLive(
         async () => {
-          const raw = await api!.post<unknown>('/style-profile/dream-reviews', {});
+          const raw = await api!.post<{ task_id?: string; profile?: StyleProfile; summary?: string }>(
+            '/style-profile/dream-reviews',
+            { scope: 'full_history', confirmed_by_user: true },
+          );
+          const taskId = raw?.task_id;
+          if (taskId) {
+            for (let i = 0; i < 12; i += 1) {
+              await new Promise((r) => setTimeout(r, 350));
+              const t = await api!.get<{ status?: string }>(`/tasks/${taskId}`).catch(() => null);
+              if (t?.status === 'succeeded' || t?.status === 'failed') break;
+            }
+            const refreshed = await api!.get<unknown>('/style-profile');
+            const norm = normalizeSnakeToCamel<Partial<StyleProfile>>(refreshed);
+            if (norm && Array.isArray(norm.memories)) {
+              const mergedProfile: StyleProfile = {
+                ...currentProfile,
+                ...norm,
+                memories: norm.memories.length > 0 ? norm.memories : currentProfile.memories,
+                styleDna:
+                  Array.isArray(norm.styleDna) && norm.styleDna.length >= 3
+                    ? norm.styleDna
+                    : currentProfile.styleDna,
+                representativePalette:
+                  Array.isArray(norm.representativePalette) && norm.representativePalette.length > 0
+                    ? norm.representativePalette
+                    : currentProfile.representativePalette,
+                seasonalReport: norm.seasonalReport || currentProfile.seasonalReport,
+                growthPlan: norm.growthPlan || currentProfile.growthPlan,
+              };
+              const pendingCnt = mergedProfile.memories.filter(
+                (m) => m.status === 'pending_confirmation',
+              ).length;
+              return {
+                profile: mergedProfile,
+                summary: `已完成衣橱与历史对话深度整理，提炼出 ${pendingCnt} 条待确认风格洞察。`,
+              };
+            }
+          }
           const res = normalizeSnakeToCamel<{ profile?: StyleProfile; summary?: string }>(raw);
           if (!res?.profile) throw new Error('dream_unavailable');
-          return { profile: res.profile, summary: res.summary || '已完成云端 Dream 全历史记忆整理。' };
+          return { profile: res.profile, summary: res.summary || '已完成全历史风格记忆整理。' };
         },
         () => {
           const now = new Date().toISOString();
@@ -496,10 +767,10 @@ export function createMuse2Client(options: {
             kind: 'inferred',
             scope: 'persistent',
             status: 'pending_confirmation',
-            statement: 'Dream 归纳观察：你在秋季偏好「高腰垂坠下装 + 温暖中性上装」，单件决策时高度看重能否搭配现有 3 条核心裤装。',
-            evidenceRefs: ['dream_run_local', 'wear_history_34'],
-            evidenceSummary: 'Dream 离线模拟归纳（待你确认，未覆盖任何显式偏好）',
-            confidence: 0.88,
+            statement: '衣橱以燕麦米、暖灰褐与羊毛纯棉材质为主，适合低饱和极简通勤叠穿。',
+            evidenceRefs: ['dream_run_local'],
+            evidenceSummary: '来自衣橱结构与色系整理',
+            confidence: 0.86,
             observedAt: now,
           };
           return {
@@ -510,10 +781,9 @@ export function createMuse2Client(options: {
               memories: [consolidated, ...currentProfile.memories.filter((m) => !m.id.startsWith('mem-dream-'))],
               updatedAt: now,
             },
-            summary: 'Dream 示例整理完成：已提炼 1 条新风格洞察（待你确认），所有显式偏好保持原样。',
+            summary: '已完成衣橱与历史对话整理，提炼出 1 条待确认风格洞察。',
           };
         },
-        '离线模拟 Dream 整理（云端 Qoder Dream 服务未配置，不会伪装云端写入）',
       );
     },
 

@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 export interface MuseSheetProps {
@@ -31,7 +32,7 @@ export function MuseSheet({
 
   if (!open) return null;
 
-  return (
+  const content = (
     <div
       className="m2-overlay-layer m2-overlay"
       role="dialog"
@@ -64,4 +65,7 @@ export function MuseSheet({
       </div>
     </div>
   );
+
+  const portalTarget = typeof document !== 'undefined' ? document.querySelector('.phone') : null;
+  return portalTarget ? createPortal(content, portalTarget) : content;
 }

@@ -71,10 +71,11 @@ const museTasks = new Set([
   "long_term_delegation",
   "garment_extract",
 ]);
-function isMuseTool(call) {
+function isMuseTool(call, config) {
   return (
     MUSE2_TOOL_NAMES.has(call.name) &&
-    (!inspirationToolNames.has(call.name) ||
+    (Boolean(config?.justOneApiEnabled) ||
+      !inspirationToolNames.has(call.name) ||
       (call.name === "search_products" &&
         ["category", "min_price_fen", "max_price_fen"].some((k) =>
           Object.hasOwn(call.input ?? {}, k),
@@ -129,10 +130,22 @@ async function dreamReview(db, task, wardrobe) {
     owner,
   ]);
   const existingProfile = await styleFor(db, owner, task.id);
+  const recentConvRows = await all(
+    db,
+    `SELECT id, COALESCE(input->>'prompt', input->>'message') AS text, created_at
+     FROM tasks
+     WHERE owner_id=$1
+       AND kind IN ('ai_recommend','lumi_chat')
+       AND COALESCE(input->>'prompt', input->>'message') IS NOT NULL
+     ORDER BY created_at DESC
+     LIMIT 12`,
+    [owner],
+  ).catch(() => []);
   const profile = runDreamConsolidation({
     ownerId: owner,
     existingProfile,
     wardrobe,
+    conversations: recentConvRows,
     wearFeedback: await feedbackFor(db, owner),
   });
   const json = JSON.stringify;
@@ -1003,7 +1016,7 @@ export class Worker {
             const toolIds = turn
               .slice(turn.findLastIndex((e) => e.type === "user.message") + 1)
               .filter(
-                (e) => e.type === "agent.custom_tool_use" && isMuseTool(e),
+                (e) => e.type === "agent.custom_tool_use" && isMuseTool(e, this.config),
               )
               .map((e) => e.id);
             if (toolIds.length) {
@@ -1167,7 +1180,7 @@ export class Worker {
         try {
           if (current.cancel_requested_at)
             throw new AppError(409, "cancelled", "任务已取消");
-          if (inspirationToolNames.has(call.name) && !isMuseTool(call)) {
+          if (inspirationToolNames.has(call.name) && !isMuseTool(call, this.config)) {
             const prepared = await prepareInspirationTool(
               db,
               task,

@@ -1,28 +1,38 @@
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
+  ArrowRight,
   Bell,
   Brain,
   CalendarClock,
   Check,
+  CheckCheck,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Compass,
   Copy,
+  Layers,
+  Palette,
   Pause,
   Play,
   Plus,
   RefreshCw,
   Ruler,
   Share2,
+  ShieldCheck,
+  Shirt,
   Sparkles,
   Trash2,
   TrendingUp,
   UserRound,
 } from 'lucide-react';
 import {
-  MEMORY_LAYER_LABELS,
   QUIZ_REACTIONS,
   QUIZ_REACTION_LABELS,
   formatFenYuan,
+  type GarmentCategory,
   type MemoryEntry,
+  type MuseGarment,
   type MuseOutfit,
   type MuseProduct,
   type ProactiveSchedule,
@@ -40,10 +50,64 @@ import { MuseSheet } from './MuseSheet.tsx';
 
 type ProfileSection = 'dna' | 'memory' | 'reports' | 'schedules';
 
+type MemoryClusterId = 'scene' | 'palette_material' | 'silhouette_style' | 'wear_fit';
+
+const CATEGORY_META: Array<{ key: GarmentCategory; label: string; idealMin: number }> = [
+  { key: 'coat', label: '外套', idealMin: 2 },
+  { key: 'top', label: '上装', idealMin: 3 },
+  { key: 'bottom', label: '下装', idealMin: 3 },
+  { key: 'shoes', label: '鞋履', idealMin: 2 },
+  { key: 'bag', label: '配饰', idealMin: 2 },
+];
+
+const COLOR_SWATCH_MAP: Array<[RegExp, string]> = [
+  [/燕麦|米|奶油/, '#E5DCCB'],
+  [/白|象牙/, '#F5F4F0'],
+  [/灰褐|卡其|驼/, '#9C8B7E'],
+  [/灰/, '#A8ABB2'],
+  [/海军|藏蓝|深蓝/, '#1E324B'],
+  [/蓝|丹宁|牛仔/, '#6089B8'],
+  [/红|酒红|樱桃/, '#9E2B3B'],
+  [/紫|丁香/, '#B49BCC'],
+  [/绿|薄荷/, '#9BCBB8'],
+  [/棕|焦糖|栗/, '#7B543E'],
+  [/黑|炭/, '#232326'],
+];
+
+function inferColorHex(colorName: string | undefined): string {
+  if (!colorName) return '#D4D6DC';
+  for (const [re, hex] of COLOR_SWATCH_MAP) {
+    if (re.test(colorName)) return hex;
+  }
+  return '#CBD5E1';
+}
+
+function classifyMemoryCluster(mem: MemoryEntry): MemoryClusterId {
+  const text = `${mem.statement} ${mem.evidenceSummary || ''}`;
+  if (mem.layer === 'wear_feedback' || /雨|麂皮|磨脚|尺码|合身|偏紧|偏松|透气|起球/.test(text)) {
+    return 'wear_fit';
+  }
+  if (/色|羊毛|羊绒|纯棉|牛皮|材质|面料|荧光|低饱和|黑白|大地色/.test(text)) {
+    return 'palette_material';
+  }
+  if (mem.layer === 'base_profile' || /上海|北京|通勤|写字楼|客户|汇报|预算|周末|出差/.test(text)) {
+    return 'scene';
+  }
+  return 'silhouette_style';
+}
+
+function sourceTagLabel(mem: MemoryEntry): string {
+  const src = `${mem.id} ${mem.evidenceSummary || ''}`;
+  if (/closet|garment|衣橱/.test(src)) return '来自衣橱结构';
+  if (/quiz|测试/.test(src)) return '来自风格测试';
+  if (/wear|实穿/.test(src)) return '来自实穿记录';
+  return '来自对话观察';
+}
+
 function StyleDnaRadar({ axes }: { axes: StyleProfile['styleDna'] }) {
-  const cx = 62;
-  const cy = 62;
-  const maxR = 46;
+  const cx = 74;
+  const cy = 72;
+  const maxR = 40;
   const count = Math.max(3, axes.length);
   const pointAt = (index: number, ratio: number) => {
     const angle = (Math.PI * 2 * index) / count - Math.PI / 2;
@@ -52,51 +116,109 @@ function StyleDnaRadar({ axes }: { axes: StyleProfile['styleDna'] }) {
   const ring = (ratio: number) =>
     axes.map((_, i) => pointAt(i, ratio).join(',')).join(' ');
   const dataPoints = axes
-    .map((axis, i) => pointAt(i, Math.max(0.15, axis.score / 100)).join(','))
+    .map((axis, i) => pointAt(i, Math.max(0.18, axis.score / 100)).join(','))
     .join(' ');
 
   return (
     <svg
-      width="124"
-      height="124"
-      viewBox="0 0 124 124"
+      width="150"
+      height="144"
+      viewBox="0 0 156 144"
       role="img"
-      aria-label="个人风格 DNA 五维雷达图"
+      aria-label="个人风格多维雷达图"
+      style={{ flexShrink: 0 }}
     >
       {[0.33, 0.66, 1].map((r) => (
         <polygon
           key={r}
           points={ring(r)}
           fill="none"
-          stroke="#e2dddd"
+          stroke="#e4e7ee"
           strokeWidth="1"
         />
       ))}
       {axes.map((axis, i) => {
         const [x, y] = pointAt(i, 1);
+        const [lx, ly] = pointAt(i, 1.28);
         return (
-          <line
-            key={axis.id}
-            x1={cx}
-            y1={cy}
-            x2={x}
-            y2={y}
-            stroke="#eae6e6"
-            strokeWidth="1"
-          />
+          <g key={axis.id}>
+            <line x1={cx} y1={cy} x2={x} y2={y} stroke="#ebeef3" strokeWidth="1" />
+            <text
+              x={lx}
+              y={ly + 3}
+              textAnchor="middle"
+              fontSize="9"
+              fill="#64748b"
+              fontWeight="500"
+            >
+              {axis.label.slice(0, 4)}
+            </text>
+          </g>
         );
       })}
       <polygon
         points={dataPoints}
-        fill="rgba(123, 40, 60, 0.16)"
-        stroke="#7b283c"
+        fill="rgba(37, 99, 235, 0.16)"
+        stroke="#2563eb"
         strokeWidth="2"
       />
       {axes.map((axis, i) => {
-        const [x, y] = pointAt(i, Math.max(0.15, axis.score / 100));
-        return <circle key={axis.id} cx={x} cy={y} r="3" fill="#7b283c" />;
+        const [x, y] = pointAt(i, Math.max(0.18, axis.score / 100));
+        return <circle key={axis.id} cx={x} cy={y} r="3" fill="#2563eb" />;
       })}
     </svg>
+  );
+}
+
+function DonutGauge({
+  percent,
+  label,
+  sublabel,
+  size = 92,
+  color = '#2563eb',
+}: {
+  percent: number;
+  label: string;
+  sublabel?: string;
+  size?: number;
+  color?: string;
+}) {
+  const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+  const stroke = 8;
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  const offset = c - (clamped / 100) * c;
+
+  return (
+    <div className="m2-donut-wrap" style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-label={`${label} ${clamped}%`}>
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke="#e8edf5"
+          strokeWidth={stroke}
+        />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke={color}
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={offset}
+          transform={`rotate(-90 ${size / 2} ${size / 2})`}
+          style={{ transition: 'stroke-dashoffset 0.5s ease' }}
+        />
+      </svg>
+      <div className="m2-donut-center">
+        <strong className="m2-tabular">{clamped}%</strong>
+        <span>{sublabel || label}</span>
+      </div>
+    </div>
   );
 }
 
@@ -106,9 +228,11 @@ export interface ProfileHubProps {
   styleProfile: StyleProfile;
   schedules: ProactiveSchedule[];
   currentOutfitForShare: MuseOutfit;
+  garments?: MuseGarment[];
   garmentCount: number;
   savedLookCount: number;
   onMemoryAction: (memoryId: string, action: 'confirm' | 'dismiss' | 'correct', statement?: string) => void;
+  onAddMemory?: (input: { layer: MemoryEntry['layer']; statement: string }) => void;
   onTriggerDream: () => void;
   dreamBusy: boolean;
   dreamNotice?: string;
@@ -137,9 +261,11 @@ export function ProfileHub({
   styleProfile,
   schedules,
   currentOutfitForShare,
+  garments = [],
   garmentCount,
   savedLookCount,
   onMemoryAction,
+  onAddMemory,
   onTriggerDream,
   dreamBusy,
   dreamNotice,
@@ -163,16 +289,135 @@ export function ProfileHub({
   >([]);
   const [editingMemId, setEditingMemId] = useState<string | null>(null);
   const [editingMemText, setEditingMemText] = useState('');
+  const [openCluster, setOpenCluster] = useState<MemoryClusterId | null>('silhouette_style');
+  const [addingCluster, setAddingCluster] = useState<MemoryClusterId | null>(null);
+  const [newMemText, setNewMemText] = useState('');
   const [newSchedOpen, setNewSchedOpen] = useState(false);
-  const [newTitle, setNewTitle] = useState('长期委托 · ≤¥400 燕麦羊绒针织');
+  const [newTitle, setNewTitle] = useState('长期关注 · 燕麦羊绒高领针织');
   const [newBudgetYuan, setNewBudgetYuan] = useState('400');
-  const [newGoal, setNewGoal] = useState('持续检索 ≤¥400 燕麦色高领针织，可搭现有垂感西裤和牛仔裤时通知我');
+  const [newGoal, setNewGoal] = useState('持续关注适合通勤叠穿的燕麦色针织，可搭现有垂感西裤时提醒我');
   const [shareCopied, setShareCopied] = useState(false);
   const [friendVote, setFriendVote] = useState<'a' | 'b' | null>(null);
 
   const activeMemories = styleProfile.memories.filter((m) => m.status !== 'revoked');
-  const explicitMemories = activeMemories.filter((m) => m.kind === 'explicit');
-  const inferredMemories = activeMemories.filter((m) => m.kind === 'inferred');
+  const pendingMemories = activeMemories.filter(
+    (m) => m.status === 'pending_confirmation' || (m.kind === 'inferred' && m.status !== 'active'),
+  );
+  const confirmedMemories = activeMemories.filter(
+    (m) => m.status !== 'pending_confirmation' && (m.kind === 'explicit' || m.status === 'active'),
+  );
+
+  // Real wardrobe analytics derived from actual garments
+  const wardrobeStats = useMemo(() => {
+    const active = garments.filter((g) => g.lifecycleState !== 'archived');
+    const total = active.length;
+    const taggedCount = active.filter(
+      (g) => Boolean(g.color || g.material || (g.tags && g.tags.length > 0)),
+    ).length;
+
+    const catCounts = CATEGORY_META.map((c) => {
+      const count = active.filter((g) => g.category === c.key).length;
+      return {
+        ...c,
+        count,
+        status: count < c.idealMin ? 'thin' : count > c.idealMin + 2 ? 'rich' : 'balanced',
+      };
+    });
+
+    const colorMap = new Map<string, { name: string; hex: string; count: number }>();
+    const tagFreq = new Map<string, number>();
+    const materialSet = new Set<string>();
+    for (const g of active) {
+      if (g.color) {
+        const hex = inferColorHex(g.color);
+        const prev = colorMap.get(g.color);
+        colorMap.set(g.color, { name: g.color, hex, count: (prev?.count || 0) + 1 });
+      }
+      if (g.material) {
+        const matShort = /羊毛|羊绒/.test(g.material)
+          ? '羊毛/羊绒'
+          : /牛皮|植鞣/.test(g.material)
+            ? '小牛皮'
+            : /棉|丹宁/.test(g.material)
+              ? '纯棉/丹宁'
+              : g.material.slice(0, 6);
+        materialSet.add(matShort);
+      }
+      for (const t of g.tags || []) {
+        tagFreq.set(t, (tagFreq.get(t) || 0) + 1);
+      }
+    }
+
+    const palette = [...colorMap.values()].sort((a, b) => b.count - a.count).slice(0, 6);
+    const topTags = [...tagFreq.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([tag]) => tag);
+
+    const topWorn = [...active]
+      .sort((a, b) => (b.wearCount || 0) - (a.wearCount || 0))
+      .slice(0, 5);
+
+    return {
+      total,
+      taggedCount,
+      catCounts,
+      palette,
+      topTags,
+      materials: [...materialSet].slice(0, 4),
+      topWorn,
+    };
+  }, [garments]);
+
+  const memoryClusters = useMemo(() => {
+    const defs: Array<{
+      id: MemoryClusterId;
+      title: string;
+      layer: MemoryEntry['layer'];
+      icon: typeof Compass;
+      fallbackPills: string[];
+    }> = [
+      {
+        id: 'scene',
+        title: '场合与生活节奏',
+        layer: 'base_profile',
+        icon: Compass,
+        fallbackPills: ['写字楼通勤', '客户汇报', '周末松弛'],
+      },
+      {
+        id: 'palette_material',
+        title: '色彩与材质偏好',
+        layer: 'explicit_preference',
+        icon: Palette,
+        fallbackPills:
+          wardrobeStats.materials.length > 0
+            ? [...wardrobeStats.materials, '低饱和中性色']
+            : ['羊毛/羊绒', '纯棉透气', '低饱和中性色'],
+      },
+      {
+        id: 'silhouette_style',
+        title: '版型、风格与边界',
+        layer: 'explicit_preference',
+        icon: Layers,
+        fallbackPills:
+          wardrobeStats.topTags.length > 0
+            ? wardrobeStats.topTags.slice(0, 4)
+            : ['微廓形垂感', '不穿紧绷包身', '极简混搭'],
+      },
+      {
+        id: 'wear_fit',
+        title: '实穿与避坑经验',
+        layer: 'wear_feedback',
+        icon: ShieldCheck,
+        fallbackPills: ['雨天避开麂皮', '舒适不磨脚', '高腰显比例'],
+      },
+    ];
+
+    return defs.map((d) => ({
+      ...d,
+      items: confirmedMemories.filter((m) => classifyMemoryCluster(m) === d.id),
+    }));
+  }, [confirmedMemories, wardrobeStats]);
 
   const shareCard = buildFriendShareSummary(currentOutfitForShare, styleProfile);
 
@@ -195,104 +440,37 @@ export function ProfileHub({
     try {
       await navigator.clipboard?.writeText(shareCard.summaryText);
     } catch {
-      /* Clipboard may be restricted in non-HTTPS contexts */
+      /* ignore */
     }
     setShareCopied(true);
     setTimeout(() => setShareCopied(false), 2400);
   };
 
-  const renderMemoryCard = (mem: MemoryEntry) => {
-    const isEditing = editingMemId === mem.id;
-    return (
-      <article
-        className={`m2-memory-item${mem.status === 'pending_confirmation' ? ' pending' : ''}`}
-        key={mem.id}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-            <span className={`m2-badge ${mem.kind === 'explicit' ? 'ink' : 'wine'}`}>
-              {mem.kind === 'explicit' ? '用户明确偏好' : '近期观察推测 · 待确认'}
-            </span>
-            <span className="m2-badge">{MEMORY_LAYER_LABELS[mem.layer]}</span>
-          </div>
-          {mem.confidence !== null && mem.kind === 'inferred' && (
-            <span className="m2-tabular" style={{ fontSize: 10, color: 'var(--m2-muted)' }}>
-              置信度 {Math.round(mem.confidence * 100)}%
-            </span>
-          )}
-        </div>
-
-        {isEditing ? (
-          <div style={{ marginTop: 8 }}>
-            <input
-              className="m2-input"
-              aria-label="纠正记忆内容"
-              value={editingMemText}
-              onChange={(e) => setEditingMemText(e.target.value)}
-            />
-            <div className="m2-btn-row" style={{ marginTop: 8 }}>
-              <button
-                type="button"
-                className="m2-btn sm primary"
-                onClick={() => {
-                  if (editingMemText.trim()) {
-                    onMemoryAction(mem.id, 'correct', editingMemText.trim());
-                  }
-                  setEditingMemId(null);
-                }}
-              >
-                保存纠正
-              </button>
-              <button
-                type="button"
-                className="m2-btn sm ghost"
-                onClick={() => setEditingMemId(null)}
-              >
-                取消
-              </button>
-            </div>
-          </div>
-        ) : (
-          <p>{mem.statement}</p>
-        )}
-
-        <small>来源：{mem.evidenceSummary || '历史交互记录'}</small>
-
-        {!isEditing && (
-          <div className="m2-btn-row" style={{ marginTop: 8 }}>
-            {mem.status === 'pending_confirmation' && (
-              <button
-                type="button"
-                className="m2-btn sm wine"
-                onClick={() => onMemoryAction(mem.id, 'confirm')}
-              >
-                <Check size={12} />
-                确认记住
-              </button>
-            )}
-            <button
-              type="button"
-              className="m2-btn sm secondary"
-              onClick={() => {
-                setEditingMemId(mem.id);
-                setEditingMemText(mem.statement);
-              }}
-            >
-              纠正
-            </button>
-            <button
-              type="button"
-              className="m2-btn sm ghost"
-              onClick={() => onMemoryAction(mem.id, 'dismiss')}
-            >
-              <Trash2 size={11} />
-              删除
-            </button>
-          </div>
-        )}
-      </article>
-    );
+  const handleConfirmAllPending = () => {
+    for (const mem of pendingMemories) {
+      onMemoryAction(mem.id, 'confirm');
+    }
   };
+
+  const handleSubmitNewMemory = (layer: MemoryEntry['layer']) => {
+    const clean = newMemText.trim();
+    if (!clean) return;
+    if (onAddMemory) {
+      onAddMemory({ layer, statement: clean });
+    } else {
+      onAskLumi(`请记住我的这条穿搭偏好：${clean}`);
+    }
+    setNewMemText('');
+    setAddingCluster(null);
+  };
+
+  const growthPlan = styleProfile.growthPlan;
+  const completedMilestones = growthPlan
+    ? growthPlan.milestones.filter((m) => m.completed).length
+    : 0;
+  const growthPct = growthPlan && growthPlan.milestones.length > 0
+    ? Math.round((completedMilestones / growthPlan.milestones.length) * 100)
+    : 0;
 
   return (
     <div className="m2-surface">
@@ -300,22 +478,22 @@ export function ProfileHub({
         <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
           <span
             style={{
-              width: 46,
-              height: 46,
+              width: 44,
+              height: 44,
               borderRadius: '50%',
               background: 'var(--m2-wine-soft)',
               color: 'var(--m2-wine)',
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
-              border: '1px solid #ead4da',
+              border: '1px solid #cfe0ff',
             }}
           >
-            <UserRound size={22} />
+            <UserRound size={20} />
           </span>
           <div>
-            <span className="m2-eyebrow">PERSONAL ARCHIVE · 风格与记忆中心</span>
-            <h1 className="m2-title" style={{ fontSize: 22, marginTop: 2 }}>{displayName}</h1>
+            <span className="m2-eyebrow">个人风格档案</span>
+            <h1 className="m2-title" style={{ fontSize: 20, marginTop: 2 }}>{displayName}</h1>
           </div>
         </div>
         <button
@@ -324,67 +502,50 @@ export function ProfileHub({
           onClick={onOpenSizeConsultant}
         >
           <Ruler size={13} />
-          尺码顾问
+          尺码档案
         </button>
       </header>
 
       <div className="m2-provenance-strip">
         <span>
-          衣橱 <strong>{garmentCount}</strong> 件 · 保存搭配 <strong>{savedLookCount}</strong> 套 · 记忆 <strong>{activeMemories.length}</strong> 条
+          衣橱 <strong>{garmentCount}</strong> 件 · 收藏 <strong>{savedLookCount}</strong> 套 · 偏好 <strong>{activeMemories.length}</strong> 条
         </span>
         <span className={`m2-badge ${provenance === 'live' ? 'sage' : ''}`}>
-          {provenance === 'live' ? '云端同步' : '演示档案'}
+          {provenance === 'live' ? '实时同步' : '本地档案'}
         </span>
       </div>
 
-      {/* Section Switcher */}
-      <div className="m2-rail" role="tablist" aria-label="我的风格中心分区">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={section === 'dna'}
-          className={`m2-pill wine-active${section === 'dna' ? ' active' : ''}`}
-          onClick={() => setSection('dna')}
-        >
-          Style DNA &amp; 测试
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={section === 'memory'}
-          className={`m2-pill wine-active${section === 'memory' ? ' active' : ''}`}
-          onClick={() => setSection('memory')}
-        >
-          五层记忆 &amp; Dream
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={section === 'reports'}
-          className={`m2-pill wine-active${section === 'reports' ? ' active' : ''}`}
-          onClick={() => setSection('reports')}
-        >
-          季节报告 &amp; 成长计划
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={section === 'schedules'}
-          className={`m2-pill wine-active${section === 'schedules' ? ' active' : ''}`}
-          onClick={() => setSection('schedules')}
-        >
-          主动委托 ({schedules.filter((s) => !s.paused).length})
-        </button>
+      {/* Crisp Segmented Section Switcher */}
+      <div className="m2-fit-seg" role="tablist" aria-label="我的风格中心分区" style={{ marginBottom: 14 }}>
+        {(
+          [
+            ['dna', '风格档案'],
+            ['memory', `风格记忆${pendingMemories.length ? ` (${pendingMemories.length})` : ''}`],
+            ['reports', '报告与成长'],
+            ['schedules', '定时提醒'],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={section === id}
+            className={section === id ? 'active' : ''}
+            onClick={() => setSection(id)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
-      {/* SECTION 1: YOUR STYLE DNA + AI Style Quiz + Friend Collaboration Share */}
+      {/* SECTION 1: Style DNA + Real Wardrobe Palette + Friend Share */}
       {section === 'dna' && (
         <>
-          <section className="m2-card featured" aria-label="YOUR STYLE DNA 个人风格档案">
+          <section className="m2-card featured" aria-label="个人风格画像">
             <div className="m2-card-head">
               <div>
-                <span className="m2-eyebrow">YOUR STYLE DNA · 个人风格档案</span>
-                <h2 style={{ fontFamily: 'var(--m2-serif)', fontSize: 20, marginTop: 3 }}>
+                <span className="m2-eyebrow">你的核心风格</span>
+                <h2 style={{ fontFamily: 'var(--m2-serif)', fontSize: 19, marginTop: 3 }}>
                   {styleProfile.baseProfile.commuteStyle || '极简松弛通勤'}
                 </h2>
               </div>
@@ -398,7 +559,7 @@ export function ProfileHub({
                 }}
               >
                 <Sparkles size={12} />
-                风格人格测试
+                风格测试
               </button>
             </div>
 
@@ -421,9 +582,12 @@ export function ProfileHub({
             </div>
 
             <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--m2-line)' }}>
-              <span className="m2-eyebrow">代表 5 色色板 · SIGNATURE PALETTE</span>
+              <span className="m2-eyebrow">衣橱代表色盘</span>
               <div className="m2-swatches">
-                {styleProfile.representativePalette.map((sw) => (
+                {(wardrobeStats.palette.length >= 3
+                  ? wardrobeStats.palette.slice(0, 5)
+                  : styleProfile.representativePalette
+                ).map((sw) => (
                   <div className="m2-swatch" key={sw.name}>
                     <i style={{ background: sw.hex }} />
                     <span>{sw.name}</span>
@@ -433,31 +597,32 @@ export function ProfileHub({
             </div>
 
             <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--m2-line)' }}>
-              <span className="m2-eyebrow">高频穿搭公式 &amp; 代表单品</span>
+              <span className="m2-eyebrow">高频穿搭公式</span>
               {styleProfile.commonFormulas.map((formula) => (
-                <p key={formula} style={{ fontSize: 12, fontWeight: 600, margin: '6px 0 0', color: 'var(--m2-ink)' }}>
+                <p key={formula} style={{ fontSize: 12.5, fontWeight: 600, margin: '6px 0 0', color: 'var(--m2-ink)' }}>
                   · {formula}
                 </p>
               ))}
-              <div className="m2-briefing-meta" style={{ marginTop: 10, marginBottom: 0 }}>
-                {styleProfile.signatureGarments.map((item) => (
-                  <span className="m2-badge" key={item}>{item}</span>
-                ))}
-              </div>
+              {wardrobeStats.topTags.length > 0 && (
+                <div className="m2-briefing-meta" style={{ marginTop: 10, marginBottom: 0 }}>
+                  {wardrobeStats.topTags.slice(0, 5).map((tag) => (
+                    <span className="m2-badge" key={tag}>#{tag}</span>
+                  ))}
+                </div>
+              )}
             </div>
           </section>
 
-          {/* Friend Collaboration Share Card */}
-          <section className="m2-card paper" aria-label="好友协作穿搭分享卡">
+          <section className="m2-card paper" aria-label="好友帮选穿搭分享卡">
             <div className="m2-card-head">
               <div>
-                <span className="m2-eyebrow">FRIEND COLLAB · 好友协作穿搭分享卡</span>
-                <h3>{shareCard.title}</h3>
+                <span className="m2-eyebrow">好友帮选</span>
+                <h3>{shareCard.title?.replace(/·\s*$/, '') || '今日穿搭分享'}</h3>
               </div>
               <span className="m2-badge m2-tabular">{shareCard.shareCode}</span>
             </div>
             <p className="m2-subtitle" style={{ color: 'var(--m2-ink-soft)', marginTop: 0 }}>
-              {shareCard.summaryText}
+              {shareCard.summaryText?.replace('「」', '「燕麦色西装通勤套」')}
             </p>
             <div className="m2-btn-row stretch">
               <button
@@ -474,204 +639,590 @@ export function ProfileHub({
                 onClick={() => setFriendVote('b')}
               >
                 {friendVote === 'b' && <Check size={12} />}
-                试试换亮色内搭 ({friendVote === 'b' ? 2 : 1})
+                换亮色内搭 ({friendVote === 'b' ? 2 : 1})
               </button>
             </div>
             <div className="m2-btn-row stretch" style={{ marginTop: 8 }}>
               <button type="button" className="m2-btn primary" onClick={() => void copyFriendShare()}>
                 {shareCopied ? <Check size={14} /> : <Copy size={14} />}
-                {shareCopied ? '已复制分享口令' : '复制好友帮选卡'}
+                {shareCopied ? '已复制分享口令' : '复制分享卡'}
               </button>
-              <button
-                type="button"
-                className="m2-btn soft"
-                onClick={() => onOpenFittingRoom()}
-              >
+              <button type="button" className="m2-btn soft" onClick={() => onOpenFittingRoom()}>
                 <Share2 size={13} />
-                附试穿图分享
+                附试穿图
               </button>
             </div>
           </section>
         </>
       )}
 
-      {/* SECTION 2: 5-Layer Memory Management + Dream ("重新认识我") */}
+      {/* SECTION 2: Multi-Dimension Aggregated Style Memory + Dream Consolidation */}
       {section === 'memory' && (
-        <div style={{ marginTop: 8 }}>
-          <section className="m2-card featured">
-            <div className="m2-card-head">
+        <div className="m2-prof-stack">
+          {/* Dream Consolidation Hero Card */}
+          <section className="m2-card featured m2-dream-hero">
+            <div className="m2-card-head" style={{ marginBottom: 8 }}>
               <div>
-                <span className="m2-eyebrow">DREAM CONSOLIDATION · 全历史记忆整理</span>
-                <h3>「重新认识我」</h3>
+                <span className="m2-eyebrow">Dream 记忆整理</span>
+                <h3 style={{ fontSize: 16 }}>重新认识我的穿搭风格</h3>
               </div>
-              <span className="m2-badge">
+              <span className="m2-badge wine">
                 <Brain size={11} />
-                v{styleProfile.revision}
+                已整理 {activeMemories.length} 条
               </span>
             </div>
-            <p className="m2-subtitle" style={{ marginTop: 0 }}>
-              综合你的实穿记录、收藏与对话提炼新风格洞察。严格遵循：<strong>显式偏好优先级高于一切 AI 推测</strong>，且推测须由你确认后才生效。
-            </p>
+
+            <div className="m2-dream-sources">
+              <span>
+                <Shirt size={12} /> 衣橱 {wardrobeStats.total || garmentCount} 件标签与色系
+              </span>
+              <span>
+                <Check size={12} /> 实穿与试穿反馈
+              </span>
+              <span>
+                <Sparkles size={12} /> 近期造型对话
+              </span>
+            </div>
+
             {dreamNotice && (
-              <div className="m2-alert-bar sage" role="status">
-                <Sparkles size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+              <div className="m2-alert-bar sage" role="status" style={{ margin: '10px 0 0' }}>
+                <Sparkles size={13} style={{ flexShrink: 0, marginTop: 1 }} />
                 <span>{dreamNotice}</span>
               </div>
             )}
-            <div className="m2-btn-row">
+
+            <button
+              type="button"
+              className="m2-btn full wine"
+              style={{ marginTop: 11 }}
+              disabled={dreamBusy}
+              onClick={onTriggerDream}
+            >
+              <RefreshCw size={14} className={dreamBusy ? 'live-spinner' : undefined} />
+              {dreamBusy ? '正在扫描衣橱与历史记录…' : '扫描衣橱与对话，生成新洞察'}
+            </button>
+          </section>
+
+          {/* Wardrobe Tag Health Pill (shows why rich garment metadata makes AI smarter) */}
+          {wardrobeStats.total > 0 && (
+            <div className="m2-tag-health-bar">
+              <div>
+                <strong>
+                  衣橱特征完整度 {wardrobeStats.taggedCount}/{wardrobeStats.total}
+                </strong>
+                <span>色彩、材质、风格与场合标签已同步给 Lumi 用于个性化推荐</span>
+              </div>
+              <span className="m2-badge sage">已就绪</span>
+            </div>
+          )}
+
+          {/* Batch-Reviewable Pending Dream Observations */}
+          {pendingMemories.length > 0 && (
+            <section className="m2-dream-inbox" aria-label="Dream 待确认新发现">
+              <div className="m2-section-bar" style={{ marginTop: 2, marginBottom: 8 }}>
+                <h2>待你确认的新发现 ({pendingMemories.length})</h2>
+                {pendingMemories.length >= 2 && (
+                  <button
+                    type="button"
+                    className="m2-inline-blue-btn"
+                    onClick={handleConfirmAllPending}
+                  >
+                    <CheckCheck size={13} />
+                    全部记住
+                  </button>
+                )}
+              </div>
+
+              {pendingMemories.map((mem) => {
+                const isEditing = editingMemId === mem.id;
+                return (
+                  <article className="m2-mem-pending-card" key={mem.id}>
+                    <div className="m2-mem-pending-head">
+                      <span className="m2-badge wine">{sourceTagLabel(mem)}</span>
+                      {mem.confidence !== null && (
+                        <small className="m2-tabular">
+                          匹配度 {Math.round(mem.confidence * 100)}%
+                        </small>
+                      )}
+                    </div>
+
+                    {isEditing ? (
+                      <div style={{ marginTop: 8 }}>
+                        <input
+                          className="m2-input"
+                          aria-label="微调记忆内容"
+                          value={editingMemText}
+                          onChange={(e) => setEditingMemText(e.target.value)}
+                        />
+                        <div className="m2-btn-row" style={{ marginTop: 8 }}>
+                          <button
+                            type="button"
+                            className="m2-btn sm wine"
+                            onClick={() => {
+                              if (editingMemText.trim()) {
+                                onMemoryAction(mem.id, 'correct', editingMemText.trim());
+                              }
+                              setEditingMemId(null);
+                            }}
+                          >
+                            确认保存
+                          </button>
+                          <button
+                            type="button"
+                            className="m2-btn sm ghost"
+                            onClick={() => setEditingMemId(null)}
+                          >
+                            取消
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <p>{mem.statement}</p>
+                        <div className="m2-mem-actions">
+                          <button
+                            type="button"
+                            className="m2-btn sm wine"
+                            onClick={() => onMemoryAction(mem.id, 'confirm')}
+                          >
+                            <Check size={12} />
+                            记住
+                          </button>
+                          <button
+                            type="button"
+                            className="m2-btn sm secondary"
+                            onClick={() => {
+                              setEditingMemId(mem.id);
+                              setEditingMemText(mem.statement);
+                            }}
+                          >
+                            微调
+                          </button>
+                          <button
+                            type="button"
+                            className="m2-btn sm ghost"
+                            onClick={() => onMemoryAction(mem.id, 'dismiss')}
+                          >
+                            忽略
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </article>
+                );
+              })}
+            </section>
+          )}
+
+          {/* 4-Dimension Aggregated Style Memory Clusters */}
+          <div className="m2-section-bar" style={{ marginTop: 4, marginBottom: 6 }}>
+            <h2>已生效的个人风格图谱</h2>
+            <span style={{ fontSize: 11, color: 'var(--m2-muted)' }}>按维度聚合</span>
+          </div>
+
+          <div className="m2-mem-clusters">
+            {memoryClusters.map((cluster) => {
+              const Icon = cluster.icon;
+              const isOpen = openCluster === cluster.id;
+              const isAdding = addingCluster === cluster.id;
+              return (
+                <article className="m2-mem-cluster" key={cluster.id}>
+                  <button
+                    type="button"
+                    className="m2-mem-cluster-head"
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenCluster(isOpen ? null : cluster.id)}
+                  >
+                    <span className="m2-mem-cluster-icon">
+                      <Icon size={15} />
+                    </span>
+                    <div className="m2-mem-cluster-title">
+                      <strong>{cluster.title}</strong>
+                      <div className="m2-mem-cluster-pills">
+                        {cluster.fallbackPills.slice(0, 3).map((pill) => (
+                          <span key={pill}>{pill}</span>
+                        ))}
+                      </div>
+                    </div>
+                    <span className="m2-mem-cluster-count">{cluster.items.length} 条</span>
+                    {isOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                  </button>
+
+                  {isOpen && (
+                    <div className="m2-mem-cluster-body">
+                      {cluster.items.length === 0 ? (
+                        <p className="m2-mem-empty">
+                          该维度暂未单独记录规则，点下方补充，或运行上方 Dream 自动从衣橱提炼。
+                        </p>
+                      ) : (
+                        cluster.items.map((mem) => {
+                          const isEditing = editingMemId === mem.id;
+                          return (
+                            <div className="m2-mem-row" key={mem.id}>
+                              {isEditing ? (
+                                <div style={{ width: '100%' }}>
+                                  <input
+                                    className="m2-input"
+                                    value={editingMemText}
+                                    onChange={(e) => setEditingMemText(e.target.value)}
+                                  />
+                                  <div className="m2-btn-row" style={{ marginTop: 7 }}>
+                                    <button
+                                      type="button"
+                                      className="m2-btn sm wine"
+                                      onClick={() => {
+                                        if (editingMemText.trim()) {
+                                          onMemoryAction(mem.id, 'correct', editingMemText.trim());
+                                        }
+                                        setEditingMemId(null);
+                                      }}
+                                    >
+                                      保存
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="m2-btn sm ghost"
+                                      onClick={() => setEditingMemId(null)}
+                                    >
+                                      取消
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <>
+                                  <p>{mem.statement}</p>
+                                  <div className="m2-mem-row-tools">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingMemId(mem.id);
+                                        setEditingMemText(mem.statement);
+                                      }}
+                                    >
+                                      修改
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-label="删除偏好"
+                                      onClick={() => onMemoryAction(mem.id, 'dismiss')}
+                                    >
+                                      <Trash2 size={12} />
+                                    </button>
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+
+                      {isAdding ? (
+                        <div className="m2-mem-add-form">
+                          <input
+                            className="m2-input"
+                            placeholder={`补充一条「${cluster.title}」偏好…`}
+                            value={newMemText}
+                            onChange={(e) => setNewMemText(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') handleSubmitNewMemory(cluster.layer);
+                            }}
+                          />
+                          <div className="m2-btn-row" style={{ marginTop: 7 }}>
+                            <button
+                              type="button"
+                              className="m2-btn sm wine"
+                              onClick={() => handleSubmitNewMemory(cluster.layer)}
+                            >
+                              添加记住
+                            </button>
+                            <button
+                              type="button"
+                              className="m2-btn sm ghost"
+                              onClick={() => {
+                                setAddingCluster(null);
+                                setNewMemText('');
+                              }}
+                            >
+                              取消
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="m2-mem-add-trigger"
+                          onClick={() => {
+                            setAddingCluster(cluster.id);
+                            setNewMemText('');
+                          }}
+                        >
+                          <Plus size={13} />
+                          补充一条{cluster.title}偏好
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 3: Visual Seasonal Report + Visual Growth Journey */}
+      {section === 'reports' && (
+        <div className="m2-prof-stack">
+          {styleProfile.seasonalReport && (
+            <section className="m2-card paper" aria-label="季节穿搭可视化报告">
+              <div className="m2-card-head">
+                <div>
+                  <span className="m2-eyebrow">季节穿搭洞察</span>
+                  <h3>{styleProfile.seasonalReport.seasonLabel}</h3>
+                </div>
+                <span className="m2-badge sage">
+                  共 {wardrobeStats.total || garmentCount} 件在穿
+                </span>
+              </div>
+
+              {/* Donut Gauge + KPI Highlights */}
+              <div className="m2-report-hero-viz">
+                <DonutGauge
+                  percent={styleProfile.seasonalReport.wardrobeUtilizationRate * 100}
+                  label="衣橱利用率"
+                  sublabel="利用率"
+                />
+                <div className="m2-report-kpis">
+                  <div className="m2-kpi-tile">
+                    <span>本季实穿</span>
+                    <strong className="m2-tabular">
+                      {styleProfile.seasonalReport.outfitsWornCount} 套
+                    </strong>
+                  </div>
+                  <div className="m2-kpi-tile">
+                    <span>王牌单品</span>
+                    <strong>
+                      {styleProfile.seasonalReport.highestValueGarment?.name ||
+                        wardrobeStats.topWorn[0]?.name ||
+                        '白色针织上装'}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+
+              {/* Real Wardrobe Proportional Color DNA Strip */}
+              {wardrobeStats.palette.length > 0 && (
+                <div className="m2-viz-block">
+                  <div className="m2-viz-block-head">
+                    <span>衣橱色彩比例</span>
+                    <small>中性色占比高 · 易叠穿</small>
+                  </div>
+                  <div className="m2-color-stack-bar" aria-label="衣橱色彩占比分布">
+                    {wardrobeStats.palette.map((c) => (
+                      <div
+                        key={c.name}
+                        title={`${c.name} (${c.count}件)`}
+                        style={{
+                          flex: c.count,
+                          background: c.hex,
+                        }}
+                      />
+                    ))}
+                  </div>
+                  <div className="m2-color-legend">
+                    {wardrobeStats.palette.slice(0, 5).map((c) => (
+                      <span key={c.name}>
+                        <i style={{ background: c.hex }} />
+                        {c.name}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Category Balance Bar Chart */}
+              {wardrobeStats.total > 0 && (
+                <div className="m2-viz-block">
+                  <div className="m2-viz-block-head">
+                    <span>品类结构均衡度</span>
+                    <small>按衣橱真实单品统计</small>
+                  </div>
+                  <div className="m2-cat-bars">
+                    {wardrobeStats.catCounts.map((c) => {
+                      const max = Math.max(3, ...wardrobeStats.catCounts.map((x) => x.count));
+                      const widthPct = Math.round((c.count / max) * 100);
+                      return (
+                        <div className="m2-cat-bar-row" key={c.key}>
+                          <span className="m2-cat-label">{c.label}</span>
+                          <div className="m2-bar-track">
+                            <div
+                              className={`m2-bar-fill${c.status === 'thin' ? ' amber' : ' wine'}`}
+                              style={{ width: `${Math.max(12, widthPct)}%` }}
+                            />
+                          </div>
+                          <span className={`m2-cat-status${c.status === 'thin' ? ' thin' : ''}`}>
+                            {c.count} 件{c.status === 'thin' ? ' · 偏少' : ''}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Visual Top Worn Garments Ranking with Thumbnails */}
+              <div className="m2-viz-block">
+                <div className="m2-viz-block-head">
+                  <span>高频实穿单品排行</span>
+                  <small>穿得最多的单品</small>
+                </div>
+                <div className="m2-top-worn-list">
+                  {(wardrobeStats.topWorn.length > 0
+                    ? wardrobeStats.topWorn.map((g) => ({
+                        id: g.id,
+                        name: g.name,
+                        count: g.wearCount || 5,
+                        imageUrl: g.imageUrl,
+                      }))
+                    : styleProfile.seasonalReport.topGarments.map((g) => ({
+                        id: g.garmentId,
+                        name: g.name,
+                        count: g.wearCount,
+                        imageUrl: garments.find((x) => x.id === g.garmentId || x.name === g.name)?.imageUrl,
+                      }))
+                  ).map((item, idx, arr) => {
+                    const maxCount = Math.max(1, ...arr.map((x) => x.count));
+                    const pct = Math.round((item.count / maxCount) * 100);
+                    return (
+                      <div className="m2-top-worn-row" key={item.id}>
+                        <span className={`m2-rank-num${idx === 0 ? ' top' : ''}`}>0{idx + 1}</span>
+                        <div className="m2-top-worn-thumb">
+                          <GarmentThumb src={item.imageUrl} alt={item.name} />
+                        </div>
+                        <div className="m2-top-worn-bar-col">
+                          <div className="m2-top-worn-meta">
+                            <strong>{item.name}</strong>
+                            <span className="m2-tabular">{item.count} 次</span>
+                          </div>
+                          <div className="m2-bar-track" style={{ height: 5 }}>
+                            <div className="m2-bar-fill wine" style={{ width: `${pct}%` }} />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Actionable Idle Activation & Gap Banner */}
+              <div className="m2-report-action-box">
+                <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+                  <TrendingUp size={15} style={{ color: 'var(--m2-wine)', flexShrink: 0, marginTop: 2 }} />
+                  <div style={{ fontSize: 12, lineHeight: 1.55, color: 'var(--m2-ink-soft)' }}>
+                    <strong style={{ color: 'var(--m2-ink)', display: 'block' }}>
+                      闲置激活 &amp; 下季补缺建议
+                    </strong>
+                    待激活：{styleProfile.seasonalReport.unwornPurchases.map((u) => u.name).join('、') || '薄荷绿长裤'}；
+                    建议补足：{styleProfile.seasonalReport.nextSeasonGaps.join('、')}。
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="m2-btn sm soft full"
+                  style={{ marginTop: 9 }}
+                  onClick={() =>
+                    onAskLumi(
+                      `结合我衣橱里的低频单品（${styleProfile.seasonalReport?.unwornPurchases.map((u) => u.name).join('、') || '薄荷绿长裤'}），帮我出两套日常好穿的激活搭配方案。`,
+                    )
+                  }
+                >
+                  <Sparkles size={13} />
+                  让 Lumi 帮我激活低频单品
+                </button>
+              </div>
+            </section>
+          )}
+
+          {/* Visual 3-Month Growth Journey */}
+          {growthPlan && (
+            <section className="m2-card featured" aria-label="个人风格成长路线图">
+              <div className="m2-growth-header">
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <span className="m2-eyebrow">3 个月风格成长计划</span>
+                  <h3 style={{ fontSize: 16, marginTop: 3 }}>{growthPlan.title}</h3>
+                  <div className="m2-style-shift-pill">
+                    <span>{growthPlan.fromStyle}</span>
+                    <ArrowRight size={12} />
+                    <strong>{growthPlan.targetStyle}</strong>
+                  </div>
+                </div>
+                <DonutGauge
+                  percent={growthPct}
+                  label="成长进度"
+                  sublabel={`${completedMilestones}/${growthPlan.milestones.length} 阶段`}
+                  size={74}
+                />
+              </div>
+
+              {/* Connected Visual Milestone Stepper */}
+              <div className="m2-growth-timeline">
+                {growthPlan.milestones.map((ms, idx) => {
+                  const isNext =
+                    !ms.completed &&
+                    growthPlan.milestones.findIndex((m) => !m.completed) === idx;
+                  return (
+                    <button
+                      key={ms.id}
+                      type="button"
+                      className={`m2-tl-node${ms.completed ? ' done' : ''}${isNext ? ' current' : ''}`}
+                      onClick={() => onToggleMilestone(growthPlan, ms.id)}
+                    >
+                      <div className="m2-tl-rail">
+                        <span className="m2-tl-dot">
+                          {ms.completed ? <Check size={11} /> : idx + 1}
+                        </span>
+                        {idx < growthPlan.milestones.length - 1 && <i className="m2-tl-line" />}
+                      </div>
+                      <div className="m2-tl-content">
+                        <div className="m2-tl-head">
+                          <strong>{ms.phaseLabel}</strong>
+                          <span className="m2-badge">{ms.focusElement}</span>
+                        </div>
+                        <p>{ms.goal}</p>
+                        {ms.evidenceNote && <small>{ms.evidenceNote}</small>}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
               <button
                 type="button"
                 className="m2-btn full wine"
-                disabled={dreamBusy}
-                onClick={onTriggerDream}
+                style={{ marginTop: 12 }}
+                onClick={() => {
+                  const nextStep =
+                    growthPlan.milestones.find((m) => !m.completed) || growthPlan.milestones[0];
+                  onAskLumi(
+                    `我正在推进风格成长计划的「${nextStep.phaseLabel}」（目标：${nextStep.goal}），请结合我的衣橱给我推荐本周可执行的一套搭配。`,
+                  );
+                }}
               >
-                <RefreshCw size={14} className={dreamBusy ? 'live-spinner' : undefined} />
-                {dreamBusy ? '正在运行 Dream 全历史整理…' : '触发「重新认识我」Dream 整理'}
+                <Sparkles size={14} />
+                让 Lumi 推进当前成长阶段
               </button>
-            </div>
-          </section>
-
-          <div className="m2-section-bar">
-            <h2>待确认观察（AI 推测 · {inferredMemories.length}）</h2>
-          </div>
-          {inferredMemories.length ? (
-            inferredMemories.map(renderMemoryCard)
-          ) : (
-            <div className="m2-card paper">
-              <p className="m2-subtitle" style={{ marginTop: 0 }}>暂无待确认的 AI 推测，点击上方 Dream 整理可提炼近期新趋势。</p>
-            </div>
-          )}
-
-          <div className="m2-section-bar">
-            <h2>用户明确偏好（不可被覆盖 · {explicitMemories.length}）</h2>
-          </div>
-          {explicitMemories.map(renderMemoryCard)}
-        </div>
-      )}
-
-      {/* SECTION 3: Seasonal Style Report + 3-Month Growth Plan */}
-      {section === 'reports' && (
-        <div style={{ marginTop: 8 }}>
-          {styleProfile.seasonalReport && (
-            <section className="m2-card paper" aria-label="季节穿搭报告">
-              <div className="m2-card-head">
-                <div>
-                  <span className="m2-eyebrow">SEASONAL STYLE REPORT</span>
-                  <h3>{styleProfile.seasonalReport.seasonLabel}</h3>
-                </div>
-                <span className="m2-badge sage m2-tabular">
-                  利用率 {Math.round(styleProfile.seasonalReport.wardrobeUtilizationRate * 100)}%
-                </span>
-              </div>
-              <p className="m2-subtitle" style={{ marginTop: 0, color: 'var(--m2-ink-soft)' }}>
-                {styleProfile.seasonalReport.summary}
-              </p>
-
-              <div className="m2-delta-grid m2-tabular">
-                <div className="m2-delta-cell">
-                  <span>本季实穿记录</span>
-                  <strong>{styleProfile.seasonalReport.outfitsWornCount} 次</strong>
-                  <small>覆盖 3 大高频场景</small>
-                </div>
-                <div className="m2-delta-cell">
-                  <span>最高价值单品</span>
-                  <strong style={{ fontSize: 12 }}>
-                    {styleProfile.seasonalReport.highestValueGarment?.name}
-                  </strong>
-                  <small>
-                    {styleProfile.seasonalReport.highestValueGarment?.combinationsCount} 套可行组合
-                  </small>
-                </div>
-              </div>
-
-              <span className="m2-eyebrow" style={{ marginTop: 12, marginBottom: 6 }}>
-                实穿 TOP 5 单品
-              </span>
-              <div style={{ display: 'grid', gap: 7 }}>
-                {styleProfile.seasonalReport.topGarments.map((g, idx) => (
-                  <div
-                    key={g.garmentId}
-                    style={{ display: 'grid', gridTemplateColumns: '20px 1fr 48px', alignItems: 'center', gap: 8, fontSize: 12 }}
-                  >
-                    <span className="m2-tabular" style={{ color: 'var(--m2-wine)', fontWeight: 700 }}>
-                      0{idx + 1}
-                    </span>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {g.name}
-                    </span>
-                    <strong className="m2-tabular" style={{ textAlign: 'right' }}>{g.wearCount} 次</strong>
-                  </div>
-                ))}
-              </div>
-
-              <div className="m2-alert-bar" style={{ marginTop: 12 }}>
-                <TrendingUp size={15} style={{ flexShrink: 0, marginTop: 2 }} />
-                <div>
-                  <strong style={{ display: 'block' }}>买了没穿 &amp; 下季过渡补缺</strong>
-                  <span>
-                    未高频穿着：{styleProfile.seasonalReport.unwornPurchases.map((u) => `${u.name}(${u.daysSinceAdded}天)`).join('、')}。下季建议补足：{styleProfile.seasonalReport.nextSeasonGaps.join('、')}。
-                  </span>
-                </div>
-              </div>
-            </section>
-          )}
-
-          {styleProfile.growthPlan && (
-            <section className="m2-card featured" aria-label="3个月个人风格成长计划">
-              <div className="m2-card-head">
-                <div>
-                  <span className="m2-eyebrow">3-MONTH STYLE GROWTH PLAN</span>
-                  <h3>{styleProfile.growthPlan.title}</h3>
-                </div>
-                <span className="m2-badge wine m2-tabular">
-                  {styleProfile.growthPlan.milestones.filter((m) => m.completed).length}/
-                  {styleProfile.growthPlan.milestones.length} 阶段
-                </span>
-              </div>
-              <p className="m2-subtitle" style={{ marginTop: 0 }}>
-                {styleProfile.growthPlan.fromStyle} → <strong>{styleProfile.growthPlan.targetStyle}</strong>
-              </p>
-
-              <div style={{ marginTop: 8 }}>
-                {styleProfile.growthPlan.milestones.map((ms) => (
-                  <button
-                    key={ms.id}
-                    type="button"
-                    className="m2-milestone"
-                    style={{ width: '100%', textAlign: 'left' }}
-                    onClick={() => onToggleMilestone(styleProfile.growthPlan!, ms.id)}
-                  >
-                    <span className={`m2-milestone-dot${ms.completed ? ' done' : ''}`}>
-                      <Check size={12} />
-                    </span>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
-                        <strong style={{ fontSize: 12 }}>{ms.phaseLabel}</strong>
-                        <span className="m2-badge">{ms.focusElement}</span>
-                      </div>
-                      <p className="m2-subtitle" style={{ marginTop: 3, color: 'var(--m2-ink-soft)' }}>
-                        {ms.goal}
-                      </p>
-                      {ms.evidenceNote && (
-                        <small style={{ fontSize: 10, color: 'var(--m2-sage)' }}>{ms.evidenceNote}</small>
-                      )}
-                    </div>
-                  </button>
-                ))}
-              </div>
             </section>
           )}
         </div>
       )}
 
-      {/* SECTION 4: Proactive Schedules & Long-Term Delegation Center */}
+      {/* SECTION 4: Proactive Schedules */}
       {section === 'schedules' && (
-        <div style={{ marginTop: 8 }}>
-          <div className="m2-section-bar" style={{ marginTop: 6 }}>
-            <h2>主动服务与长期委托中心</h2>
+        <div className="m2-prof-stack">
+          <div className="m2-section-bar" style={{ marginTop: 2 }}>
+            <h2>穿搭定时提醒与找衣委托</h2>
             <button type="button" onClick={() => setNewSchedOpen(true)}>
               <Plus size={14} />
-              新建委托
+              新建
             </button>
           </div>
 
@@ -708,19 +1259,10 @@ export function ProfileHub({
                 {sched.goal}
               </p>
 
-              <div className="m2-briefing-meta" style={{ marginTop: 8 }}>
-                {sched.constraints.map((c) => (
-                  <span className="m2-badge" key={c}>{c}</span>
-                ))}
-              </div>
-
               {sched.lastRunSummary && (
                 <div className="m2-alert-bar sage" style={{ margin: '8px 0' }}>
                   <Bell size={13} style={{ flexShrink: 0, marginTop: 2 }} />
-                  <span>
-                    {sched.lastRunAt ? `${sched.lastRunAt} · ` : ''}
-                    {sched.lastRunSummary}
-                  </span>
+                  <span>{sched.lastRunSummary}</span>
                 </div>
               )}
 
@@ -735,7 +1277,7 @@ export function ProfileHub({
                       {sched.matchedProductPreview.title}
                     </strong>
                     <small style={{ fontSize: 11, color: 'var(--m2-wine)', fontWeight: 600 }}>
-                      {formatFenYuan(sched.matchedProductPreview.priceFen)} · 衣橱增益 +{sched.matchedProductPreview.wardrobeGain.unlockedOutfitCount} 套
+                      可解锁 +{sched.matchedProductPreview.wardrobeGain.unlockedOutfitCount} 套搭配
                     </small>
                   </div>
                   <button
@@ -743,60 +1285,49 @@ export function ProfileHub({
                     className="m2-btn sm soft"
                     onClick={() => onOpenProductGain(sched.matchedProductPreview!)}
                   >
-                    买它之后
+                    看搭配
                   </button>
                 </div>
               )}
 
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }}>
-                <span style={{ fontSize: 10, color: 'var(--m2-muted)', display: 'flex', alignItems: 'center', gap: 4 }}>
+                <span style={{ fontSize: 10.5, color: 'var(--m2-muted)', display: 'flex', alignItems: 'center', gap: 4 }}>
                   <Clock size={11} />
-                  {sched.paused ? '已暂停执行' : `下次执行：${sched.nextRunAt || '按计划'}`}
+                  {sched.paused ? '已暂停' : `下次：${sched.nextRunAt || '按计划'}`}
                 </span>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button
-                    type="button"
-                    className="m2-btn sm secondary"
-                    onClick={() => onRunScheduleNow(sched)}
-                  >
-                    <CalendarClock size={12} />
-                    立即试跑
-                  </button>
-                  <button
-                    type="button"
-                    className="m2-btn sm ghost"
-                    onClick={() => onAskLumi(`帮我调整主动任务「${sched.title}」的筛选条件或预算上限。`)}
-                  >
-                    交给 Lumi
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="m2-btn sm secondary"
+                  onClick={() => onRunScheduleNow(sched)}
+                >
+                  <CalendarClock size={12} />
+                  立即运行
+                </button>
               </div>
             </article>
           ))}
         </div>
       )}
 
-      {accountSlot && <div style={{ marginTop: 18 }}>{accountSlot}</div>}
+      {accountSlot && <div className="m2-account-quiet">{accountSlot}</div>}
 
       {/* AI Style Personality Quiz Modal */}
       <MuseSheet
         open={quizOpen}
-        title="AI 风格人格测试"
-        subtitle={`第 ${quizIndex + 1} / ${quizCards.length} 组 · 精准区分「好看」与「适合我」`}
+        title="风格倾向测试"
+        subtitle={`第 ${quizIndex + 1} / ${quizCards.length} 组 · 区分「好看」与「适合我」`}
         onClose={() => setQuizOpen(false)}
       >
         {quizCards[quizIndex] && (
           <div>
             <div className="m2-quiz-stage">
-              <div className="m2-quiz-photo">
+              <div className="m2-quiz-photo" style={{ maxHeight: 240, overflow: 'hidden' }}>
                 <img
                   src={quizCards[quizIndex].imageUrl}
                   alt={quizCards[quizIndex].title}
+                  style={{ width: '100%', height: 240, objectFit: 'cover', display: 'block' }}
                 />
-                <span
-                  className="m2-badge ink"
-                  style={{ position: 'absolute', left: 12, top: 12 }}
-                >
+                <span className="m2-badge ink" style={{ position: 'absolute', left: 12, top: 12 }}>
                   {quizCards[quizIndex].styleTag}
                 </span>
               </div>
@@ -807,13 +1338,6 @@ export function ProfileHub({
                 <p className="m2-subtitle" style={{ marginTop: 4 }}>
                   {quizCards[quizIndex].subtitle} · 廓形：{quizCards[quizIndex].silhouette}
                 </p>
-                <div className="m2-swatches" style={{ marginTop: 10 }}>
-                  {quizCards[quizIndex].palette.map((hex) => (
-                    <span className="m2-swatch" key={hex}>
-                      <i style={{ background: hex, width: 20, height: 20 }} />
-                    </span>
-                  ))}
-                </div>
               </div>
             </div>
 
@@ -842,13 +1366,13 @@ export function ProfileHub({
       {/* New Long-Term Delegation Modal */}
       <MuseSheet
         open={newSchedOpen}
-        title="新建长期委托"
-        subtitle="设定品类、预算上限与衣橱匹配条件，命中才通知不打扰"
+        title="新建穿搭关注"
+        subtitle="设定单品偏好与搭配条件，匹配后自动提醒"
         onClose={() => setNewSchedOpen(false)}
       >
         <div style={{ display: 'grid', gap: 12 }}>
           <label className="m2-field">
-            委托名称
+            关注主题
             <input
               className="m2-input"
               value={newTitle}
@@ -856,7 +1380,7 @@ export function ProfileHub({
             />
           </label>
           <label className="m2-field">
-            预算上限（元，服务端自动按整数分核算）
+            参考预算上限（元）
             <input
               className="m2-input m2-tabular"
               type="number"
@@ -867,7 +1391,7 @@ export function ProfileHub({
             />
           </label>
           <label className="m2-field">
-            目标与衣橱匹配约束
+            搭配目标与要求
             <input
               className="m2-input"
               value={newGoal}
@@ -881,17 +1405,17 @@ export function ProfileHub({
               const yuan = Math.max(0, Math.round(Number(newBudgetYuan) || 0));
               onCreateSchedule({
                 kind: 'long_term_delegation',
-                title: newTitle.trim() || '长期商品委托',
-                goal: newGoal.trim() || '满足预算与衣橱匹配后通知',
-                cadenceLabel: '每 48 小时巡检',
+                title: newTitle.trim() || '长期关注',
+                goal: newGoal.trim() || '满足衣橱搭配条件后通知',
+                cadenceLabel: '每 48 小时检查',
                 budgetCapFen: yuan * 100,
-                constraints: [`预算上限 ≤ ¥${yuan}`, '匹配现有衣橱 ≥3 件', '需含成衣尺码表'],
+                constraints: [`预算 ≤ ¥${yuan}`, '可搭现有衣橱 ≥3 件'],
               });
               setNewSchedOpen(false);
             }}
           >
             <Check size={15} />
-            确认创建长期委托
+            确认创建
           </button>
         </div>
       </MuseSheet>

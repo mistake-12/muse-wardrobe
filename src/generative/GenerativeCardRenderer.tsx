@@ -43,7 +43,7 @@ export function GenerativeCardRenderer({
     return (
       <CardChrome
         cardType={sanitizePlainText(unknown.rawType, 40) || 'UnknownCard'}
-        kicker="SAFE SUMMARY · 新版卡片摘要"
+        kicker="卡片摘要"
         title={sanitizePlainText(unknown.title, 100) || '暂未适配的卡片类型'}
         compact={compact}
         status="partial"

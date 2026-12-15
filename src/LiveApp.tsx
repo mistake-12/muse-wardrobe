@@ -203,7 +203,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
   const [briefingProv, setBriefingProv] = useState<DataProvenance>('demo_sample');
   const [weeklyCalendar, setWeeklyCalendar] = useState(() => createWeeklyCalendar());
   const [travelCapsule] = useState(() => createTokyoTravelCapsule());
-  const [products] = useState<MuseProduct[]>(() => createInitialProducts());
+  const [products, setProducts] = useState<MuseProduct[]>(() => createInitialProducts());
   const [discoverFeed, setDiscoverFeed] = useState<DiscoverFeedItem[]>(() =>
     createInitialDiscoverFeed(createInitialProducts()),
   );
@@ -284,6 +284,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
   const [syncError, setSyncError] = useState('');
   const [conflict, setConflict] = useState<Scene | null>(null);
   const [toast, setToast] = useState('');
+  const [lumiNavExpanded, setLumiNavExpanded] = useState(false);
   const [confirmed, setConfirmed] = useState<Record<string, string>>(() =>
     localRead(`${prefix}:confirmed`, {}),
   );
@@ -339,7 +340,16 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
       setBriefingData(br.data);
       setBriefingProv(br.provenance);
       setWeeklyCalendar(cal.data);
-      if (disc.data.items.length) setDiscoverFeed(disc.data.items);
+      if (disc.data.items.length) {
+        setDiscoverFeed(disc.data.items);
+        if (disc.provenance === 'live') {
+          const liveProducts = new Map<string, MuseProduct>();
+          for (const item of disc.data.items) {
+            if (item.product) liveProducts.set(item.product.id, item.product);
+          }
+          if (liveProducts.size > 0) setProducts([...liveProducts.values()]);
+        }
+      }
       setDiscoverProv(disc.provenance);
       setStyleProfile(sp.data);
       setProfileProv(sp.provenance);
@@ -844,6 +854,14 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
     () =>
       rawItems.map((raw, idx) => {
         const override = lifecycleOverrides[raw.id];
+        const extra = raw as ApiGarment & {
+          wear_count?: number;
+          tags?: string[];
+          brand?: string;
+          fit_notes?: string;
+          label_size?: string;
+          lifecycle_state?: MuseGarment['lifecycleState'];
+        };
         return {
           id: raw.id,
           name: raw.name,
@@ -851,10 +869,14 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           garmentKind: raw.garment_kind,
           color: raw.color,
           material: raw.material,
+          brand: extra.brand,
+          labelSize: extra.label_size,
+          fitNotes: extra.fit_notes,
+          tags: Array.isArray(extra.tags) ? extra.tags : [],
           imageAssetId: raw.image_asset_id,
           imageUrl: items[idx]?.image || '',
-          lifecycleState: override?.state || 'active',
-          wearCount: override?.wearCount ?? 0,
+          lifecycleState: override?.state || extra.lifecycle_state || 'active',
+          wearCount: override?.wearCount ?? extra.wear_count ?? 0,
           source: raw.source,
           revision: raw.revision,
         };
@@ -1253,10 +1275,30 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
         />
       );
 
-    if (page === 'discover')
+    if (page === 'discover') {
+      const garmentImgById = new Map(museGarments.map((g) => [g.id, g.imageUrl]));
+      const hydratedFeed = discoverFeed.map((item) => {
+        if (!item.inspiration) return item;
+        return {
+          ...item,
+          inspiration: {
+            ...item.inspiration,
+            hotspots: item.inspiration.hotspots.map((h) =>
+              h.matchedSource === 'owned' && !h.imageUrl
+                ? { ...h, imageUrl: garmentImgById.get(h.refId) }
+                : h,
+            ),
+            mixedReplicaItems: item.inspiration.mixedReplicaItems.map((m) =>
+              m.source === 'owned' && !m.imageUrl
+                ? { ...m, imageUrl: garmentImgById.get(m.refId) }
+                : m,
+            ),
+          },
+        };
+      });
       return (
         <DiscoverHub
-          feedItems={discoverFeed}
+          feedItems={hydratedFeed}
           products={products}
           provenance={discoverProv}
           savedIds={savedDiscoverIds}
@@ -1281,6 +1323,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           }
         />
       );
+    }
 
     if (page === 'lumi')
       return (
@@ -1290,6 +1333,9 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           owner={me.id}
           draft={d}
           aiEnabled={capabilities.ai_styling}
+          navCollapsed={!lumiNavExpanded}
+          onToggleNav={() => setLumiNavExpanded((v) => !v)}
+          onCollapseNav={() => setLumiNavExpanded(false)}
           flushDraft={() => flush(scene)}
           onTaskChange={rememberTask}
           garments={museGarments}
@@ -1379,9 +1425,64 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           styleProfile={styleProfile}
           schedules={schedules}
           currentOutfitForShare={briefingData.weather.recommendedOutfit}
+          garments={museGarments}
           garmentCount={items.length}
           savedLookCount={savedSnapshots.length}
           onMemoryAction={(id, action, st) => void handleLiveMemoryAction(id, action, st)}
+          onAddMemory={async ({ layer, statement }) => {
+            try {
+              const saved = await api.post<{ id?: string }>('/style-profile/memories', {
+                layer,
+                kind: 'explicit',
+                scope: 'persistent',
+                status: 'active',
+                statement,
+                confidence: 1,
+                evidence_refs: ['user:manual'],
+              });
+              setStyleProfile((prev) => ({
+                ...prev,
+                revision: prev.revision + 1,
+                memories: [
+                  {
+                    id: saved?.id || `mem-manual-${Date.now()}`,
+                    layer,
+                    kind: 'explicit',
+                    scope: 'persistent',
+                    status: 'active',
+                    statement,
+                    confidence: 1,
+                    evidenceRefs: ['user:manual'],
+                    evidenceSummary: '手动补充偏好',
+                    observedAt: new Date().toISOString(),
+                  },
+                  ...prev.memories,
+                ],
+              }));
+              notify('已记住这条穿搭偏好');
+            } catch {
+              setStyleProfile((prev) => ({
+                ...prev,
+                revision: prev.revision + 1,
+                memories: [
+                  {
+                    id: `mem-manual-${Date.now()}`,
+                    layer,
+                    kind: 'explicit',
+                    scope: 'persistent',
+                    status: 'active',
+                    statement,
+                    confidence: 1,
+                    evidenceRefs: ['user:manual'],
+                    evidenceSummary: '手动补充偏好',
+                    observedAt: new Date().toISOString(),
+                  },
+                  ...prev.memories,
+                ],
+              }));
+              notify('已记录这条穿搭偏好');
+            }
+          }}
           onTriggerDream={() => void handleLiveDream()}
           dreamBusy={dreamBusy}
           dreamNotice={dreamNotice}
@@ -1485,11 +1586,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           notify(`已记录实穿反馈：「${label}」`);
         }}
         recordedFeedbackIds={recordedWearFeedback}
-        aiStatus={
-          capabilities.ai_styling
-            ? '云端 Lumi 已接入 · 由你决定是否采纳'
-            : '云端造型服务未配置 · 可体验演示卡片'
-        }
+        aiStatus="和 Lumi 聊聊今天的安排，帮你搭好"
         feed={
           <section className="home-look-feed">
             <header>
@@ -1527,25 +1624,23 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
         >
           muse<span>.</span>
         </a>
-        <span className="desktop-label">MUSE 2.0 · CLOUD WARDROBE</span>
+        <span className="desktop-label">MUSE · 私人穿搭与社区</span>
         <h1>
           今天穿什么，
           <br />
           <em>从你的衣橱开始。</em>
         </h1>
         <p>
-          五大一级入口与全局共享试衣间/尺码顾问。
-          <br />
-          云端衣橱 · {me.display_name}
+          从已有衣物出发，发现灵感、在线试穿与 AI 搭配。
         </p>
         <div className="demo-divider" />
         <div className="demo-steps">
           {[
-            { page: 'today' as Page, title: '今日 Today', detail: '07:00 晨间简报 · 三场景画布' },
-            { page: 'discover' as Page, title: '发现 Discover', detail: '探索滑块 · 小红书×淘宝热点' },
-            { page: 'lumi' as Page, title: 'Lumi Agent', detail: '11 种动态卡片 · 多模态对话' },
-            { page: 'wardrobe' as Page, title: '衣橱 Wardrobe', detail: '私有上传 · AI 衣橱诊断' },
-            { page: 'profile' as Page, title: '我的 Profile', detail: 'Style DNA · 五层记忆 · 委托' },
+            { page: 'today' as Page, title: '今日', detail: '每日穿搭建议与场景搭配' },
+            { page: 'discover' as Page, title: '发现', detail: '穿搭社区与合身单品灵感' },
+            { page: 'lumi' as Page, title: 'Lumi', detail: '私人 AI 造型师对话' },
+            { page: 'wardrobe' as Page, title: '衣橱', detail: '单品管理与衣橱搭配' },
+            { page: 'profile' as Page, title: '我的', detail: '风格档案与个人偏好' },
           ].map((step, i) => (
             <button
               key={step.page}
@@ -1624,7 +1719,14 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             {renderPage()}
           </div>
 
-          <MuseTabBar current={currentTab} onNavigate={(tab) => navigate(tab)} />
+          <MuseTabBar
+            current={currentTab}
+            collapsed={currentTab === 'lumi' && !lumiNavExpanded}
+            onNavigate={(tab) => {
+              setLumiNavExpanded(false);
+              navigate(tab);
+            }}
+          />
 
           {toast && (
             <div className="toast" role="status">
@@ -1759,7 +1861,42 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             open={fittingRoom.open}
             initialMode={fittingRoom.mode}
             targetProduct={fittingRoom.product}
-            targetOutfit={fittingRoom.outfit}
+            targetOutfit={
+              fittingRoom.outfit || {
+                id: d.id,
+                title: '当前今日搭配',
+                tier: 'safe',
+                scene: d.scene,
+                revision: d.revision,
+                ownedCount: Object.keys(d.slots).length,
+                candidateCount: 0,
+                addedBudgetFen: 0,
+                knownSubtotalFen: 0,
+                costComplete: true,
+                currency: 'CNY',
+                unlockedCombinationsCount: 1,
+                unlockedEvidence: [],
+                createdAt: d.updated_at || new Date().toISOString(),
+                rationale: '当前衣橱今日搭配方案',
+                lockedSlots: [],
+                items: Object.entries(d.slots)
+                  .map(([slot, ref]) => {
+                    const g = museGarments.find((item) => item.id === ref?.ref_id);
+                    if (!g) return null;
+                    return {
+                      slot: slot as MuseGarment['category'],
+                      source: 'owned' as const,
+                      refId: g.id,
+                      name: g.name,
+                      imageUrl: g.imageUrl,
+                      priceFen: 0,
+                      currency: 'CNY' as const,
+                      locked: false,
+                    };
+                  })
+                  .filter((x): x is NonNullable<typeof x> => Boolean(x)),
+              }
+            }
             garments={museGarments}
             products={products}
             virtualCart={virtualCart}

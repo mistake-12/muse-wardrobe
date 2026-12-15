@@ -101,7 +101,7 @@ export function MemoryCard({
   return (
     <CardChrome
       cardType="MemoryCard"
-      kicker="5-LAYER MEMORY · 风格与偏好记忆"
+      kicker="风格偏好记忆"
       title={data?.headline || card.title || '确认你的穿搭偏好'}
       subtitle={card.subtitle}
       serifTitle

@@ -733,6 +733,7 @@ export function Muse2DemoShell({
                 styleProfile={styleProfile}
                 schedules={schedules}
                 currentOutfitForShare={briefingBundle.weather.recommendedOutfit}
+                garments={garments}
                 garmentCount={garments.length}
                 savedLookCount={savedLookCount}
                 onMemoryAction={handleMemoryAction}

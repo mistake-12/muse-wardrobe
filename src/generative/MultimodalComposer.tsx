@@ -609,7 +609,7 @@ export function MultimodalComposer({
 
           <div>
             <span className="gen-card-kicker" style={{ marginBottom: 6 }}>
-              模拟语音转写（无麦克风也可试）
+              快捷语音示例
             </span>
             <div className="gen-badge-row" style={{ marginTop: 6 }}>
               {SIMULATED_VOICE_SAMPLES.map((phrase) => (
@@ -632,63 +632,93 @@ export function MultimodalComposer({
         </div>
       )}
 
-      {/* Quick-Attach 8-Intent Multimodal Drawer */}
+      {/* Clean 4-Action Compact Tray (ChatGPT / Gemini style) */}
       {drawerOpen && (
         <div
-          className="gen-drawer-grid"
           role="region"
-          aria-label="多模态穿搭输入工具"
+          aria-label="快捷输入工具"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+            gap: 8,
+            padding: '10px 8px',
+            marginBottom: 8,
+            borderRadius: 18,
+            background: '#f8f9fb',
+            border: '1px solid #eceef2',
+          }}
         >
-          {MULTIMODAL_INTENT_SPECS.map((spec) => {
-            const selected = activeIntent === spec.id;
-            return (
-              <div
-                key={spec.id}
-                className={`gen-intent-tile ${selected ? 'is-selected' : ''}`}
-                role="button"
-                tabIndex={0}
-                onClick={() => handleIntentClick(spec)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    handleIntentClick(spec);
-                  }
+          {[
+            {
+              id: 'selfie_critique' as MultimodalIntent,
+              label: '传穿搭图',
+              icon: <Camera size={18} />,
+              mode: 'file' as const,
+            },
+            {
+              id: 'closet_photo_batch_intake' as MultimodalIntent,
+              label: '拍衣橱',
+              icon: <ScanSearch size={18} />,
+              mode: 'file' as const,
+            },
+            {
+              id: 'product_image_evaluate' as MultimodalIntent,
+              label: '查单品图',
+              icon: <ShoppingBag size={18} />,
+              mode: 'file' as const,
+            },
+            {
+              id: 'xhs_link_extract' as MultimodalIntent,
+              label: '贴链接',
+              icon: <Link2 size={18} />,
+              mode: 'link' as const,
+            },
+          ].map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setActiveIntent(item.id);
+                setDrawerOpen(false);
+                if (item.mode === 'link') {
+                  setShareOpen(true);
+                } else {
+                  pendingFileIntentRef.current = item.id;
+                  fileInputRef.current?.click();
+                }
+              }}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                padding: '10px 4px',
+                borderRadius: 14,
+                border: '1px solid #eef0f4',
+                background: '#ffffff',
+                color: '#1f242c',
+                cursor: 'pointer',
+              }}
+            >
+              <span
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 10,
+                  background: '#eef5ff',
+                  color: '#2563eb',
+                  display: 'grid',
+                  placeItems: 'center',
                 }}
               >
-                <span className="gen-intent-icon">{intentIcon(spec.id)}</span>
-                <div className="gen-intent-copy">
-                  <strong>{spec.label}</strong>
-                  <small>{spec.shortDesc}</small>
-                  {selected && spec.accepts === 'image' && (
-                    <div className="gen-badge-row" style={{ marginTop: 6 }}>
-                      <button
-                        type="button"
-                        className="gen-btn gen-btn--primary gen-btn--sm"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          pendingFileIntentRef.current = spec.id;
-                          fileInputRef.current?.click();
-                        }}
-                      >
-                        <ImageIcon size={12} />
-                        选本地图
-                      </button>
-                      <button
-                        type="button"
-                        className="gen-btn gen-btn--sm"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          attachDemoSample(spec);
-                        }}
-                      >
-                        用示例图
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+                {item.icon}
+              </span>
+              <span style={{ fontSize: 11.5, fontWeight: 500, color: '#344054' }}>
+                {item.label}
+              </span>
+            </button>
+          ))}
         </div>
       )}
 
@@ -735,9 +765,9 @@ export function MultimodalComposer({
         <button
           type="button"
           className={`gen-composer-icon-btn ${drawerOpen ? 'is-active' : ''}`}
-          aria-label="展开多模态输入"
+          aria-label="展开更多输入方式"
           aria-expanded={drawerOpen}
-          title="多模态工具（自拍/截图/商品图/衣柜/日程）"
+          title="传图、选衣橱或粘贴链接"
           disabled={disabled}
           onClick={() => {
             setDrawerOpen((prev) => !prev);
@@ -745,23 +775,7 @@ export function MultimodalComposer({
             setVoiceOpen(false);
           }}
         >
-          <Plus size={16} />
-        </button>
-
-        <button
-          type="button"
-          className={`gen-composer-icon-btn ${shareOpen ? 'is-active' : ''}`}
-          aria-label="从外部应用分享链接"
-          aria-expanded={shareOpen}
-          title="粘贴小红书或淘宝链接"
-          disabled={disabled}
-          onClick={() => {
-            setShareOpen((prev) => !prev);
-            setDrawerOpen(false);
-            setVoiceOpen(false);
-          }}
-        >
-          <Share2 size={15} />
+          <Plus size={18} />
         </button>
 
         <textarea
@@ -774,13 +788,15 @@ export function MultimodalComposer({
           placeholder={
             placeholder ||
             currentSpec?.placeholder ||
-            '说说场合、预算，或贴一条小红书/淘宝链接…'
+            '问 Lumi 今天穿什么…'
           }
           value={text}
           onChange={(event) => {
             setText(event.target.value);
             event.target.style.height = 'auto';
-            event.target.style.height = `${Math.min(108, event.target.scrollHeight)}px`;
+            const nextH = Math.min(104, event.target.scrollHeight);
+            event.target.style.height = `${nextH}px`;
+            event.target.style.overflowY = event.target.scrollHeight > 104 ? 'auto' : 'hidden';
           }}
           onKeyDown={(event) => {
             if (
@@ -806,7 +822,7 @@ export function MultimodalComposer({
             setShareOpen(false);
           }}
         >
-          <Mic size={15} />
+          <Mic size={17} />
         </button>
 
         <button

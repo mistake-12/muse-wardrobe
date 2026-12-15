@@ -1,26 +1,16 @@
 import { useState } from 'react';
 import {
-  AlertTriangle,
-  ArrowUpRight,
   ChevronDown,
   ChevronUp,
-  Ruler,
-  ShoppingBag,
+  Layers,
   Sparkles,
-  Wand2,
 } from 'lucide-react';
-import {
-  formatFenYuan,
-  type GenerativeCardAction,
-  type ProductCard as ProductCardType,
+import type {
+  GenerativeCardAction,
+  ProductCard as ProductCardType,
 } from '../../types/muse2';
-import { CardChrome, SafeCardImage } from '../CardChrome';
-import {
-  PRICE_BASIS_LABELS,
-  formatShortTimestamp,
-  safeExternalUrl,
-  sanitizePlainText,
-} from '../utils';
+import { SafeCardImage } from '../CardChrome';
+import { sanitizePlainText } from '../utils';
 
 export type ProductCardProps = {
   card: ProductCardType;
@@ -30,339 +20,305 @@ export type ProductCardProps = {
   compact?: boolean;
 };
 
+export type ProductShelfCardProps = {
+  cards: ProductCardType[];
+  onAction?: (action: GenerativeCardAction, card: ProductCardType) => void;
+  onPreviewImage?: (url: string, alt: string) => void;
+};
+
+const JUNK_PRODUCT_RE =
+  /护士|医院|工作服|制服|情趣|内衣|文胸|打底裤袜|丝袜|儿童|童装|男童|女童|宠物|手机壳|发卡|发圈|贴纸|挂件|鞋垫|袜子/;
+
+export function isClothingProductTitle(title: string | undefined): boolean {
+  if (!title) return false;
+  return !JUNK_PRODUCT_RE.test(title);
+}
+
+export function cleanGarmentDisplayTitle(raw: string | undefined, maxLen = 22): string {
+  const text = sanitizePlainText(raw, 80)
+    .replace(/【[^】]*】|\[[^\]]*\]/g, ' ')
+    .replace(
+      /(202[4-7]年?|春秋季?|秋冬季?|夏秋季?|新款|爆款|网红|同款|官方旗舰店|旗舰店|正品|特价|包邮|现货|女装|韩版|设计感小众|小众设计感|高级感|百搭|显瘦|减龄|气质|宽松版型)/g,
+      ' ',
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+  const clean = text || sanitizePlainText(raw, maxLen) || '精选搭配单品';
+  return clean.length > maxLen ? `${clean.slice(0, maxLen)}…` : clean;
+}
+
+/**
+ * Consolidated horizontal garment gallery when Lumi returns 2+ ProductCards
+ * in one reply — clothing-first, zero price/vendor clutter, single-tap preview.
+ */
+export function ProductShelfCard({
+  cards,
+  onAction,
+  onPreviewImage,
+}: ProductShelfCardProps) {
+  const validCards = cards.filter((c) => Boolean(c.data?.product));
+  const [activeIdx, setActiveIdx] = useState(0);
+
+  if (validCards.length === 0) return null;
+
+  const safeIdx = Math.min(activeIdx, validCards.length - 1);
+  const activeCard = validCards[safeIdx];
+  const activeProduct = activeCard.data.product;
+  const activeTitle = cleanGarmentDisplayTitle(activeProduct.title, 26);
+  const activeGain = activeProduct.wardrobeGain;
+  const activeUnlocked = activeGain?.unlockedOutfitCount ?? 0;
+
+  return (
+    <article
+      className="gen-shelf-card"
+      data-card-type="ProductShelfCard"
+      aria-label={`推荐搭配单品（共 ${validCards.length} 件）`}
+    >
+      <div className="gen-shelf-head">
+        <span className="gen-shelf-kicker">精选候补单品</span>
+        <span className="gen-shelf-count">{validCards.length} 件可搭</span>
+      </div>
+
+      <div className="gen-shelf-track" role="listbox" aria-label="横向滑动查看推荐单品">
+        {validCards.map((c, idx) => {
+          const prod = c.data.product;
+          const isSelected = idx === safeIdx;
+          const title = cleanGarmentDisplayTitle(prod.title, 18);
+          const unlocked = prod.wardrobeGain?.unlockedOutfitCount ?? 0;
+          const matched = prod.wardrobeGain?.matchedGarmentCount ?? 0;
+          const cue =
+            unlocked > 0
+              ? `可解锁 +${unlocked} 套`
+              : matched > 0
+                ? `可搭衣橱 ${matched} 件`
+                : '适配当前风格';
+
+          return (
+            <button
+              key={c.id || prod.id || idx}
+              type="button"
+              role="option"
+              aria-selected={isSelected}
+              className={`gen-shelf-item${isSelected ? ' is-selected' : ''}`}
+              onClick={() => {
+                if (isSelected && prod.imageUrls[0] && onPreviewImage) {
+                  onPreviewImage(prod.imageUrls[0], title);
+                } else {
+                  setActiveIdx(idx);
+                }
+              }}
+            >
+              <div className="gen-shelf-photo">
+                <SafeCardImage
+                  src={prod.imageUrls[0]}
+                  alt={title}
+                  fallbackLabel="单品图"
+                />
+              </div>
+              <div className="gen-shelf-meta">
+                <strong className="gen-shelf-title">{title}</strong>
+                <span className="gen-shelf-cue">{cue}</span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="gen-shelf-footer">
+        <div className="gen-shelf-active-label">
+          <span>{activeTitle}</span>
+          {activeUnlocked > 0 && (
+            <small>搭出 +{activeUnlocked} 套新穿法</small>
+          )}
+        </div>
+        <div className="gen-shelf-actions">
+          <button
+            type="button"
+            className="m2-btn sm primary"
+            style={{ flex: 1, height: 36, borderRadius: 10 }}
+            onClick={() =>
+              onAction?.(
+                {
+                  id: 'try_on',
+                  label: '试穿这件',
+                  variant: 'primary',
+                  targetRef: activeProduct.id,
+                  payload: {
+                    productId: activeProduct.id,
+                    itemName: activeTitle,
+                    imageUrl: activeProduct.imageUrls[0],
+                  },
+                },
+                activeCard,
+              )
+            }
+          >
+            <Sparkles size={13} />
+            试穿这件
+          </button>
+          <button
+            type="button"
+            className="m2-btn sm soft"
+            style={{ flex: 1, height: 36, borderRadius: 10 }}
+            onClick={() =>
+              onAction?.(
+                {
+                  id: 'after_buying',
+                  label: '看衣橱搭配',
+                  variant: 'secondary',
+                  targetRef: activeProduct.id,
+                  payload: {
+                    productId: activeProduct.id,
+                    itemName: activeTitle,
+                    unlockedCount: activeUnlocked,
+                  },
+                },
+                activeCard,
+              )
+            }
+          >
+            <Layers size={13} />
+            看衣橱搭配
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+/**
+ * Minimalist single-product clothing-first card (no prices/vendor/button overload).
+ */
 export function ProductCard({
   card,
   onAction,
   onPreviewImage,
-  onRetry,
-  compact = false,
 }: ProductCardProps) {
-  const [afterBuyExpanded, setAfterBuyExpanded] = useState(false);
+  const [combosExpanded, setCombosExpanded] = useState(false);
   const product = card.data?.product;
-  const emit = (action: GenerativeCardAction) => onAction?.(action, card);
+  if (!product) return null;
 
-  const safeSourceUrl = product ? safeExternalUrl(product.url) : '';
-  const gain = product?.wardrobeGain;
+  const emit = (action: GenerativeCardAction) => onAction?.(action, card);
+  const cleanTitle = cleanGarmentDisplayTitle(product.title || card.title, 26);
+  const gain = product.wardrobeGain;
   const unlockedCount = gain?.unlockedOutfitCount ?? 0;
   const matchedCount = gain?.matchedGarmentCount ?? 0;
   const combos = gain?.combinations || [];
 
+  const matchLine = gain?.duplicateWarning
+    ? '衣橱中已有相近款，可先对比版型'
+    : unlockedCount > 0
+      ? `可与现有 ${matchedCount || 3} 件单品组合 · 解锁 +${unlockedCount} 套`
+      : matchedCount > 0
+        ? `可与你衣橱中 ${matchedCount} 件单品直接搭配`
+        : '适配当前衣橱风格与配色';
+
   return (
-    <CardChrome
-      cardType="ProductCard"
-      kicker={
-        product?.shop?.isTmall
-          ? 'TMALL CANDIDATE · 候选商品'
-          : 'TAOBAO CANDIDATE · 候选商品'
-      }
-      title={product?.title || card.title}
-      subtitle={card.subtitle}
-      compact={compact}
-      status={
-        card.status === 'ready' && !product
-          ? 'empty'
-          : card.stale
-            ? 'stale'
-            : card.status
-      }
-      statusMessage={card.riskNotice || undefined}
-      onRetry={onRetry}
-      badges={
-        product ? (
-          <>
-            <span className="gen-pill gen-pill--neutral">尚未拥有</span>
-            {product.shop?.isTmall && (
-              <span className="gen-pill gen-pill--ink">天猫</span>
-            )}
-            {product.sponsored === true && (
-              <span className="gen-pill gen-pill--wishlist">推广商品</span>
-            )}
-            {gain?.duplicateWarning ? (
-              <span className="gen-pill gen-pill--wishlist">衣橱已有相似款</span>
-            ) : (
-              unlockedCount > 0 && (
-                <span className="gen-pill gen-pill--owned gen-tabular">
-                  衣橱增益 +{unlockedCount} 套新搭配
-                </span>
-              )
-            )}
-          </>
-        ) : undefined
-      }
-      footer={
-        product ? (
-          <>
-            <button
-              type="button"
-              className={`gen-btn ${afterBuyExpanded ? 'gen-btn--active' : 'gen-btn--primary'}`}
-              aria-expanded={afterBuyExpanded}
-              onClick={() => {
-                const next = !afterBuyExpanded;
-                setAfterBuyExpanded(next);
-                emit({
-                  id: 'after_buying',
-                  label: '买它之后',
-                  variant: 'primary',
-                  targetRef: product.id,
-                  payload: {
-                    productId: product.id,
-                    itemName: product.title,
-                    unlockedCount,
-                    expanded: next,
-                  },
-                });
-              }}
-            >
-              <Wand2 size={13} />
-              买它之后
-            </button>
-
-            <button
-              type="button"
-              className="gen-btn"
-              onClick={() =>
-                emit({
-                  id: 'check_size',
-                  label: '尺码推荐',
-                  variant: 'secondary',
-                  targetRef: product.id,
-                  payload: {
-                    productId: product.id,
-                    itemName: product.title,
-                  },
-                })
-              }
-            >
-              <Ruler size={13} />
-              尺码推荐
-            </button>
-
-            <button
-              type="button"
-              className="gen-btn gen-btn--soft"
-              onClick={() =>
-                emit({
-                  id: 'try_on',
-                  label: '试穿',
-                  variant: 'secondary',
-                  targetRef: product.id,
-                  payload: {
-                    productId: product.id,
-                    itemName: product.title,
-                    imageUrl: product.imageUrls[0],
-                  },
-                })
-              }
-            >
-              <Sparkles size={13} />
-              试穿
-            </button>
-
-            <button
-              type="button"
-              className="gen-btn gen-btn--soft"
-              onClick={() =>
-                emit({
-                  id: 'add_to_fitting_room',
-                  label: '加入试衣间',
-                  variant: 'secondary',
-                  targetRef: product.id,
-                  payload: {
-                    productId: product.id,
-                    itemName: product.title,
-                    priceFen: product.priceFen,
-                  },
-                })
-              }
-            >
-              <ShoppingBag size={13} />
-              加入试衣间
-            </button>
-
-            {safeSourceUrl && (
-              <a
-                href={safeSourceUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                referrerPolicy="no-referrer"
-                className="gen-btn gen-btn--ghost gen-btn--sm"
-                onClick={() =>
-                  emit({
-                    id: 'open_source',
-                    label: '查看来源',
-                    variant: 'ghost',
-                    targetRef: product.id,
-                    payload: {
-                      productId: product.id,
-                      url: safeSourceUrl,
-                    },
-                  })
-                }
-              >
-                查看来源
-                <ArrowUpRight size={12} />
-              </a>
-            )}
-          </>
-        ) : undefined
-      }
-      footnote={
-        product && (
-          <>
-            <span>
-              {formatShortTimestamp(product.queriedAt)} 查询 · 价格以原平台结算页为准
-            </span>
-            <span>商品未加入衣橱</span>
-          </>
-        )
-      }
+    <article
+      className="gen-clean-product-card"
+      data-card-type="ProductCard"
+      aria-label={cleanTitle}
     >
-      {product && (
-        <>
-          <div className="gen-product-hero">
-            <div className="gen-product-thumb">
-              <SafeCardImage
-                src={product.imageUrls[0]}
-                alt={product.title}
-                fallbackLabel="商品图暂缺"
-                onClick={
-                  onPreviewImage
-                    ? (url) => onPreviewImage(url, product.title)
-                    : undefined
-                }
-              />
-            </div>
+      <div className="gen-clean-product-row">
+        <div className="gen-clean-product-photo">
+          <SafeCardImage
+            src={product.imageUrls[0]}
+            alt={cleanTitle}
+            fallbackLabel="单品图"
+            onClick={
+              onPreviewImage
+                ? (url) => onPreviewImage(url, cleanTitle)
+                : undefined
+            }
+          />
+        </div>
+        <div className="gen-clean-product-info">
+          <span className="gen-shelf-kicker">推荐单品</span>
+          <strong className="gen-clean-product-title">{cleanTitle}</strong>
+          <span className="gen-clean-product-cue">{matchLine}</span>
+          {card.data?.highlightNote && (
+            <p className="gen-clean-product-note">
+              {sanitizePlainText(card.data.highlightNote, 90)}
+            </p>
+          )}
+          {combos.length > 0 && (
+            <button
+              type="button"
+              className="gen-inline-expand-btn"
+              aria-expanded={combosExpanded}
+              onClick={() => setCombosExpanded((v) => !v)}
+            >
+              {combosExpanded ? '收起搭配思路' : `查看 ${combos.length} 套搭配思路`}
+              {combosExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+            </button>
+          )}
+        </div>
+      </div>
 
-            <div className="gen-product-info">
-              <div className="gen-price-line">
-                <strong className="gen-price-value">
-                  {formatFenYuan(product.priceFen)}
-                </strong>
-                <span className="gen-price-basis">
-                  {PRICE_BASIS_LABELS[product.priceBasis] || '参考价'}
-                </span>
-              </div>
-
-              <div className="gen-card-subtitle" style={{ margin: 0 }}>
-                {sanitizePlainText(product.shop?.name, 50) || '店铺信息未返回'}
-                {product.shop?.salesText
-                  ? ` · ${sanitizePlainText(product.shop.salesText, 24)}`
-                  : ''}
-              </div>
-
-              {product.skuSummary?.sizesAvailable?.length ? (
-                <div className="gen-badge-row">
-                  {product.skuSummary.sizesAvailable.slice(0, 5).map((sz) => (
-                    <span
-                      key={sz}
-                      className={`gen-pill ${
-                        product.skuSummary?.selectedSize === sz
-                          ? 'gen-pill--ink'
-                          : 'gen-pill--neutral'
-                      }`}
-                      style={{ padding: '2px 7px', fontSize: 10 }}
-                    >
-                      {sz}
+      {combosExpanded && combos.length > 0 && (
+        <div className="gen-clean-combos">
+          {combos.slice(0, 3).map((combo) => (
+            <div key={combo.combinationId} className="gen-clean-combo-row">
+              <strong>{sanitizePlainText(combo.title, 36)}</strong>
+              <div className="gen-badge-row">
+                {(combo.garmentNames?.length ? combo.garmentNames : combo.garmentIds)
+                  .slice(0, 4)
+                  .map((g, idx) => (
+                    <span key={`${combo.combinationId}-${idx}`} className="gen-pill gen-pill--owned">
+                      {sanitizePlainText(g, 20)}
                     </span>
                   ))}
-                </div>
-              ) : null}
-
-              {card.data?.fitPreviewLabel && (
-                <span className="gen-card-subtitle" style={{ margin: 0, color: 'var(--gen-wine)' }}>
-                  尺码预判：{sanitizePlainText(card.data.fitPreviewLabel, 60)}
-                </span>
-              )}
-            </div>
-          </div>
-
-          {gain?.duplicateWarning ? (
-            <div className="gen-gain-strip gen-gain-strip--duplicate">
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7 }}>
-                <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-                <span>
-                  {sanitizePlainText(
-                    gain.duplicateSummary ||
-                      `衣橱中已有 ${gain.duplicateGarmentIds.length || 1} 件相似款，建议先看差异再决定是否入手。`,
-                    180,
-                  )}
-                </span>
               </div>
             </div>
-          ) : (
-            <div className="gen-gain-strip">
-              <div>
-                <strong className="gen-tabular">
-                  衣橱增益 +{unlockedCount} 套新搭配
-                </strong>
-                <div style={{ fontSize: 11, opacity: 0.9, marginTop: 2 }}>
-                  可与现有 {matchedCount} 件衣橱单品直接组合
-                  {gain?.sceneCount ? ` · 覆盖 ${gain.sceneCount} 个日常场景` : ''}
-                </div>
-              </div>
-              {combos.length > 0 && (
-                <button
-                  type="button"
-                  className="gen-btn gen-btn--sm"
-                  aria-expanded={afterBuyExpanded}
-                  onClick={() => setAfterBuyExpanded((prev) => !prev)}
-                >
-                  {afterBuyExpanded ? '收起' : '看证据'}
-                  {afterBuyExpanded ? (
-                    <ChevronUp size={12} />
-                  ) : (
-                    <ChevronDown size={12} />
-                  )}
-                </button>
-              )}
-            </div>
-          )}
-
-          {card.data?.highlightNote && (
-            <div className="gen-editorial-note">
-              <strong>买手点评：</strong>
-              {sanitizePlainText(card.data.highlightNote, 240)}
-            </div>
-          )}
-
-          {afterBuyExpanded && combos.length > 0 && (
-            <div className="gen-afterbuy">
-              <div className="gen-afterbuy-list" style={{ paddingTop: 11 }}>
-                {combos.map((combo) => (
-                  <div key={combo.combinationId} className="gen-afterbuy-combo">
-                    <div className="gen-afterbuy-combo-head">
-                      <strong>{sanitizePlainText(combo.title, 60)}</strong>
-                      <span className="gen-pill gen-pill--neutral">
-                        {combo.scene}
-                      </span>
-                    </div>
-                    <div className="gen-afterbuy-pieces">
-                      {(combo.garmentNames?.length
-                        ? combo.garmentNames
-                        : combo.garmentIds
-                      ).map((g, idx) => (
-                        <span
-                          key={`${combo.combinationId}-${idx}`}
-                          className="gen-pill gen-pill--owned"
-                        >
-                          {sanitizePlainText(g, 28)}
-                        </span>
-                      ))}
-                    </div>
-                    <p
-                      className="gen-card-subtitle"
-                      style={{ margin: 0, color: 'var(--gen-ink-soft)' }}
-                    >
-                      {sanitizePlainText(combo.rationale, 160)}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </>
+          ))}
+        </div>
       )}
-    </CardChrome>
+
+      <div className="gen-shelf-actions" style={{ paddingTop: 2 }}>
+        <button
+          type="button"
+          className="m2-btn sm primary"
+          style={{ flex: 1, height: 36, borderRadius: 10 }}
+          onClick={() =>
+            emit({
+              id: 'try_on',
+              label: '试穿这件',
+              variant: 'primary',
+              targetRef: product.id,
+              payload: {
+                productId: product.id,
+                itemName: cleanTitle,
+                imageUrl: product.imageUrls[0],
+              },
+            })
+          }
+        >
+          <Sparkles size={13} />
+          试穿这件
+        </button>
+        <button
+          type="button"
+          className="m2-btn sm soft"
+          style={{ flex: 1, height: 36, borderRadius: 10 }}
+          onClick={() =>
+            emit({
+              id: 'after_buying',
+              label: '看衣橱搭配',
+              variant: 'secondary',
+              targetRef: product.id,
+              payload: {
+                productId: product.id,
+                itemName: cleanTitle,
+                unlockedCount,
+              },
+            })
+          }
+        >
+          <Layers size={13} />
+          看衣橱搭配
+        </button>
+      </div>
+    </article>
   );
 }
 

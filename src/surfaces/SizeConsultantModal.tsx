@@ -159,7 +159,7 @@ export function SizeConsultantModal({
       open={open}
       fullHeight
       title="个人尺码顾问"
-      subtitle="三档案成衣厘米比对 · 不使用人体围度直接相减"
+      subtitle="结合你的身形与合身参考衣给出尺码建议"
       onClose={onClose}
     >
       <div className="m2-rail" role="tablist" aria-label="尺码顾问分区" style={{ marginBottom: 12 }}>
@@ -366,7 +366,7 @@ export function SizeConsultantModal({
           {/* Post-Purchase Fit Feedback Loop */}
           <section className="m2-card paper" aria-label="购后合身反馈">
             <div className="m2-card-head" style={{ marginBottom: 4 }}>
-              <h3 style={{ fontSize: 14 }}>买后合身度反馈（回写 FitProfile）</h3>
+              <h3 style={{ fontSize: 14 }}>买后合身度反馈</h3>
               <span className="m2-badge">已记录 {fitProfile.fitFeedback.length} 条</span>
             </div>
             <p className="m2-subtitle" style={{ marginTop: 0 }}>
@@ -404,7 +404,7 @@ export function SizeConsultantModal({
                 }}
               >
                 <Check size={14} />
-                {feedbackSubmitted ? '已回写个人尺码档案 FitProfile' : '保存合身反馈并校准尺码档案'}
+                {feedbackSubmitted ? '已保存并更新尺码建议' : '保存合身反馈'}
               </button>
             </div>
           </section>

@@ -31,9 +31,10 @@ const styles = stylex.create({
 export interface MuseTabBarProps {
   current: Muse2Tab;
   onNavigate: (tab: Muse2Tab) => void;
+  collapsed?: boolean;
 }
 
-export function MuseTabBar({ current, onNavigate }: MuseTabBarProps) {
+export function MuseTabBar({ current, onNavigate, collapsed = false }: MuseTabBarProps) {
   const actionRef = useRef(onNavigate);
   useLayoutEffect(() => {
     actionRef.current = onNavigate;
@@ -50,18 +51,23 @@ export function MuseTabBar({ current, onNavigate }: MuseTabBarProps) {
     [select],
   );
 
-  return <MuseTabBarSurface current={selection} onNavigate={handleNavigate} />;
+  return <MuseTabBarSurface current={selection} onNavigate={handleNavigate} collapsed={collapsed} />;
 }
 
 const MuseTabBarSurface = memo(function MuseTabBarSurface({
   current,
   onNavigate,
+  collapsed,
 }: {
   current: Muse2Tab;
   onNavigate: (tab: Muse2Tab) => void;
+  collapsed: boolean;
 }) {
   return (
-    <div className="muse-tabbar-dock has-ai muse2-dock">
+    <div
+      className={`muse-tabbar-dock has-ai muse2-dock${collapsed ? ' is-collapsed' : ''}`}
+      aria-hidden={collapsed || undefined}
+    >
       <TabBar
         aria-label="MUSE 主导航"
         layout="phone"

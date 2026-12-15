@@ -29,7 +29,9 @@ import {
   runDreamConsolidation,
 } from '../../packages/qoder/memory-v2.mjs';
 import {
+  buildInspirationCard,
   buildOutfitCard,
+  buildProductCard,
   buildReportCard,
   buildTaskCard,
   buildTryOnCard,
@@ -157,6 +159,7 @@ async function productDetail(
       product,
       size_info: product.size_info ?? extractProductSizeInfo(product),
       cached: true,
+      card: buildProductCard(product),
     };
   }
   id = snapshot?.data.external_id ?? id;
@@ -169,9 +172,9 @@ async function productDetail(
   const product = categoryOf(normalizeTaobaoItemDetail(raw));
   if (product.external_id !== itemId) missing();
   const size_info = extractProductSizeInfo(raw);
-  return { product, size_info, cached: raw.cached };
+  return { product, size_info, cached: raw.cached, card: buildProductCard(product) };
 }
-async function productSearch(services, ownerId, args, wardrobe) {
+async function productSearch(services, ownerId, args, wardrobe, db = null) {
   const {
     min_price_fen: min,
     max_price_fen: max,
@@ -195,11 +198,21 @@ async function productSearch(services, ownerId, args, wardrobe) {
     )
     .slice(0, 5)
     .map((p) => ({ ...p, wardrobe_gain: calculateWardrobeGain(p, wardrobe) }));
+  if (db) {
+    for (const p of data) {
+      await db.query(
+        `INSERT INTO product_snapshots(id,owner_id,platform,external_id,data,queried_at) VALUES($1,$2,$3,$4,$5,$6)
+ ON CONFLICT(id) DO UPDATE SET data=excluded.data,queried_at=excluded.queried_at,updated_at=now() WHERE product_snapshots.owner_id=excluded.owner_id`,
+        [ownerId + ':' + p.id, ownerId, p.platform, p.external_id, p, p.queried_at],
+      );
+    }
+  }
   return {
     kind: 'product_search_result',
     data,
     cached: raw.cached,
     fetched_at: raw.fetched_at,
+    blocks: data.map((p) => buildProductCard(p)),
   };
 }
 async function notes(services, ownerId, input) {
@@ -211,7 +224,11 @@ async function notes(services, ownerId, input) {
     'xiaohongshu',
     scope(ownerId),
   );
-  return agentInspirationResult(result);
+  const out = agentInspirationResult(result);
+  return {
+    ...out,
+    blocks: (out.data ?? []).slice(0, 5).map((n) => buildInspirationCard(n)),
+  };
 }
 
 async function resolveItem(db, services, ownerId, wardrobe, item) {
@@ -759,7 +776,7 @@ export async function executeMuse2Tool({
       });
     }
     case 'search_products':
-      return productSearch(services, ownerId, a, await wardrobe());
+      return productSearch(services, ownerId, a, await wardrobe(), db);
     case 'get_product_detail':
       return productDetail(db, services, ownerId, a.product_id);
     case 'get_trends': {

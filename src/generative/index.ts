@@ -70,6 +70,7 @@ export {
   parseLumiReplyEnvelope,
   parseSharedInput,
   safeCardImageUrl,
+  buildXhsSearchUrl,
   safeExternalUrl,
   sanitizeGenerativeAction,
   sanitizePlainText,

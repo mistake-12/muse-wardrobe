@@ -51,11 +51,7 @@ export function CalendarCard({
   return (
     <CardChrome
       cardType="CalendarCard"
-      kicker={
-        isTravel
-          ? 'SMART TRAVEL PACKING · 胶囊行李规划'
-          : 'WEEKLY OUTFIT CALENDAR · 一周衣历'
-      }
+      kicker={isTravel ? '胶囊行李规划' : '一周穿搭排期'}
       title={
         isTravel && capsule
           ? `${sanitizePlainText(capsule.destination, 24)} ${capsule.daysCount} 天 · 仅带 ${capsule.totalGarmentCount} 件行李`
