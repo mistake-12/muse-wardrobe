@@ -655,6 +655,7 @@ export function Muse2DemoShell({
             {screen === 'discover' && (
               <DiscoverHub
                 feedItems={discoverFeed}
+                garments={garments}
                 products={products}
                 provenance="demo_sample"
                 savedIds={savedDiscoverIds}

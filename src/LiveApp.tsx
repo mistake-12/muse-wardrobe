@@ -1299,6 +1299,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
       return (
         <DiscoverHub
           feedItems={hydratedFeed}
+          garments={museGarments}
           products={products}
           provenance={discoverProv}
           savedIds={savedDiscoverIds}

@@ -15,7 +15,7 @@ import {
 import {
   type DiscoverFeedItem,
   type DiscoverSubTab,
-  type InspirationHotspot,
+  type MuseGarment,
   type MuseProduct,
 } from '../types/muse2.ts';
 import {
@@ -43,6 +43,7 @@ const SAVED_BUCKETS = [
 
 export interface DiscoverHubProps {
   feedItems: DiscoverFeedItem[];
+  garments?: MuseGarment[];
   products: MuseProduct[];
   provenance: DataProvenance;
   savedIds: string[];
@@ -56,6 +57,7 @@ export interface DiscoverHubProps {
 
 export function DiscoverHub({
   feedItems,
+  garments = [],
   products,
   savedIds,
   onToggleSaved,
@@ -69,7 +71,6 @@ export function DiscoverHub({
   const [styleChannelId, setStyleChannelId] = useState<string>('all');
   const [shopFilter, setShopFilter] = useState<string>('all');
   const [savedBucket, setSavedBucket] = useState<'all' | 'inspiration' | 'wishlist_product' | 'to_try_outfit'>('all');
-  const [selectedHotspots, setSelectedHotspots] = useState<Record<string, string>>({});
   const [activePost, setActivePost] = useState<DiscoverFeedItem | null>(null);
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
 
@@ -93,17 +94,23 @@ export function DiscoverHub({
     setActivePost(item);
   };
 
+  const resolveReplicaImage = (entry: { refId: string; label: string; source: string; imageUrl?: string }) => {
+    if (entry.imageUrl) return entry.imageUrl;
+    const cleanLabel = entry.label.replace(/^体验\s*·\s*/, '');
+    if (entry.source === 'owned') {
+      const g = garments.find(
+        (x) => x.id === entry.refId || x.name === entry.label || x.name === cleanLabel,
+      );
+      if (g?.imageUrl) return g.imageUrl;
+    }
+    const p = products.find((x) => x.id === entry.refId || x.externalId === entry.refId);
+    return p?.imageUrls[0] || '';
+  };
+
   const renderCommunityCard = (item: DiscoverFeedItem) => {
     const inspo = item.inspiration!;
-    const activeHotspotId = selectedHotspots[item.id] || inspo.hotspots[0]?.id;
-    const activeHotspot: InspirationHotspot | undefined =
-      inspo.hotspots.find((h) => h.id === activeHotspotId) || inspo.hotspots[0];
-    const linkedProduct =
-      activeHotspot?.matchedSource === 'taobao'
-        ? findProductById(activeHotspot.refId)
-        : item.product || findProductById(inspo.mixedReplicaItems.find((m) => m.source === 'taobao')?.refId || '');
     const isSaved = savedIds.includes(item.id);
-    const photoCount = (inspo.images?.length || (inspo.coverUrl ? 1 : 0));
+    const photoCount = inspo.images?.length || (inspo.coverUrl ? 1 : 0);
 
     return (
       <article className="m2-fusion-card" key={item.id} aria-label={inspo.title}>
@@ -127,13 +134,7 @@ export function DiscoverHub({
             loading="lazy"
             referrerPolicy="no-referrer"
           />
-          <div className="m2-hotspot-overlay-top">
-            <span
-              className="m2-badge"
-              style={{ background: 'rgba(255,255,255,0.92)', borderColor: 'transparent', color: 'var(--m2-ink)' }}
-            >
-              {inspo.authorName}
-            </span>
+          <div className="m2-hotspot-overlay-top" style={{ justifyContent: 'flex-end' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               {photoCount > 1 && (
                 <span
@@ -159,39 +160,14 @@ export function DiscoverHub({
             </div>
           </div>
 
-          {inspo.hotspots.map((hs) => {
-            const active = hs.id === activeHotspot?.id;
-            return (
-              <button
-                key={hs.id}
-                type="button"
-                className={`m2-hotspot-pin${hs.matchedSource === 'owned' ? ' owned' : ''}${active ? ' active' : ''}`}
-                style={{ left: `${hs.xPercent}%`, top: `${hs.yPercent}%` }}
-                aria-pressed={active}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedHotspots((prev) => ({ ...prev, [item.id]: hs.id }));
-                }}
-              >
-                {hs.label}
-              </button>
-            );
-          })}
-
           <div className="m2-hotspot-overlay-bottom">
-            <span
-              className="m2-badge"
-              style={{ background: 'rgba(24,22,24,0.62)', color: '#fff', borderColor: 'transparent' }}
-            >
-              {inspo.metricsRangeLabel || '社区精选'}
-            </span>
             <h3>{inspo.title}</h3>
           </div>
         </div>
 
         <div className="m2-fusion-body">
           {inspo.matchedOwnedCount > 0 && (
-            <div className="m2-alert-bar sage" style={{ marginTop: 0 }}>
+            <div className="m2-alert-bar sage" style={{ marginTop: 0, marginBottom: 10 }}>
               <Shirt size={14} style={{ flexShrink: 0, marginTop: 1 }} />
               <span>
                 你衣橱里已有 <strong>{inspo.matchedOwnedCount} 件</strong> 相似单品可直接复刻
@@ -199,45 +175,10 @@ export function DiscoverHub({
             </div>
           )}
 
-          {activeHotspot && (
-            <div className="m2-hotspot-detail-strip">
-              <GarmentThumb src={activeHotspot.imageUrl} alt={activeHotspot.itemName} />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span className={`m2-badge ${activeHotspot.matchedSource === 'owned' ? 'sage' : 'wine'}`}>
-                    {activeHotspot.matchedSource === 'owned' ? '衣橱已有' : '推荐单品'}
-                  </span>
-                  <small style={{ fontSize: 10, color: 'var(--m2-muted)' }}>{activeHotspot.label}</small>
-                </div>
-                <strong
-                  style={{
-                    display: 'block',
-                    fontSize: 12,
-                    marginTop: 4,
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                  }}
-                >
-                  {activeHotspot.itemName}
-                </strong>
-              </div>
-              {activeHotspot.matchedSource === 'taobao' && linkedProduct && (
-                <button
-                  type="button"
-                  className="m2-btn sm soft"
-                  onClick={() => onOpenProductGain(linkedProduct)}
-                >
-                  看搭配
-                </button>
-              )}
-            </div>
-          )}
-
-          <div className="m2-btn-row stretch" style={{ marginTop: 8 }}>
+          <div className="m2-btn-row stretch" style={{ marginTop: 0 }}>
             <button
               type="button"
-              className="m2-btn primary"
+              className="m2-btn wine"
               onClick={() => onReplicateWardrobe(item)}
             >
               <Layers size={13} />
@@ -643,76 +584,110 @@ export function DiscoverHub({
               >
                 {detailInspo.summary}
               </p>
-              {detailInspo.styleTags.length > 0 && (
+              {detailInspo.styleTags.filter((tag) => !/^[a-z0-9_-]+$/i.test(tag)).length > 0 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
-                  {detailInspo.styleTags.map((tag) => (
-                    <span key={tag} className="m2-badge">
-                      #{tag}
-                    </span>
-                  ))}
+                  {detailInspo.styleTags
+                    .filter((tag) => !/^[a-z0-9_-]+$/i.test(tag))
+                    .map((tag) => (
+                      <span key={tag} className="m2-badge">
+                        #{tag}
+                      </span>
+                    ))}
                 </div>
               )}
             </div>
 
-            {/* Matched Wardrobe & Recommended Items */}
-            {detailInspo.mixedReplicaItems.length > 0 && (
-              <div className="m2-card paper" style={{ marginBottom: 0 }}>
-                <strong style={{ display: 'block', fontSize: 13, marginBottom: 10 }}>
-                  穿搭单品拆解
-                </strong>
-                <div style={{ display: 'grid', gap: 8 }}>
-                  {detailInspo.mixedReplicaItems.map((entry, idx) => (
-                    <div
-                      key={`${activePost.id}-detail-item-${idx}`}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 10,
-                        padding: '8px 10px',
-                        borderRadius: 12,
-                        background: 'var(--m2-stone)',
-                      }}
-                    >
-                      <GarmentThumb src={entry.imageUrl} alt={entry.label} />
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <strong
+            {/* Matched Wardrobe & Recommended Items (fixed thumbnail size, real images only) */}
+            {(() => {
+              const resolvedItems = detailInspo.mixedReplicaItems
+                .map((entry) => ({ ...entry, resolvedImg: resolveReplicaImage(entry) }))
+                .filter((entry) => Boolean(entry.resolvedImg));
+              if (resolvedItems.length === 0) return null;
+              return (
+                <div className="m2-card paper" style={{ marginBottom: 0 }}>
+                  <strong style={{ display: 'block', fontSize: 13, marginBottom: 10 }}>
+                    可复刻单品参考
+                  </strong>
+                  <div style={{ display: 'grid', gap: 8 }}>
+                    {resolvedItems.slice(0, 4).map((entry, idx) => (
+                      <div
+                        key={`${activePost.id}-detail-item-${idx}`}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 10,
+                          padding: '8px 10px',
+                          borderRadius: 12,
+                          background: '#ffffff',
+                          border: '1px solid #eceae6',
+                        }}
+                      >
+                        <div
                           style={{
-                            display: 'block',
-                            fontSize: 13,
-                            whiteSpace: 'nowrap',
+                            width: 50,
+                            height: 50,
+                            borderRadius: 10,
                             overflow: 'hidden',
-                            textOverflow: 'ellipsis',
+                            background: '#f5f3ef',
+                            flexShrink: 0,
                           }}
                         >
-                          {entry.label}
-                        </strong>
-                        <small style={{ fontSize: 11, color: entry.source === 'owned' ? 'var(--m2-sage)' : 'var(--m2-wine)' }}>
-                          {entry.source === 'owned' ? '你衣橱里已有同类型单品' : '同款灵感推荐'}
-                        </small>
+                          <img
+                            src={entry.resolvedImg}
+                            alt={entry.label}
+                            referrerPolicy="no-referrer"
+                            style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
+                          />
+                        </div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <strong
+                            style={{
+                              display: 'block',
+                              fontSize: 13,
+                              color: '#1f1e20',
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            {entry.label.replace(/^体验\s*·\s*/, '')}
+                          </strong>
+                          <small
+                            style={{
+                              display: 'block',
+                              marginTop: 2,
+                              fontSize: 11,
+                              color: entry.source === 'owned' ? 'var(--m2-sage)' : 'var(--m2-wine)',
+                            }}
+                          >
+                            {entry.source === 'owned' ? '衣橱已有同类型单品' : '相似单品灵感'}
+                          </small>
+                        </div>
+                        {entry.source === 'taobao' && (
+                          <button
+                            type="button"
+                            className="m2-btn sm secondary"
+                            style={{ flexShrink: 0 }}
+                            onClick={() => {
+                              const prod = findProductById(entry.refId);
+                              setActivePost(null);
+                              onOpenProductGain(prod);
+                            }}
+                          >
+                            查看
+                          </button>
+                        )}
                       </div>
-                      {entry.source === 'taobao' && (
-                        <button
-                          type="button"
-                          className="m2-btn sm secondary"
-                          onClick={() => {
-                            const prod = findProductById(entry.refId);
-                            setActivePost(null);
-                            onOpenProductGain(prod);
-                          }}
-                        >
-                          查看
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             <div className="m2-btn-row stretch" style={{ paddingTop: 4 }}>
               <button
                 type="button"
-                className="m2-btn primary"
+                className="m2-btn wine"
                 onClick={() => {
                   const target = activePost;
                   setActivePost(null);
