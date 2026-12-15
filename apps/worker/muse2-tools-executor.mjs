@@ -201,9 +201,9 @@ async function productSearch(services, ownerId, args, wardrobe, db = null) {
   if (db) {
     for (const p of data) {
       await db.query(
-        `INSERT INTO product_snapshots(id,owner_id,platform,external_id,data,queried_at) VALUES($1,$2,$3,$4,$5,$6)
+        `INSERT INTO product_snapshots(owner_id,id,platform,external_id,data,queried_at) VALUES($1,$2,$3,$4,$5,$6)
  ON CONFLICT(id) DO UPDATE SET data=excluded.data,queried_at=excluded.queried_at,updated_at=now() WHERE product_snapshots.owner_id=excluded.owner_id`,
-        [ownerId + ':' + p.id, ownerId, p.platform, p.external_id, p, p.queried_at],
+        [ownerId, ownerId + ':' + p.id, p.platform, p.external_id, p, p.queried_at],
       );
     }
   }

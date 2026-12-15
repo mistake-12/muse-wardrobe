@@ -132,11 +132,11 @@ async function dreamReview(db, task, wardrobe) {
   const existingProfile = await styleFor(db, owner, task.id);
   const recentConvRows = await all(
     db,
-    `SELECT id, COALESCE(input->>'prompt', input->>'message') AS text, created_at
+    `SELECT id, COALESCE(input_snapshot->>'prompt', input_snapshot->>'message') AS text, created_at
      FROM tasks
      WHERE owner_id=$1
-       AND kind IN ('ai_recommend','lumi_chat')
-       AND COALESCE(input->>'prompt', input->>'message') IS NOT NULL
+       AND type IN ('ai_recommend','lumi_chat')
+       AND COALESCE(input_snapshot->>'prompt', input_snapshot->>'message') IS NOT NULL
      ORDER BY created_at DESC
      LIMIT 12`,
     [owner],

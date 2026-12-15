@@ -236,6 +236,8 @@ function fixture(type = 'styling', input = {}, extra = {}) {
             reference_garments: [garments[0]],
           });
         if (q.includes('FROM product_snapshots')) return rows();
+        if (q.includes('FROM tasks') && q.includes("type IN ('ai_recommend','lumi_chat')"))
+          return rows();
         if (q.includes('FROM tool_calls c')) {
           assert.equal(args[1], taskId);
           return rows();
@@ -266,7 +268,7 @@ function fixture(type = 'styling', input = {}, extra = {}) {
           });
         if (/^INSERT INTO memory_entries/.test(q)) return rows({ id: args[1] });
         if (
-          /^(INSERT INTO|UPDATE|DELETE FROM) (style_profiles|dream_reviews|memory_entries|schedules|schedule_runs|tasks)/.test(
+          /^(INSERT INTO|UPDATE|DELETE FROM) (style_profiles|dream_reviews|memory_entries|schedules|schedule_runs|tasks|product_snapshots)/.test(
             q,
           )
         )
