@@ -142,9 +142,63 @@
 
 MUSE 2.0 采用 **单主控 Agent + 专业造型 Skills + 共享 Custom Tools + 五层风格记忆引擎** 的清晰分层架构，所有工具返回的结构化数据均经由前端聚合渲染器直接呈现为低负担的 Generative UI 卡片：
 
-<div align="center">
-<img src="docs/showcase/arch-system.png" alt="MUSE 2.0 系统整体架构图" width="100%" />
-</div>
+```mermaid
+flowchart TB
+    subgraph Entry["交互与触发层"]
+        direction LR
+        U1("多模态用户对话"):::item
+        U2("定时穿搭任务"):::item
+        U3("应用内快捷操作"):::item
+        U4("个人风格档案"):::item
+    end
+
+    subgraph Core["Lumi 智能编排与记忆中枢"]
+        direction LR
+        M("五层风格记忆<br/>5-Layer Memory"):::mem
+        A("Lumi 主造型 Agent"):::hero
+        UI("Generative UI 动态卡片<br/>搭配 · 画廊 · 报告 · 对比"):::ui
+        D("Dream 记忆整理引擎"):::hero
+    end
+
+    subgraph Skills["专业造型 Skills 矩阵"]
+        direction LR
+        S1("穿搭造型"):::item
+        S2("趋势灵感"):::item
+        S3("购物决策"):::item
+        S4("尺码分析"):::item
+        S5("虚拟试衣"):::item
+        S6("风格研究"):::item
+        S7("生活排期"):::item
+    end
+
+    subgraph Tools["共享 Custom Tools 与底层能力"]
+        direction LR
+        T1("结构化个人衣橱<br/>色彩 · 材质 · 标签"):::tool
+        T2("社区灵感与商品检索"):::tool
+        T3("照片与实时视觉试穿"):::tool
+        T4("天气与日程上下文"):::tool
+        T5("PostgreSQL 17"):::tool
+    end
+
+    U1 & U2 & U3 & U4 --> A
+    A <--> M
+    M --> D
+    D -.->|"待确认洞察 → 用户确认后生效"| U4
+    A --> UI
+    A --> S1 & S2 & S3 & S4 & S5 & S6 & S7
+    S1 & S2 & S3 & S4 & S5 & S6 & S7 --> T1 & T2 & T3 & T4 & T5
+
+    classDef hero fill:#2563EB,stroke:#60A5FA,stroke-width:2px,color:#FFFFFF
+    classDef mem fill:#1E3A8A,stroke:#60A5FA,stroke-width:1.5px,color:#EFF6FF
+    classDef ui fill:#065F46,stroke:#34D399,stroke-width:1.5px,color:#ECFDF5
+    classDef item fill:#1E293B,stroke:#475569,stroke-width:1px,color:#F1F5F9
+    classDef tool fill:#0F172A,stroke:#334155,stroke-width:1px,color:#CBD5E1
+
+    style Entry fill:transparent,stroke:#475569,stroke-width:1px,stroke-dasharray:4 4
+    style Core fill:transparent,stroke:#3B82F6,stroke-width:1.5px,stroke-dasharray:4 4
+    style Skills fill:transparent,stroke:#475569,stroke-width:1px,stroke-dasharray:4 4
+    style Tools fill:transparent,stroke:#475569,stroke-width:1px,stroke-dasharray:4 4
+```
 
 ---
 
@@ -152,9 +206,45 @@ MUSE 2.0 采用 **单主控 Agent + 专业造型 Skills + 共享 Custom Tools + 
 
 人的穿搭审美会随着季节、生活节奏与衣橱演进不断变化。MUSE 构建了 **五层风格记忆体系** 与 **Dream 记忆整理闭环**，将近期衣橱变化、历史对话、穿搭采纳、实穿反馈与尺码体验持续转化为可执行的结构化偏好——同时严格守卫用户主导权。
 
-<div align="center">
-<img src="docs/showcase/arch-dream.png" alt="Dream 风格记忆归纳与用户确认闭环" width="100%" />
-</div>
+```mermaid
+flowchart TB
+    subgraph Signals["多源行为与衣橱资产信号"]
+        direction LR
+        I1("近期衣橱变化<br/>色彩 · 材质 · 标签"):::item
+        I2("历史造型对话"):::item
+        I3("穿搭采纳记录"):::item
+        I4("实穿与天气反馈"):::item
+        I5("尺码合身反馈"):::item
+    end
+
+    B1("用户级历史信号聚合"):::mem
+    B2("按维度与时间分批整理"):::mem
+    DR("Dream 记忆整理引擎"):::hero
+
+    subgraph Insights["四维结构化洞察提炼"]
+        direction LR
+        O1("色彩与材质偏好归纳"):::item
+        O2("矛盾与审美变化识别"):::item
+        O3("季节特征与衣橱缺口"):::item
+        O4("长期穿搭公式沉淀"):::item
+    end
+
+    G("用户确认闸门<br/>显式偏好不可被推测覆盖"):::ui
+    P("个人风格档案 & 4 维聚合图谱"):::ui
+    N("驱动下一轮 Lumi 个性化推荐"):::hero
+
+    I1 & I2 & I3 & I4 & I5 --> B1 --> B2 --> DR
+    DR --> O1 & O2 & O3 & O4
+    O1 & O2 & O3 & O4 --> G --> P --> N
+
+    classDef hero fill:#2563EB,stroke:#60A5FA,stroke-width:2px,color:#FFFFFF
+    classDef mem fill:#1E3A8A,stroke:#60A5FA,stroke-width:1.5px,color:#EFF6FF
+    classDef ui fill:#065F46,stroke:#34D399,stroke-width:1.5px,color:#ECFDF5
+    classDef item fill:#1E293B,stroke:#475569,stroke-width:1px,color:#F1F5F9
+
+    style Signals fill:transparent,stroke:#475569,stroke-width:1px,stroke-dasharray:4 4
+    style Insights fill:transparent,stroke:#475569,stroke-width:1px,stroke-dasharray:4 4
+```
 
 <br />
 

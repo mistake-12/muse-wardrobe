@@ -622,3 +622,62 @@
   text-align: center;
   line-height: 1.5;
 }
+.live-garment-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 0 2px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.live-garment-strip::-webkit-scrollbar {
+  display: none;
+}
+.live-garment-chip {
+  flex: 0 0 74px;
+  width: 74px;
+  min-width: 74px;
+  max-width: 74px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 5px 6px;
+  border-radius: 13px;
+  border: 1.5px solid #e7e4e0;
+  background: #ffffff;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.live-garment-chip.active {
+  border-color: #2563eb;
+  background: #f5f9ff;
+  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.1);
+}
+.live-garment-chip-thumb {
+  width: 58px;
+  height: 58px;
+  border-radius: 9px;
+  background: #f7f5f2;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  font-size: 10px;
+  color: #8a868b;
+}
+.live-garment-chip-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.live-garment-chip strong {
+  width: 100%;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #1f1e20;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

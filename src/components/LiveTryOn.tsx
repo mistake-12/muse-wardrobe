@@ -477,21 +477,29 @@ export default function LiveTryOn(p: Props) {
         </div>
 
         {slotEntries.length > 0 && (
-          <div className="live-choice-row" aria-label="选择搭配中的单品">
+          <div className="live-garment-strip" aria-label="选择搭配中的单品">
             {slotEntries.map(([slot, ref]) => {
               const g = p.items.find((item) => item.id === ref?.ref_id);
               const isSelected = mode === "outfit" || target === slot;
+              const label = g?.name || slotNames[slot as SlotName];
               return (
                 <button
                   key={slot}
                   type="button"
-                  className={isSelected ? "active" : ""}
+                  className={`live-garment-chip${isSelected ? " active" : ""}`}
                   onClick={() => {
                     setMode("single");
                     setTarget(slot as SlotName);
                   }}
                 >
-                  {g?.name || slotNames[slot as SlotName]}
+                  <div className="live-garment-chip-thumb">
+                    {g?.image ? (
+                      <img src={g.image} alt={label} referrerPolicy="no-referrer" />
+                    ) : (
+                      <span>{slotNames[slot as SlotName]}</span>
+                    )}
+                  </div>
+                  <strong>{label}</strong>
                 </button>
               );
             })}
