@@ -20,7 +20,6 @@ import {
   Ruler,
   Share2,
   ShieldCheck,
-  Shirt,
   Sparkles,
   Trash2,
   TrendingUp,
@@ -289,8 +288,8 @@ export function ProfileHub({
   >([]);
   const [editingMemId, setEditingMemId] = useState<string | null>(null);
   const [editingMemText, setEditingMemText] = useState('');
-  const [openCluster, setOpenCluster] = useState<MemoryClusterId | null>('silhouette_style');
-  const [addingCluster, setAddingCluster] = useState<MemoryClusterId | null>(null);
+  const [dossierOpen, setDossierOpen] = useState(false);
+  const [addingMemory, setAddingMemory] = useState(false);
   const [newMemText, setNewMemText] = useState('');
   const [newSchedOpen, setNewSchedOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('长期关注 · 燕麦羊绒高领针织');
@@ -461,7 +460,7 @@ export function ProfileHub({
       onAskLumi(`请记住我的这条穿搭偏好：${clean}`);
     }
     setNewMemText('');
-    setAddingCluster(null);
+    setAddingMemory(false);
   };
 
   const growthPlan = styleProfile.growthPlan;
@@ -656,70 +655,204 @@ export function ProfileHub({
         </>
       )}
 
-      {/* SECTION 2: Multi-Dimension Aggregated Style Memory + Dream Consolidation */}
+      {/* SECTION 2: Clean Editorial Memory Dossier + Quiet Dream Review */}
       {section === 'memory' && (
         <div className="m2-prof-stack">
-          {/* Dream Consolidation Hero Card */}
-          <section className="m2-card featured m2-dream-hero">
-            <div className="m2-card-head" style={{ marginBottom: 8 }}>
+          {/* Compact 1-Row Dream Consolidation Bar */}
+          <section className="m2-dream-strip" aria-label="记忆整理">
+            <div className="m2-dream-strip-icon">
+              <Brain size={16} />
+            </div>
+            <div className="m2-dream-strip-text">
+              <strong>重新认识我</strong>
+              <span>结合近期衣橱与对话提炼新偏好</span>
+            </div>
+            <button
+              type="button"
+              className="m2-btn sm wine"
+              disabled={dreamBusy}
+              onClick={onTriggerDream}
+            >
+              <RefreshCw size={12} className={dreamBusy ? 'live-spinner' : undefined} />
+              {dreamBusy ? '整理中' : '整理记忆'}
+            </button>
+          </section>
+
+          {dreamNotice && (
+            <div className="m2-alert-bar sage" role="status" style={{ margin: 0 }}>
+              <Sparkles size={13} style={{ flexShrink: 0, marginTop: 1 }} />
+              <span>{dreamNotice}</span>
+            </div>
+          )}
+
+          {/* Single Unified Editorial Memory Dossier Card (Claude / ChatGPT Memory style) */}
+          <section className="m2-dossier-card" aria-label="Lumi 对我的个人穿搭记忆">
+            <div className="m2-dossier-head">
               <div>
-                <span className="m2-eyebrow">Dream 记忆整理</span>
-                <h3 style={{ fontSize: 16 }}>重新认识我的穿搭风格</h3>
+                <span className="m2-dossier-eyebrow">个人穿搭记忆档案</span>
+                <h3>Lumi 眼中的你</h3>
               </div>
-              <span className="m2-badge wine">
-                <Brain size={11} />
-                已整理 {activeMemories.length} 条
-              </span>
+              <span className="m2-dossier-count">{confirmedMemories.length} 条记忆</span>
             </div>
 
-            <div className="m2-dream-sources">
-              <span>
-                <Shirt size={12} /> 衣橱 {wardrobeStats.total || garmentCount} 件标签与色系
-              </span>
-              <span>
-                <Check size={12} /> 实穿与试穿反馈
-              </span>
-              <span>
-                <Sparkles size={12} /> 近期造型对话
-              </span>
+            <p className="m2-dossier-portrait">
+              常驻{styleProfile.baseProfile.city || '上海'}的<strong>极简松弛通勤派</strong>。日常偏爱燕麦米、暖灰褐与焦糖棕等低饱和中性色，看重羊毛、纯棉与植鞣牛皮的亲肤垂感；职场以微廓形西装配高腰长裤保持利落，周末偏爱柔和针织叠穿，避开紧绷包身与大面积荧光色。
+            </p>
+
+            <div className="m2-dossier-traits">
+              <span>极简松弛通勤</span>
+              <span>低饱和大地色</span>
+              <span>羊毛 · 纯棉 · 植鞣皮</span>
+              <span>微廓形垂感</span>
+              <span>雨天避麂皮</span>
             </div>
 
-            {dreamNotice && (
-              <div className="m2-alert-bar sage" role="status" style={{ margin: '10px 0 0' }}>
-                <Sparkles size={13} style={{ flexShrink: 0, marginTop: 1 }} />
-                <span>{dreamNotice}</span>
+            {dossierOpen && (
+              <div className="m2-dossier-sheet">
+                {memoryClusters
+                  .filter((c) => c.items.length > 0)
+                  .map((cluster) => {
+                    const Icon = cluster.icon;
+                    return (
+                      <div className="m2-dossier-group" key={cluster.id}>
+                        <div className="m2-dossier-group-title">
+                          <Icon size={13} />
+                          <span>{cluster.title}</span>
+                          <small>{cluster.items.length}</small>
+                        </div>
+                        <ul className="m2-dossier-list">
+                          {cluster.items.map((mem) => {
+                            const isEditing = editingMemId === mem.id;
+                            return (
+                              <li key={mem.id}>
+                                {isEditing ? (
+                                  <div style={{ width: '100%' }}>
+                                    <input
+                                      className="m2-input"
+                                      value={editingMemText}
+                                      onChange={(e) => setEditingMemText(e.target.value)}
+                                    />
+                                    <div className="m2-btn-row" style={{ marginTop: 7 }}>
+                                      <button
+                                        type="button"
+                                        className="m2-btn sm wine"
+                                        onClick={() => {
+                                          if (editingMemText.trim()) {
+                                            onMemoryAction(mem.id, 'correct', editingMemText.trim());
+                                          }
+                                          setEditingMemId(null);
+                                        }}
+                                      >
+                                        保存
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="m2-btn sm ghost"
+                                        onClick={() => setEditingMemId(null)}
+                                      >
+                                        取消
+                                      </button>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <>
+                                    <span className="m2-dossier-bullet" aria-hidden="true" />
+                                    <p>{mem.statement}</p>
+                                    <div className="m2-mem-row-tools">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingMemId(mem.id);
+                                          setEditingMemText(mem.statement);
+                                        }}
+                                      >
+                                        修改
+                                      </button>
+                                      <button
+                                        type="button"
+                                        aria-label="删除记忆"
+                                        onClick={() => onMemoryAction(mem.id, 'dismiss')}
+                                      >
+                                        <Trash2 size={12} />
+                                      </button>
+                                    </div>
+                                  </>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    );
+                  })}
+
+                {addingMemory ? (
+                  <div className="m2-mem-add-form" style={{ marginTop: 10 }}>
+                    <input
+                      className="m2-input"
+                      placeholder="写下一条希望 Lumi 记住的穿搭偏好…"
+                      value={newMemText}
+                      onChange={(e) => setNewMemText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleSubmitNewMemory('explicit_preference');
+                      }}
+                    />
+                    <div className="m2-btn-row" style={{ marginTop: 7 }}>
+                      <button
+                        type="button"
+                        className="m2-btn sm wine"
+                        onClick={() => handleSubmitNewMemory('explicit_preference')}
+                      >
+                        记住这条偏好
+                      </button>
+                      <button
+                        type="button"
+                        className="m2-btn sm ghost"
+                        onClick={() => {
+                          setAddingMemory(false);
+                          setNewMemText('');
+                        }}
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="m2-mem-add-trigger"
+                    style={{ marginTop: 8 }}
+                    onClick={() => {
+                      setAddingMemory(true);
+                      setNewMemText('');
+                    }}
+                  >
+                    <Plus size={13} />
+                    补充一条新记忆
+                  </button>
+                )}
               </div>
             )}
 
             <button
               type="button"
-              className="m2-btn full wine"
-              style={{ marginTop: 11 }}
-              disabled={dreamBusy}
-              onClick={onTriggerDream}
+              className="m2-dossier-toggle"
+              aria-expanded={dossierOpen}
+              onClick={() => setDossierOpen((v) => !v)}
             >
-              <RefreshCw size={14} className={dreamBusy ? 'live-spinner' : undefined} />
-              {dreamBusy ? '正在扫描衣橱与历史记录…' : '扫描衣橱与对话，生成新洞察'}
+              <span>
+                {dossierOpen
+                  ? '收起完整记忆档案'
+                  : `查看全部 ${confirmedMemories.length} 条风格记忆`}
+              </span>
+              {dossierOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
             </button>
           </section>
 
-          {/* Wardrobe Tag Health Pill (shows why rich garment metadata makes AI smarter) */}
-          {wardrobeStats.total > 0 && (
-            <div className="m2-tag-health-bar">
-              <div>
-                <strong>
-                  衣橱特征完整度 {wardrobeStats.taggedCount}/{wardrobeStats.total}
-                </strong>
-                <span>色彩、材质、风格与场合标签已同步给 Lumi 用于个性化推荐</span>
-              </div>
-              <span className="m2-badge sage">已就绪</span>
-            </div>
-          )}
-
-          {/* Batch-Reviewable Pending Dream Observations */}
+          {/* Quiet Pending Dream Insights */}
           {pendingMemories.length > 0 && (
-            <section className="m2-dream-inbox" aria-label="Dream 待确认新发现">
-              <div className="m2-section-bar" style={{ marginTop: 2, marginBottom: 8 }}>
+            <section className="m2-dream-inbox" aria-label="待确认的新发现">
+              <div className="m2-section-bar" style={{ marginTop: 2, marginBottom: 4 }}>
                 <h2>待你确认的新发现 ({pendingMemories.length})</h2>
                 {pendingMemories.length >= 2 && (
                   <button
@@ -736,15 +869,10 @@ export function ProfileHub({
               {pendingMemories.map((mem) => {
                 const isEditing = editingMemId === mem.id;
                 return (
-                  <article className="m2-mem-pending-card" key={mem.id}>
-                    <div className="m2-mem-pending-head">
-                      <span className="m2-badge wine">{sourceTagLabel(mem)}</span>
-                      {mem.confidence !== null && (
-                        <small className="m2-tabular">
-                          匹配度 {Math.round(mem.confidence * 100)}%
-                        </small>
-                      )}
-                    </div>
+                  <article className="m2-mem-quiet-card" key={mem.id}>
+                    <span className="m2-mem-quiet-src">
+                      {mem.evidenceSummary || sourceTagLabel(mem)}
+                    </span>
 
                     {isEditing ? (
                       <div style={{ marginTop: 8 }}>
@@ -765,7 +893,7 @@ export function ProfileHub({
                               setEditingMemId(null);
                             }}
                           >
-                            确认保存
+                            保存
                           </button>
                           <button
                             type="button"
@@ -782,7 +910,7 @@ export function ProfileHub({
                         <div className="m2-mem-actions">
                           <button
                             type="button"
-                            className="m2-btn sm wine"
+                            className="m2-btn sm soft"
                             onClick={() => onMemoryAction(mem.id, 'confirm')}
                           >
                             <Check size={12} />
@@ -790,7 +918,7 @@ export function ProfileHub({
                           </button>
                           <button
                             type="button"
-                            className="m2-btn sm secondary"
+                            className="m2-btn sm ghost"
                             onClick={() => {
                               setEditingMemId(mem.id);
                               setEditingMemText(mem.statement);
@@ -813,159 +941,6 @@ export function ProfileHub({
               })}
             </section>
           )}
-
-          {/* 4-Dimension Aggregated Style Memory Clusters */}
-          <div className="m2-section-bar" style={{ marginTop: 4, marginBottom: 6 }}>
-            <h2>已生效的个人风格图谱</h2>
-            <span style={{ fontSize: 11, color: 'var(--m2-muted)' }}>按维度聚合</span>
-          </div>
-
-          <div className="m2-mem-clusters">
-            {memoryClusters.map((cluster) => {
-              const Icon = cluster.icon;
-              const isOpen = openCluster === cluster.id;
-              const isAdding = addingCluster === cluster.id;
-              return (
-                <article className="m2-mem-cluster" key={cluster.id}>
-                  <button
-                    type="button"
-                    className="m2-mem-cluster-head"
-                    aria-expanded={isOpen}
-                    onClick={() => setOpenCluster(isOpen ? null : cluster.id)}
-                  >
-                    <span className="m2-mem-cluster-icon">
-                      <Icon size={15} />
-                    </span>
-                    <div className="m2-mem-cluster-title">
-                      <strong>{cluster.title}</strong>
-                      <div className="m2-mem-cluster-pills">
-                        {cluster.fallbackPills.slice(0, 3).map((pill) => (
-                          <span key={pill}>{pill}</span>
-                        ))}
-                      </div>
-                    </div>
-                    <span className="m2-mem-cluster-count">{cluster.items.length} 条</span>
-                    {isOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-                  </button>
-
-                  {isOpen && (
-                    <div className="m2-mem-cluster-body">
-                      {cluster.items.length === 0 ? (
-                        <p className="m2-mem-empty">
-                          该维度暂未单独记录规则，点下方补充，或运行上方 Dream 自动从衣橱提炼。
-                        </p>
-                      ) : (
-                        cluster.items.map((mem) => {
-                          const isEditing = editingMemId === mem.id;
-                          return (
-                            <div className="m2-mem-row" key={mem.id}>
-                              {isEditing ? (
-                                <div style={{ width: '100%' }}>
-                                  <input
-                                    className="m2-input"
-                                    value={editingMemText}
-                                    onChange={(e) => setEditingMemText(e.target.value)}
-                                  />
-                                  <div className="m2-btn-row" style={{ marginTop: 7 }}>
-                                    <button
-                                      type="button"
-                                      className="m2-btn sm wine"
-                                      onClick={() => {
-                                        if (editingMemText.trim()) {
-                                          onMemoryAction(mem.id, 'correct', editingMemText.trim());
-                                        }
-                                        setEditingMemId(null);
-                                      }}
-                                    >
-                                      保存
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="m2-btn sm ghost"
-                                      onClick={() => setEditingMemId(null)}
-                                    >
-                                      取消
-                                    </button>
-                                  </div>
-                                </div>
-                              ) : (
-                                <>
-                                  <p>{mem.statement}</p>
-                                  <div className="m2-mem-row-tools">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setEditingMemId(mem.id);
-                                        setEditingMemText(mem.statement);
-                                      }}
-                                    >
-                                      修改
-                                    </button>
-                                    <button
-                                      type="button"
-                                      aria-label="删除偏好"
-                                      onClick={() => onMemoryAction(mem.id, 'dismiss')}
-                                    >
-                                      <Trash2 size={12} />
-                                    </button>
-                                  </div>
-                                </>
-                              )}
-                            </div>
-                          );
-                        })
-                      )}
-
-                      {isAdding ? (
-                        <div className="m2-mem-add-form">
-                          <input
-                            className="m2-input"
-                            placeholder={`补充一条「${cluster.title}」偏好…`}
-                            value={newMemText}
-                            onChange={(e) => setNewMemText(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') handleSubmitNewMemory(cluster.layer);
-                            }}
-                          />
-                          <div className="m2-btn-row" style={{ marginTop: 7 }}>
-                            <button
-                              type="button"
-                              className="m2-btn sm wine"
-                              onClick={() => handleSubmitNewMemory(cluster.layer)}
-                            >
-                              添加记住
-                            </button>
-                            <button
-                              type="button"
-                              className="m2-btn sm ghost"
-                              onClick={() => {
-                                setAddingCluster(null);
-                                setNewMemText('');
-                              }}
-                            >
-                              取消
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          className="m2-mem-add-trigger"
-                          onClick={() => {
-                            setAddingCluster(cluster.id);
-                            setNewMemText('');
-                          }}
-                        >
-                          <Plus size={13} />
-                          补充一条{cluster.title}偏好
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </article>
-              );
-            })}
-          </div>
         </div>
       )}
 

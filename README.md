@@ -111,26 +111,43 @@
 
 ---
 
-### 4 · 个人风格档案、Dream 风格记忆与可视化报告
+### 4 · 个人风格档案、季节报告与 3 个月成长路线
 
-- **个人风格 DNA**：蓝色五维风格雷达图、衣橱真实代表色盘与高频穿搭公式，支持互动式风格测试。
-- **聚合式风格记忆 & Dream 确认流**：将记忆按 **场合节奏 / 色彩材质 / 版型边界 / 实穿经验** 四大维度聚合呈现；一键触发 Dream 扫描近期衣橱与历史对话，生成待确认洞察流，支持逐条微调或一键全部记住。
+- **个人风格 DNA**：蓝色五维风格雷达图、衣橱真实代表色盘与高频穿搭公式，支持互动式风格测试与好友帮选分享。
 - **季节穿搭报告 & 3 个月成长路线图**：SVG 环形衣橱利用率仪表盘、真实衣橱色彩比例条、品类结构均衡柱状图（自动标出偏少品类）、带缩略图的高频实穿 TOP 5 排行，以及可勾选的纵向里程碑成长时间轴。
 
 <div align="center">
 <table>
   <tr>
-    <td align="center" width="33%">
-      <img src="docs/showcase/screen-profile-dna.png" alt="个人风格 DNA 五维雷达图" width="250" /><br />
+    <td align="center" width="50%">
+      <img src="docs/showcase/screen-profile-dna.png" alt="个人风格 DNA 五维雷达图" width="290" /><br />
       <sub><b>风格档案 · 五维雷达与色盘</b></sub>
     </td>
-    <td align="center" width="33%">
-      <img src="docs/showcase/screen-profile-memory.png" alt="Dream 记忆整理与聚合风格记忆" width="250" /><br />
-      <sub><b>风格记忆 · Dream 洞察与聚合图谱</b></sub>
+    <td align="center" width="50%">
+      <img src="docs/showcase/screen-profile-report.png" alt="季节穿搭报告与成长计划可视化" width="290" /><br />
+      <sub><b>报告与成长 · 环形仪表、品类均衡与排行</b></sub>
     </td>
-    <td align="center" width="33%">
-      <img src="docs/showcase/screen-profile-report.png" alt="季节穿搭报告与成长计划可视化" width="250" /><br />
-      <sub><b>报告与成长 · 环形仪表与品类均衡</b></sub>
+  </tr>
+</table>
+</div>
+
+---
+
+### 5 · 个人穿搭记忆档案 & Dream 洞察确认
+
+- **「Lumi 眼中的你」统一记忆档案**：告别碎片化长列表与阅读压力，用一段自然语言画像凝练你的穿搭气质与核心标签；点击 **`查看全部风格记忆`** 一键下拉展开完整 4 维档案（日常场景、色彩材质、版型边界、实穿经验），随时修改、删除或补充新偏好。
+- **Dream 待确认新发现**：自动结合近期衣橱变化、社区收藏与对话提炼新趋势，以轻量卡片交由你决定「记住 / 微调 / 忽略」，显式偏好永不被系统覆盖。
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/showcase/screen-profile-memory.png" alt="Lumi 眼中的你个人记忆概览与待确认洞察" width="290" /><br />
+      <sub><b>记忆概览 · 一句话风格画像与待确认新发现</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/showcase/screen-profile-memory-full.png" alt="展开全部 12 条多维度个人风格记忆档案" width="290" /><br />
+      <sub><b>完整档案 · 一键下拉浏览并管理全部记忆</b></sub>
     </td>
   </tr>
 </table>

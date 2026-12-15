@@ -2686,3 +2686,214 @@
   font-size: 11px;
   color: #8a868b;
 }
+
+/* Unified Editorial Style Memory Dossier (Claude / ChatGPT Memory Style) */
+.m2-dream-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 16px;
+  background: #f8f7f5;
+  border: 1px solid #eeebe8;
+}
+
+.m2-dream-strip-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: #eef5ff;
+  color: #2563eb;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.m2-dream-strip-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.m2-dream-strip-text strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1f1e20;
+}
+
+.m2-dream-strip-text span {
+  display: block;
+  font-size: 11px;
+  color: #7c787e;
+  margin-top: 1px;
+}
+
+.m2-dossier-card {
+  background: #ffffff;
+  border: 1px solid #eae7e4;
+  border-radius: 20px;
+  overflow: hidden;
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.04);
+}
+
+.m2-dossier-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px 16px 0;
+}
+
+.m2-dossier-eyebrow {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #2563eb;
+  letter-spacing: 0.4px;
+}
+
+.m2-dossier-head h3 {
+  margin: 3px 0 0;
+  font-size: 17px;
+  font-weight: 650;
+  color: #1f1e20;
+}
+
+.m2-dossier-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: #6b7280;
+  background: #f4f5f7;
+  padding: 4px 9px;
+  border-radius: 999px;
+}
+
+.m2-dossier-portrait {
+  margin: 12px 16px 0;
+  font-size: 13px;
+  line-height: 1.72;
+  color: #3f3d42;
+}
+
+.m2-dossier-portrait strong {
+  color: #1f1e20;
+  font-weight: 650;
+}
+
+.m2-dossier-traits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 12px 16px 14px;
+}
+
+.m2-dossier-traits span {
+  font-size: 11px;
+  color: #4b5563;
+  background: #f6f5f3;
+  border: 1px solid #eceae6;
+  padding: 4px 9px;
+  border-radius: 999px;
+}
+
+.m2-dossier-sheet {
+  padding: 4px 16px 14px;
+  border-top: 1px solid #f2f0ed;
+  background: #fbfaf8;
+}
+
+.m2-dossier-group {
+  padding: 12px 0 10px;
+  border-bottom: 1px solid #efede9;
+}
+
+.m2-dossier-group:last-of-type {
+  border-bottom: 0;
+  padding-bottom: 6px;
+}
+
+.m2-dossier-group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 650;
+  color: #2563eb;
+  margin-bottom: 8px;
+}
+
+.m2-dossier-group-title small {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #9ca3af;
+}
+
+.m2-dossier-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.m2-dossier-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.m2-dossier-bullet {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #93c5fd;
+  margin-top: 8px;
+  flex-shrink: 0;
+}
+
+.m2-dossier-list li p {
+  margin: 0;
+  flex: 1;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: #2c2a2e;
+}
+
+.m2-dossier-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 12px 16px;
+  border: 0;
+  border-top: 1px solid #efede9;
+  background: #faf9f7;
+  color: #2563eb;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.m2-mem-quiet-card {
+  background: #ffffff;
+  border: 1px solid #eae7e4;
+  border-radius: 16px;
+  padding: 12px 14px;
+}
+
+.m2-mem-quiet-src {
+  display: block;
+  font-size: 11px;
+  color: #8a868b;
+  margin-bottom: 5px;
+}
+
+.m2-mem-quiet-card p {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #242224;
+}
