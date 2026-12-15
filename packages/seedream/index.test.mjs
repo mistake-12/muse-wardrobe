@@ -330,7 +330,7 @@ test('valid base64 response can be recovered without a GET', async () => {
 });
 test('portable skill implementation is byte-identical to the canonical package', async () => {
   assert.equal(
-    await readFile(new URL('./index.mjs', import.meta.url), 'utf8'),
+    await readFile(new URL('./seedream-client.mjs', import.meta.url), 'utf8'),
     await readFile(
       new URL(
         '../../skills/seedream-tryon/scripts/seedream-client.mjs',

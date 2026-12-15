@@ -4,7 +4,7 @@ const target = new URL(
   import.meta.url,
 );
 await mkdir(new URL('.', target), { recursive: true });
-await copyFile(new URL('./index.mjs', import.meta.url), target);
+await copyFile(new URL('./seedream-client.mjs', import.meta.url), target);
 console.log(
-  'Updated the portable skill client from packages/seedream/index.mjs',
+  'Updated the portable skill client from packages/seedream/seedream-client.mjs',
 );

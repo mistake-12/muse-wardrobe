@@ -106,9 +106,16 @@ export type Capabilities = {
   ai_styling: boolean;
   image_tryon: boolean;
   realtime_tryon: boolean;
+  ikawn_realtime_tryon?: boolean;
+  realtime_tryon_provider?: 'ikawn' | 'decart' | 'unconfigured';
   memory: boolean;
   dream: boolean;
   inspiration?: boolean;
+  products?: boolean;
+  size_consultant?: boolean;
+  scheduler?: boolean;
+  deep_research?: boolean;
+  justoneapi?: boolean;
 };
 export type Me = {
   id: string;
@@ -229,6 +236,10 @@ export function createApi(fetcher: typeof fetch = fetch) {
       }),
     patch: <T>(path: string, body: unknown) =>
       request<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
+    put: <T>(path: string, body: unknown) =>
+      request<T>(path, { method: 'PUT', body: JSON.stringify(body) }),
+    del: <T = void>(path: string) =>
+      request<T>(path, { method: 'DELETE' }),
     async upload(file: Blob, kind: 'garment' | 'person'): Promise<MediaAsset> {
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type))
         throw new Error('请选择 JPG、PNG 或 WebP 图片。');

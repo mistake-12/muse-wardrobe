@@ -4,10 +4,44 @@ import { AppError } from '../domain/index.mjs';
 import { normalizeResult, UNIT_PRICE_USD } from './domain.mjs';
 import { sourceReceipt } from './everyinfra.mjs';
 import {
+  JustOneApiClient,
+  JustOneApiService,
+  createJustOneInspirationProvider,
+  normalizeXhsNotes,
+  normalizeTaobaoSearchV1,
+} from '../justoneapi/index.mjs';
+import {
   normalizeProducts,
   TAOBAO_SEARCH_PRICE_USD,
 } from '../products/domain.mjs';
 
+const gateways = new WeakMap();
+function sourceProvider(worker) {
+  const { config, inspiration, justoneapi } = worker;
+  const source = justoneapi ?? inspiration;
+  if (source?.providerName === 'justoneapi' || justoneapi?.submit)
+    return source;
+  if (!justoneapi && config.sourceProvider !== 'justoneapi') return inspiration;
+  const key = justoneapi ?? config;
+  if (!gateways.has(key)) {
+    const service =
+      justoneapi instanceof JustOneApiService
+        ? justoneapi
+        : new JustOneApiService({
+            client:
+              justoneapi ??
+              new JustOneApiClient({
+                apiKey: config.justOneApiKey,
+                baseUrl: config.justOneApiBaseUrl,
+                timeoutMs: config.justOneApiTimeoutMs,
+              }),
+            dailyLimit: config.justOneApiDailyLimit,
+            monthlyLimit: config.justOneApiMonthlyLimit,
+          });
+    gateways.set(key, createJustOneInspirationProvider(service));
+  }
+  return gateways.get(key);
+}
 const delay = (worker, task, stage, seconds = 5) =>
   worker.update(task, {
     status: 'queued',
@@ -15,7 +49,12 @@ const delay = (worker, task, stage, seconds = 5) =>
     next_run_at: new Date(Date.now() + seconds * 1000),
   });
 export async function runInspirationTask(worker, task) {
-  const { pool, inspiration: provider, config } = worker;
+  const { pool, config } = worker;
+  let provider = sourceProvider(worker);
+  const justOne = Boolean(
+    worker.justoneapi || provider?.providerName === 'justoneapi',
+  );
+  const providerName = justOne ? 'justoneapi' : 'everyinfra';
   if (!provider)
     throw new AppError(
       503,
@@ -75,7 +114,7 @@ export async function runInspirationTask(worker, task) {
         return delay(worker, task, 'waiting_for_source');
       const unresolved = await one(
         pool,
-        "SELECT id FROM provider_operations WHERE task_id=$1 AND provider='everyinfra' AND state IN ('dispatching','accepted','unconfirmed') LIMIT 1",
+        "SELECT id FROM provider_operations WHERE task_id=$1 AND provider IN ('everyinfra','justoneapi') AND state IN ('dispatching','accepted','unconfirmed') LIMIT 1",
         [cache.pending_task_id],
       );
       if (other?.status === 'unconfirmed' || unresolved) {
@@ -95,18 +134,33 @@ export async function runInspirationTask(worker, task) {
     let op = await fenced(pool, task, (db) =>
       one(
         db,
-        "INSERT INTO provider_operations(id,task_id,owner_id,provider,operation_key,kind,input) VALUES($1,$2,$3,'everyinfra',$4,'inspiration',$5) ON CONFLICT(operation_key) DO UPDATE SET operation_key=EXCLUDED.operation_key RETURNING *",
+        "INSERT INTO provider_operations(id,task_id,owner_id,provider,operation_key,kind,input) VALUES($1,$2,$3,$6,$4,'inspiration',$5) ON CONFLICT(operation_key) DO UPDATE SET operation_key=EXCLUDED.operation_key RETURNING *",
         [
           randomUUID(),
           task.id,
           task.owner_id,
           'inspiration:' + task.id,
           { action: input.action, attempts: 0 },
+          providerName,
         ],
       ),
     );
     if (op.state === 'done' && op.output?.result)
       return complete(worker, task, op.output.result, op.output);
+    // A provider switch must not replay a pending or accepted operation elsewhere.
+    if (op.provider && op.provider !== providerName) {
+      if (
+        op.provider === 'everyinfra' &&
+        worker.inspiration?.job &&
+        op.state !== 'pending'
+      )
+        provider = worker.inspiration;
+      else
+        throw Object.assign(
+          new AppError(409, 'source_changed', '请使用原来源核对任务'),
+          { uncertain: true },
+        );
+    }
     if (['dispatching', 'unconfirmed'].includes(op.state)) {
       // A response may have been lost. Reconcile the original request; never send again.
       const requestId = op.error?.request_id ?? op.output?.request_id;
@@ -161,50 +215,55 @@ export async function runInspirationTask(worker, task) {
           task.owner_id,
         ]);
         if (user.deleting) throw new AppError(409, 'cancelled', '任务已取消');
-        const month = await one(
-          db,
-          "SELECT to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM') AS month",
-        );
-        await db.query(
-          'INSERT INTO inspiration_usage(month) VALUES($1) ON CONFLICT DO NOTHING',
-          [month.month],
-        );
-        const usage = await one(
-          db,
-          'SELECT * FROM inspiration_usage WHERE month=$1 FOR UPDATE',
-          [month.month],
-        );
-        const column = product
-          ? 'taobao_search_count'
-          : input.action === 'search'
-            ? 'search_count'
-            : 'note_count';
-        const limit = product
-          ? (config.productSearchLimit ?? 100)
-          : input.action === 'search'
-            ? (config.inspirationSearchLimit ?? 1000)
-            : (config.inspirationNoteLimit ?? 200);
-        if (usage[column] >= limit)
-          throw new AppError(
-            429,
-            'inspiration_budget_exceeded',
-            '本月灵感查询额度已用完，已有内容仍可浏览',
+        // JustOneAPI guards actual cache misses in the shared gateway.
+        if (!justOne) {
+          const month = await one(
+            db,
+            "SELECT to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM') AS month",
           );
-        await db.query(
-          `UPDATE inspiration_usage SET ${column}=${column}+1 WHERE month=$1`,
-          [month.month],
-        );
+          await db.query(
+            'INSERT INTO inspiration_usage(month) VALUES($1) ON CONFLICT DO NOTHING',
+            [month.month],
+          );
+          const usage = await one(
+            db,
+            'SELECT * FROM inspiration_usage WHERE month=$1 FOR UPDATE',
+            [month.month],
+          );
+          const column = product
+            ? 'taobao_search_count'
+            : input.action === 'search'
+              ? 'search_count'
+              : 'note_count';
+          const limit = product
+            ? (config.productSearchLimit ?? 100)
+            : input.action === 'search'
+              ? (config.inspirationSearchLimit ?? 1000)
+              : (config.inspirationNoteLimit ?? 200);
+          if (usage[column] >= limit)
+            throw new AppError(
+              429,
+              'inspiration_budget_exceeded',
+              '本月灵感查询额度已用完，已有内容仍可浏览',
+            );
+          await db.query(
+            `UPDATE inspiration_usage SET ${column}=${column}+1 WHERE month=$1`,
+            [month.month],
+          );
+        }
         await db.query(
           "UPDATE provider_operations SET state='dispatching',input=jsonb_set(input,'{attempts}',to_jsonb(($2)::int)),updated_at=now() WHERE id=$1",
           [op.id, (op.input.attempts ?? 0) + 1],
         );
         await db.query(
-          "INSERT INTO usage_ledger(operation_id,owner_id,task_id,provider,reserved,unit) VALUES($1,$2,$3,'everyinfra',$4,'USD') ON CONFLICT(operation_id) DO NOTHING",
+          'INSERT INTO usage_ledger(operation_id,owner_id,task_id,provider,reserved,unit) VALUES($1,$2,$3,$5,$4,$6) ON CONFLICT(operation_id) DO NOTHING',
           [
             task.id,
             task.owner_id,
             task.id,
-            product ? TAOBAO_SEARCH_PRICE_USD : UNIT_PRICE_USD,
+            justOne ? 1 : product ? TAOBAO_SEARCH_PRICE_USD : UNIT_PRICE_USD,
+            providerName,
+            justOne ? 'calls' : 'USD',
           ],
         );
       });
@@ -213,8 +272,40 @@ export async function runInspirationTask(worker, task) {
           input.action,
           input.params,
           input.platform ?? 'xiaohongshu',
+          ...(justOne
+            ? [{ ownerId: task.owner_id, scope: input.cache_key }]
+            : []),
         );
         const receipt = sourceReceipt(payload);
+        if (justOne) {
+          // Persist synchronous success and settlement together, with no pollable job.
+          let result = payload.result ?? (payload.kind ? payload : null);
+          if (!result) {
+            if (Object.hasOwn(payload, 'results')) result = normalize(payload);
+            else
+              result = product
+                ? normalizeTaobaoSearchV1(payload, input)
+                : normalizeXhsNotes(payload, input.action);
+          }
+          if (
+            result.kind !==
+              (product ? 'product_search_result' : 'inspiration_result') ||
+            !Array.isArray(result.data)
+          )
+            throw new AppError(
+              502,
+              'invalid_source_result',
+              '来源返回结构不完整',
+            );
+          return await complete(worker, task, result, {
+            ...receipt,
+            provider: providerName,
+            billing_state:
+              (receipt.billing?.charged ?? !result.cached)
+                ? 'charged'
+                : 'not_applicable',
+          });
+        }
         op = await fenced(pool, task, (db) =>
           one(
             db,
@@ -241,10 +332,11 @@ export async function runInspirationTask(worker, task) {
         return delay(worker, task, 'fetching_inspiration', 3);
       } catch (error) {
         if (error.code === 'lease_lost') throw error;
+        if (justOne && (payload || error.costUnits)) error.uncertain = true;
         const retry = error.safeRetry && (op.input.attempts ?? 0) < 2;
         await fenced(pool, task, (db) =>
           db.query(
-            'UPDATE provider_operations SET state=$2,error=$3,updated_at=now() WHERE id=$1',
+            "UPDATE provider_operations SET state=$2,error=$3,updated_at=now() WHERE id=$1 AND state!='done'",
             [
               op.id,
               error.uncertain ? 'unconfirmed' : retry ? 'pending' : 'rejected',
@@ -365,9 +457,11 @@ async function complete(worker, task, result, receipt) {
       receipt.refund?.status === 'succeeded';
     const settled = free
       ? 0
-      : typeof receipt.billing?.charged_usd === 'number'
-        ? receipt.billing.charged_usd
-        : null;
+      : receipt.provider === 'justoneapi'
+        ? (receipt.billing?.units ?? 1)
+        : typeof receipt.billing?.charged_usd === 'number'
+          ? receipt.billing.charged_usd
+          : null;
     await db.query(
       'UPDATE usage_ledger SET state=$2,settled=$3 WHERE operation_id=$1',
       [

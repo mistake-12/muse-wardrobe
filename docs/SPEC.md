@@ -379,3 +379,40 @@ CI 必须维持类型检查、生产构建、协议/状态/越权/幂等与合�
 当前开发账号的 Qoder 模型/Agent/Environment 与 Ark 图片权限已验证；这不代表其他同学账号也已开通。上线仍需确认：业务身份与域名/云部署、生产存储和备份、真实延迟/成本、Dream隔离及派生内容删除、代表性试穿质量、供应商照片留存与完整清理、商品数据授权/覆盖率。生产 SAT 刷新、费用对账和运维指标必须在公开运营前补齐。
 
 文档核对来源：Qoder [Managed API概览](https://docs.qoder.cn/cloud-agents/api-overview)、[创建Session](https://docs.qoder.cn/cloud-agents/sessions-create)、[工具](https://docs.qoder.cn/cloud-agents/agent-tools)、[事件发送](https://docs.qoder.cn/cloud-agents/api/sessions/events/send)、[SSE](https://docs.qoder.cn/cloud-agents/api/sessions/events/stream)、[初始连接变更](https://docs.qoder.cn/cloud-agents/sse-initial-connection-behavior-change)、[Memory](https://docs.qoder.cn/cloud-agents/memory-stores)、[Dream](https://docs.qoder.cn/cloud-agents/dreams)、[认证](https://docs.qoder.cn/cloud-agents/api-authentication)、[SDK](https://docs.qoder.cn/cloud-agents/sdk/typescript)；火山方舟 [图片生成API](https://console.volcengine.com/ark/region:cn-beijing/docs/image-generation-api)、[图片生成教程](https://console.volcengine.com/ark/region:cn-beijing/docs/image-generation-tutorial)。
+
+---
+
+## 14. MUSE 2.0 架构与契约增量（向后兼容 v1.1）
+
+> 完整产品与编辑级交互规格见 [MUSE 2.0 产品与设计规格](MUSE_2_0_PRODUCT_DESIGN.md)；可执行 API 契约见 [OpenAPI 2.0.0](contracts/openapi.json)（保留全部 v1.1 路由与字段，增量扩展均为可选字段或新路径）；共享领域校验见 `packages/domain/muse2.mjs` 与 `packages/domain/config.mjs`；前端共享类型见 `src/types/muse2.ts`。
+
+### 14.1 架构演进摘要
+
+1. **单一主 Agent + 模块化 Skills + 共享 Custom Tools**：
+   - 运行时保持唯一主 Agent **Lumi**（Qoder Cloud Agent），通过 `skills/` 下 9 个模块化领域 Skills（`personal-stylist`、`outfit-composition`、`shopping-advisor`、`virtual-tryon`、`fashion-discovery`、`trend-research`、`size-consultant`、`style-intelligence`、`proactive-stylist`）与 21 个后端校验的共享 Custom Tools 协同完成造型、导购、试穿、尺码、风格研究与主动调度。
+   - 权限、数据归属（owner 隔离）、整数分预算核对、限流与外部调用账本全部留在 MUSE 业务后端/Worker，不依赖模型提示词约束。
+2. **统一外部数据源（JustOneAPI）**：
+   - 小红书笔记检索/详情/创作者笔记/热门话题与淘宝商品搜索/详情/描述图统一由 `packages/justoneapi` 经固定 HTTPS 基址（`JUSTONEAPI_BASE_URL`，默认 `https://api.justoneapi.com`）与服务端私有密钥（`JUSTONEAPI_API_KEY`）调用，支持共享缓存、配额熔断、结果去重与作者/来源归属。
+   - 严禁向检索服务发送用户身体尺寸、私人照片、原始对话或 Memory；严禁将密钥写入客户端、数据库任务快照、日志或仓库跟踪文件。旧 `EVERYINFRA_API_KEY` 仅保留只读兼容与在途任务恢复。
+3. **六大共享业务对象**：
+   - **`Garment`**：在 v1.1 基础上可选扩展 `lifecycle_state (active|care|idle|archived)`、`wear_count`、`last_worn_at`、`brand`、`style_code`、`label_size`、`fit_notes`、`wash_notes`、`purchase_price_fen`、`care_alert`、`is_reference_garment`。`care` / `archived` 不可进入当日穿搭。
+   - **`Product` (`ProductV2`)**：标准化淘宝商品快照（`platform='taobao'`、无损字符串 `external_id`、`price_fen` 整数分或 `null`、`price_basis`、`shop`、`wardrobe_gain` 衣橱增益证据、`queried_at`、`owned=false`）。
+   - **`Outfit` (`LookVersion`)**：支持 `owned | wishlist | candidate_product` 混合单品槽位、3 阶方案（`safe | breakthrough | advanced`）、锁定槽位校验、去重后的 `added_budget_fen` / `known_subtotal_fen` / `cost_complete` 以及 **「买它之后」** 可验证组合证据；仅全部已拥有且可穿的版本可采纳写回今日草稿。
+   - **`StyleProfile`**：五层记忆（`base_profile / explicit_preference / behavioral_memory / wear_feedback / inferred_cognition`），严格区分 `explicit` 与 `inferred`（附 `evidence_refs` 与 `confidence`），推测不可覆盖显式约束；承载 Style DNA、代表色板、高频公式、季节穿搭报告与 3 个月成长计划，并由 **「重新认识我」** 分批 Dream（每批 <=100 Sessions）巩固。
+   - **`FitProfile`**：三档案合身体系（自愿身体测量、最合身参考衣实测与洗后说明、标准化商品尺码表），通过代码统一转换 `cm` 并计算相邻尺码差值（禁止将人体围度与服装平铺半围直接相减，缺失维度明示 `未知`），闭环回流购后尺码反馈。
+   - **`AgentTask` & `ProactiveSchedule`**：统一异步任务状态（新增 `deep_research`、`realtime_tryon`、`dream_review`、`wardrobe_diagnosis`、`size_recommendation`、`travel_packing`、`proactive_*`、`long_term_delegation`），支持结构化 `LumiReplyEnvelope`（11 种注册 Generative UI 卡片与受控动作白名单）、费用账本与用户确认门禁。
+4. **3 模式虚拟试衣间（Seedream + iKawn Mirror）与诚实边界**：
+   - `photo`（Seedream 高清照片）、`realtime`（**iKawn Mirror** 实时电子试衣镜，主供应商 `https://api.ikawn.com/v1` + 浏览器 SDK `mirror.js`；服务端通过 `IKAWN_API_KEY` 创建会话/心跳/结束并仅向前端返回短期会话凭据，支持同会话 `live.set({ referenceImage, prompt })` 连续换装与虚拟购物车；离开弹窗或切换 Tab 必须立即调用释放接口并关闭摄像头，不持久化原始视频流）、`compare`（多套并排对比）。
+   - 成本与防误烧额度护栏：实时试衣默认以 `execution_mode = "safe_preview"` 运行（零外部额度消耗），仅在用户显式二次确认 `live_quota_confirmed: true`（「开启真实 iKawn 实时推理（消耗额度）」）且服务端启用实时开关时才发起计费推理；自动化测试与浏览器 QA 严禁触发真实 iKawn 计费调用。所有试穿卡必须附带“仅作审美参考，尺码以 FitProfile/SizeCard 为准”提示。
+5. **Discover 六因子排序与探索度滑块**：
+   - 锚点权重 `25% style_match / 25% wardrobe_compatibility / 15% season_weather / 15% behavior_history / 10% community_heat / 10% exploration`，由 `exploration_ratio ∈ [0, 1]` 连续平滑调节并恒保持权重和为 `1.0`。
+6. **新增主要 `/api/v1` 契约面（全量 owner 隔离 + CSRF/幂等护栏）**：
+   - 今日与日历：`GET /today/briefing`、`GET /calendar`、`POST /travel-packing-tasks`
+   - 发现与商品：`GET /discover`、`GET /discover/trends`、`GET/POST /discover/saved`、`POST /products/search`、`GET /products/{id}`、`POST /products/{id}/wardrobe-gain`
+   - 对话、混合搭配与深度研究：`GET/POST /conversations/{id}/turns`、`POST /deep-research-tasks`、`POST /looks`、`POST /looks/{id}/revisions`、`POST /looks/{id}/adoptions`
+   - 实时试衣：`POST /realtime-tryon-sessions`、`PATCH/DELETE /realtime-tryon-sessions/{id}`
+   - 尺码与合身：`GET/PUT /fit-profile`、`POST /fit-profile/reference-garments`、`POST /size-recommendations`、`POST /fit-feedback`
+   - 风格记忆与报告：`GET /style-profile`、`POST /style-profile/memories`、`PATCH/DELETE /style-profile/memories/{id}`、`POST /style-profile/dream-reviews`、`GET /style-profile/reports/{kind}`、`POST /style-profile/quiz`、`PUT /style-profile/growth-plan`
+   - 衣橱诊断与生命周期：`GET /wardrobe/diagnosis`、`POST /wardrobe/batch-intake`、`POST /garments/{id}/lifecycle`
+   - 主动调度与长期委托：`GET/POST /schedules`、`PATCH/DELETE /schedules/{id}`、`POST /schedules/{id}/run-now`、`GET /schedules/{id}/runs`
+

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import sharp from "sharp";
 import {
   one,
   all,
@@ -7,6 +8,7 @@ import {
   fenced,
   renewLease,
   emitEvent,
+  digest,
 } from "../../packages/db/index.mjs";
 import {
   AppError,
@@ -15,6 +17,9 @@ import {
   garmentRepository,
   validAsset,
   TERMINAL,
+  fail,
+  isGarmentWearable,
+  requireUUID,
 } from "../../packages/domain/index.mjs";
 import {
   executeReadOnlyTool,
@@ -28,10 +33,417 @@ import {
   inspirationToolNames,
   prepareInspirationTool,
 } from "../../packages/inspiration/tools.mjs";
+import { productInput } from "../../packages/products/domain.mjs";
+import { garmentSignals } from "../../packages/products/garment-signals.mjs";
+import { runDeepResearchWorkflow } from "../../packages/qoder/lumi-engine.mjs";
+import { runDreamConsolidation } from "../../packages/qoder/memory-v2.mjs";
+import {
+  buildLumiReplyEnvelope,
+  buildReportCard,
+  buildTaskCard,
+} from "../../packages/qoder/cards.mjs";
+import {
+  planTravelPacking,
+  diagnoseWardrobe,
+  runDailyOutfitBriefing,
+  runWeeklyPersonalBuyer,
+  evaluateDelegationWatch,
+} from "../../packages/scheduler/index.mjs";
+import {
+  MUSE2_TOOL_NAMES,
+  executeMuse2Tool,
+  wardrobeFor,
+  styleFor,
+  feedbackFor,
+  sizeResult,
+  scheduleConfig,
+  nextRun,
+} from "./muse2-tools-executor.mjs";
+
+const museTasks = new Set([
+  "deep_research",
+  "travel_packing",
+  "dream_review",
+  "wardrobe_diagnosis",
+  "size_recommendation",
+  "proactive_daily",
+  "proactive_buyer",
+  "long_term_delegation",
+  "garment_extract",
+]);
+function isMuseTool(call) {
+  return (
+    MUSE2_TOOL_NAMES.has(call.name) &&
+    (!inspirationToolNames.has(call.name) ||
+      (call.name === "search_products" &&
+        ["category", "min_price_fen", "max_price_fen"].some((k) =>
+          Object.hasOwn(call.input ?? {}, k),
+        )))
+  );
+}
+
+// Scheduler blocks supply action IDs only, and the size engine uses typed refs.
+// Normalize both at the public envelope boundary.
+function taskReply(taskId, blocks, state) {
+  const labels = {
+    ask_lumi: "问 Lumi",
+    select_calendar_day: "选择日期",
+    try_on: "试穿",
+    wear_outfit: "记录穿着",
+    open_product: "查看商品",
+    check_size: "查看尺码",
+    edit_schedule: "编辑计划",
+    toggle_schedule: "暂停或恢复",
+    open_diagnosis_plan: "查看改造计划",
+  };
+  const ref = (value) =>
+    typeof value === "string" ? value : (value?.id ?? null);
+  const normalized = blocks.map((block) =>
+    block.kind === "text"
+      ? block
+      : {
+          ...block,
+          rev: Math.max(1, block.rev ?? 1),
+          entity_ref: ref(block.entity_ref),
+          evidence_refs: (block.evidence_refs ?? []).map(ref).filter(Boolean),
+          actions: (block.actions ?? []).map((a) => ({
+            ...a,
+            label: a.label ?? labels[a.id] ?? a.id,
+          })),
+        },
+  );
+  return {
+    kind: "lumi_reply",
+    ...buildLumiReplyEnvelope({ turnId: taskId, blocks: normalized, state }),
+  };
+}
+
+async function dreamReview(db, task, wardrobe) {
+  const owner = task.owner_id;
+  // Serialize initial creation as well as later revision increments.
+  await db.query(
+    "INSERT INTO style_profiles(owner_id,id) VALUES($1,$2) ON CONFLICT(owner_id) DO NOTHING",
+    [owner, randomUUID()],
+  );
+  await db.query("SELECT id FROM style_profiles WHERE owner_id=$1 FOR UPDATE", [
+    owner,
+  ]);
+  const existingProfile = await styleFor(db, owner, task.id);
+  const profile = runDreamConsolidation({
+    ownerId: owner,
+    existingProfile,
+    wardrobe,
+    wearFeedback: await feedbackFor(db, owner),
+  });
+  const json = JSON.stringify;
+  await db.query(
+    `UPDATE style_profiles SET revision=$2,style_dna=$3,representative_palette=$4,
+    signature_garments=$5,common_formulas=$6,last_dream_at=$7,updated_at=now() WHERE owner_id=$1`,
+    [
+      owner,
+      profile.revision,
+      json(profile.style_dna),
+      json(profile.representative_palette),
+      json(profile.signature_garments),
+      json(profile.common_formulas),
+      profile.last_dream_at,
+    ],
+  );
+  // New domain evidence has semantic IDs. Map them to stable owner-local UUIDs.
+  const prior = new Map(existingProfile.memories.map((e) => [e.id, e]));
+  const memories = new Map(prior);
+  for (const entry of profile.memories) {
+    if (prior.has(entry.id)) continue;
+    const hash = digest([owner, entry.id]);
+    const id = [
+      hash.slice(0, 8),
+      hash.slice(8, 12),
+      "5" + hash.slice(13, 16),
+      "a" + hash.slice(17, 20),
+      hash.slice(20, 32),
+    ].join("-");
+    const old = prior.get(id);
+    if (old && (old.kind === "explicit" || old.status === "revoked")) continue;
+    const saved = await one(
+      db,
+      `INSERT INTO memory_entries(owner_id,id,layer,kind,scope,status,statement,evidence_refs,confidence,observed_at,expires_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+      ON CONFLICT(id) DO UPDATE SET statement=EXCLUDED.statement,evidence_refs=EXCLUDED.evidence_refs,
+      confidence=EXCLUDED.confidence,observed_at=EXCLUDED.observed_at,expires_at=EXCLUDED.expires_at,updated_at=now()
+      WHERE memory_entries.owner_id=$1 AND memory_entries.kind='inferred' AND memory_entries.status<>'revoked' RETURNING id`,
+      [
+        owner,
+        id,
+        entry.layer,
+        entry.kind,
+        entry.scope,
+        entry.status,
+        entry.statement,
+        json(entry.evidence_refs),
+        entry.confidence,
+        entry.observed_at,
+        entry.expires_at,
+      ],
+    );
+    if (saved) memories.set(id, { ...entry, id });
+  }
+  profile.memories = [...memories.values()].filter(
+    (e) =>
+      e.scope !== "session_only" &&
+      ["active", "pending_confirmation"].includes(e.status),
+  );
+  const result = {
+    style_profile: profile,
+    blocks: [
+      buildReportCard({ title: "风格复盘", report_kind: "dream", profile }),
+    ],
+  };
+  const values = [owner, task.id, result];
+  const updated = await db.query(
+    "UPDATE dream_reviews SET status='succeeded',result=$3,updated_at=now() WHERE owner_id=$1 AND task_id=$2",
+    values,
+  );
+  if (!updated.rowCount)
+    await db.query(
+      `INSERT INTO dream_reviews(owner_id,task_id,result,id,scope,status)
+    VALUES($1,$2,$3,$4,$5,'succeeded')`,
+      [...values, randomUUID(), task.input_snapshot.scope ?? "wardrobe"],
+    );
+  return result;
+}
+
+async function intakePreview(db, owner, input, media) {
+  const sources =
+    input.items ??
+    input.images ??
+    input.asset_ids ??
+    input.image_asset_ids ??
+    input.candidates;
+  if (!Array.isArray(sources) || !sources.length || sources.length > 12)
+    fail(400, "invalid_batch", "批量图片无效");
+  const candidates = [];
+  for (const source of sources) {
+    const id =
+      typeof source === "string"
+        ? source
+        : (source.asset_id ?? source.image_asset_id);
+    const asset = await validAsset(db, id, owner);
+    if (!["garment", "screenshot"].includes(asset.kind))
+      fail(422, "invalid_asset_kind", "请提供衣物图片");
+    const name = String(source.name ?? source.label ?? "")
+      .trim()
+      .slice(0, 120);
+    const signals = garmentSignals({
+      name,
+      category: source.category,
+      color: source.color,
+    });
+    // Sample the centre locally. A background can still dominate the crop,
+    // so the colour is only a suggestion and no inferred category is invented.
+    let color = signals.color;
+    if (!color && media?.read) {
+      const pixels = await sharp(await media.read(asset))
+        .resize(48, 48, { fit: "cover" })
+        .extract({ left: 12, top: 12, width: 24, height: 24 })
+        .png()
+        .toBuffer();
+      const { dominant } = await sharp(pixels).stats();
+      color =
+        "#" + Buffer.from([dominant.r, dominant.g, dominant.b]).toString("hex");
+    }
+    candidates.push({
+      image_asset_id: id,
+      name,
+      category: signals.slot ?? null,
+      color: color ?? null,
+      garment_kind: signals.kind ?? null,
+      confirmed: false,
+      confirmation_required: true,
+    });
+  }
+  const preview = {
+    kind: "garment_candidates",
+    candidates,
+    confirmation_required: true,
+    analysis_basis: media?.read
+      ? "local_color_and_metadata"
+      : "upload_metadata",
+  };
+  return {
+    ...preview,
+    blocks: [
+      buildTaskCard(
+        { ...preview, title: "请确认衣物信息" },
+        { status: "partial" },
+      ),
+      { kind: "text", text: "请补充并确认每件衣物的信息，确认后再加入衣橱。" },
+    ],
+  };
+}
+
+async function taskResult(db, task, services, schedule) {
+  const { owner_id: owner, input_snapshot: input, type } = task;
+  if (type === "garment_extract")
+    return intakePreview(db, owner, input, services.media);
+  if (type === "size_recommendation")
+    return sizeResult(db, owner, input, services);
+  const wardrobe = await wardrobeFor(db, owner);
+  if (type === "dream_review") return dreamReview(db, task, wardrobe);
+  if (type === "travel_packing") {
+    const days = input.days_count ?? input.days;
+    if (days > 30) fail(400, "invalid_trip", "旅行天数无效");
+    return planTravelPacking({
+      destination: input.destination ?? schedule?.goal,
+      days,
+      maxItems: input.max_items ?? input.maxItems,
+      wardrobe: wardrobe.filter(isGarmentWearable),
+      dailyWeather: input.daily_weather ?? input.dailyWeather,
+      activities: input.occasions ?? input.activities,
+      now: input.start_date,
+    });
+  }
+  const styleProfile = await styleFor(db, owner, task.id);
+  if (type === "proactive_daily")
+    return runDailyOutfitBriefing({
+      wardrobe,
+      styleProfile,
+      scene: input.scene,
+      weather: input.weather,
+      calendarEvents: input.calendar_events ?? input.calendarEvents,
+      date: input.date,
+    });
+  const caps = [
+    input.max_added_budget_fen,
+    input.budget_fen,
+    input.budgetFen,
+    input.budget_cap_fen,
+    input.max_price_fen,
+    schedule?.budget_cap_fen,
+  ].filter((v) => v != null);
+  if (caps.some((v) => !Number.isSafeInteger(v) || v < 0))
+    fail(400, "invalid_money_fen", "预算须为非负整数分");
+  const budgetFen = caps.length ? Math.min(...caps) : undefined;
+  const candidates =
+    input.include_taobao === false
+      ? []
+      : (input.candidate_products ??
+        input.candidateProducts ??
+        input.products ??
+        (
+          await all(
+            db,
+            "SELECT data FROM product_snapshots WHERE owner_id=$1 ORDER BY queried_at DESC LIMIT 100",
+            [owner],
+          )
+        ).map((p) => p.data));
+  const candidateProducts = candidates.filter(
+    (p) =>
+      (!p.owner_id || p.owner_id === owner) &&
+      (budgetFen === undefined ||
+        (Number.isSafeInteger(p.price_fen) && p.price_fen <= budgetFen)),
+  );
+  if (type === "deep_research") {
+    const topic = input.topic ?? input.query ?? input.keyword;
+    let inspirations = input.inspirations ?? input.notes;
+    if (
+      !inspirations &&
+      services.justoneapi?.client?.offline &&
+      topic?.length <= 100
+    ) {
+      const search = await executeMuse2Tool({
+        call: { name: "search_inspirations", input: { keyword: topic } },
+        context: { ownerId: owner, taskId: task.id },
+        db,
+        services,
+      });
+      inspirations = search.data;
+    }
+    if (!inspirations) {
+      const cached = await one(
+        db,
+        `SELECT result FROM tasks WHERE owner_id=$1 AND type='inspiration' AND status='succeeded'
+        AND result->>'kind'='inspiration_result' AND input_snapshot->'params'->>'keyword'=$2
+        ORDER BY updated_at DESC LIMIT 1`,
+        [owner, topic],
+      );
+      inspirations = cached?.result?.data ?? [];
+    }
+    return runDeepResearchWorkflow({
+      topic,
+      wardrobe,
+      styleProfile,
+      candidateProducts,
+      inspirations,
+    });
+  }
+  if (type === "wardrobe_diagnosis")
+    return diagnoseWardrobe({
+      wardrobe,
+      wearFeedback: await feedbackFor(db, owner),
+      candidateProducts,
+      budgetFen,
+    });
+  if (type === "proactive_buyer")
+    return runWeeklyPersonalBuyer({
+      wardrobe,
+      styleProfile,
+      candidateProducts,
+      budgetFen,
+    });
+  const config =
+    schedule ??
+    scheduleConfig({
+      kind: "long_term_delegation",
+      cron_or_rule: "09:00",
+      conditions: input.conditions ?? input.schedule?.conditions,
+    });
+  const seen = new Set(input.seen_external_ids ?? input.seenExternalIds ?? []);
+  if (schedule) {
+    const history = await all(
+      db,
+      `SELECT DISTINCT item->>'external_id' AS external_id FROM schedule_runs r
+      CROSS JOIN LATERAL jsonb_array_elements(COALESCE(r.result->'matched_products',r.result->'data')) item
+      WHERE owner_id=$1 AND schedule_id=$2 AND status='succeeded'`,
+      [owner, schedule.id],
+    );
+    for (const row of history) seen.add(row.external_id);
+  }
+  const conditions = { ...config.conditions };
+  if (budgetFen != null)
+    conditions.max_price_fen = Math.min(
+      conditions.max_price_fen ?? budgetFen,
+      budgetFen,
+    );
+  const watch = evaluateDelegationWatch({
+    schedule: { ...config, conditions },
+    candidateProducts,
+    wardrobe,
+    seenExternalIds: [...seen],
+  });
+  return { ...watch, blocks: [watch.task_card] };
+}
 
 export class Worker {
-  constructor({ pool, media, qoder, seedream, inspiration, config = {} }) {
-    Object.assign(this, { pool, media, qoder, seedream, inspiration, config });
+  constructor({
+    pool,
+    media,
+    qoder,
+    seedream,
+    inspiration,
+    justoneapi,
+    ikawn,
+    config = {},
+  }) {
+    Object.assign(this, {
+      pool,
+      media,
+      qoder,
+      seedream,
+      inspiration,
+      justoneapi,
+      ikawn,
+      config,
+    });
     this.stopping = false;
   }
   async runOnce() {
@@ -51,6 +463,16 @@ export class Worker {
         await runInspirationTask(this, task);
       else if (task.type === "tryon") await this.tryon(task);
       else if (task.type === "account_deletion") await this.deleteAccount(task);
+      else if (task.type === "product_search") {
+        const input = task.input_snapshot;
+        const snapshot = input.cache_key
+          ? input
+          : productInput(input.params ?? input, task.owner_id);
+        await runInspirationTask(this, {
+          ...task,
+          input_snapshot: { ...snapshot, platform: "taobao" },
+        });
+      } else if (museTasks.has(task.type)) await this.runMuseTask(task);
       else throw new AppError(503, "task_unconfigured", "任务尚未配置");
     } catch (error) {
       if (error.code !== "lease_lost" && !lost) {
@@ -91,8 +513,10 @@ export class Worker {
     }
     return true;
   }
-  async update(task, patch, eventType = "task.updated") {
+  async update(task, patch, eventType = "task.updated", prepare) {
     return fenced(this.pool, task, async (db, current) => {
+      if (prepare && current.owner_id !== task.owner_id)
+        fail(409, "lease_lost", "任务归属已改变");
       if (patch.status === "succeeded") {
         const user = await one(db, "SELECT deleting FROM users WHERE id=$1", [
           task.owner_id,
@@ -105,6 +529,8 @@ export class Worker {
             error: null,
           };
           eventType = "task.updated";
+        } else if (prepare) {
+          Object.assign(patch, await prepare(db, current));
         }
       }
       const allowed = [
@@ -115,6 +541,7 @@ export class Worker {
         "candidate",
         "question",
         "next_run_at",
+        "reply_envelope",
       ];
       const entries = Object.entries(patch).filter(([k]) =>
         allowed.includes(k),
@@ -127,6 +554,7 @@ export class Worker {
       await emitEvent(db, task.id, eventType, {
         task_id: task.id,
         ...publicTask(row),
+        ...(row.reply_envelope ? { reply_envelope: row.reply_envelope } : {}),
       });
       if (TERMINAL.includes(row.status)) {
         const dispatched = await one(
@@ -148,6 +576,77 @@ export class Worker {
       }
       return row;
     });
+  }
+  async runMuseTask(task) {
+    return this.update(
+      task,
+      { status: "succeeded", stage: null },
+      "task.updated",
+      async (db, current) => {
+        // Batch intake asks for confirmation after the preview, before any garment is saved.
+        if (
+          current.type !== "garment_extract" &&
+          current.confirmation_required &&
+          !current.confirmed_at
+        )
+          fail(422, "confirmation_required", "任务尚未确认");
+        const scheduleId =
+          current.schedule_id ?? current.input_snapshot.schedule_id;
+        let schedule;
+        if (scheduleId) {
+          const row = await one(
+            db,
+            "SELECT * FROM schedules WHERE owner_id=$1 AND id=$2 FOR UPDATE",
+            [current.owner_id, requireUUID(scheduleId)],
+          );
+          if (!row) fail(404, "schedule_not_found", "计划不存在");
+          schedule = scheduleConfig(row);
+          if (
+            !schedule.enabled ||
+            schedule.conditions.cancelled ||
+            Date.parse(schedule.conditions.ends_at) <= Date.now()
+          )
+            fail(409, "cancelled", "计划已暂停或结束");
+        }
+        const result = await taskResult(db, current, this, schedule);
+        const reply_envelope = taskReply(
+          current.id,
+          result.blocks,
+          result.envelope?.state,
+        );
+        if (schedule) {
+          const summary =
+            result.notification_summary ??
+            result.task_card?.title ??
+            result.outfit_card?.title ??
+            result.blocks[0]?.title ??
+            "任务已完成";
+          const values = [
+            current.owner_id,
+            schedule.id,
+            current.id,
+            summary,
+            result,
+          ];
+          const updated = await db.query(
+            `UPDATE schedule_runs SET status='succeeded',summary=$4,result=$5
+          WHERE owner_id=$1 AND schedule_id=$2 AND task_id=$3`,
+            values,
+          );
+          if (!updated.rowCount)
+            await db.query(
+              `INSERT INTO schedule_runs(owner_id,schedule_id,task_id,summary,result,id,status)
+          VALUES($1,$2,$3,$4,$5,$6,'succeeded')`,
+              [...values, randomUUID()],
+            );
+          await db.query(
+            "UPDATE schedules SET last_run_at=now(),next_run_at=$3,updated_at=now() WHERE owner_id=$1 AND id=$2",
+            [current.owner_id, schedule.id, nextRun(schedule)],
+          );
+        }
+        return { result: reply_envelope, reply_envelope };
+      },
+    );
   }
   async current(task) {
     return fenced(this.pool, task, async (_db, t) => t);
@@ -498,6 +997,43 @@ export class Worker {
               });
               return;
             }
+            // A Lumi turn can finish without a legacy propose_outfit call. Use
+            // only validated, returned tool results when attaching its cards.
+            const turn = [...events.values()];
+            const toolIds = turn
+              .slice(turn.findLastIndex((e) => e.type === "user.message") + 1)
+              .filter(
+                (e) => e.type === "agent.custom_tool_use" && isMuseTool(e),
+              )
+              .map((e) => e.id);
+            if (toolIds.length) {
+              const rows = await all(
+                this.pool,
+                `SELECT call_event_id,result FROM tool_calls
+                WHERE owner_id=$1 AND session_id=$2 AND call_event_id=ANY($3::text[])
+                  AND NOT is_error AND state='returned'`,
+                [task.owner_id, session.qoder_session_id, toolIds],
+              );
+              const results = new Map(
+                rows.map((r) => [r.call_event_id, r.result]),
+              );
+              const blocks = toolIds.flatMap((id) => {
+                const r = results.get(id);
+                return r?.blocks ?? (r?.card ? [r.card] : []);
+              });
+              if (rows.length && text.trim())
+                blocks.unshift({ kind: "text", text });
+              if (blocks.length) {
+                const reply_envelope = taskReply(task.id, blocks);
+                await this.update(task, {
+                  status: "succeeded",
+                  stage: null,
+                  result: reply_envelope,
+                  reply_envelope,
+                });
+                return;
+              }
+            }
             const discovery = await one(
               this.pool,
               "SELECT result FROM tool_calls WHERE session_id=$1 AND is_error=false AND state='returned' AND name IN ('get_style_definition','search_inspirations','read_inspiration_note','search_products') ORDER BY (result->>'kind' IN ('inspiration_result','product_search_result')) DESC LIMIT 1",
@@ -608,17 +1144,22 @@ export class Worker {
     );
   }
   async tool(task, session, call) {
+    if (
+      (session.owner_id && session.owner_id !== task.owner_id) ||
+      (session.task_id && session.task_id !== task.id)
+    )
+      fail(403, "invalid_context", "任务归属无效");
     let stored = await one(
       this.pool,
-      "SELECT * FROM tool_calls WHERE session_id=$1 AND call_event_id=$2",
-      [session.qoder_session_id, call.id],
+      "SELECT * FROM tool_calls WHERE session_id=$1 AND call_event_id=$2 AND owner_id=$3",
+      [session.qoder_session_id, call.id, task.owner_id],
     );
     if (!stored?.result)
       stored = await fenced(this.pool, task, async (db, current) => {
         const prior = await one(
           db,
-          "SELECT * FROM tool_calls WHERE session_id=$1 AND call_event_id=$2",
-          [session.qoder_session_id, call.id],
+          "SELECT * FROM tool_calls WHERE session_id=$1 AND call_event_id=$2 AND owner_id=$3",
+          [session.qoder_session_id, call.id, task.owner_id],
         );
         if (prior?.result) return prior;
         let result,
@@ -626,7 +1167,7 @@ export class Worker {
         try {
           if (current.cancel_requested_at)
             throw new AppError(409, "cancelled", "任务已取消");
-          if (inspirationToolNames.has(call.name)) {
+          if (inspirationToolNames.has(call.name) && !isMuseTool(call)) {
             const prepared = await prepareInspirationTool(
               db,
               task,
@@ -637,6 +1178,36 @@ export class Worker {
             );
             if (prepared.pending) return { pending: true };
             result = prepared.result;
+          } else if (MUSE2_TOOL_NAMES.has(call.name)) {
+            if (current.owner_id !== task.owner_id)
+              fail(403, "invalid_context", "任务归属无效");
+            const user = await one(
+              db,
+              "SELECT deleting FROM users WHERE id=$1",
+              [task.owner_id],
+            );
+            if (!user || user.deleting) fail(409, "cancelled", "任务已取消");
+            await db.query("SAVEPOINT muse_tool");
+            try {
+              result = await executeMuse2Tool({
+                call,
+                context: {
+                  ownerId: task.owner_id,
+                  taskId: task.id,
+                  task: current,
+                  session,
+                  prior,
+                },
+                db,
+                config: this.config,
+                services: this,
+              });
+              if (result.pending) return { pending: true };
+              await db.query("RELEASE SAVEPOINT muse_tool");
+            } catch (error) {
+              await db.query("ROLLBACK TO SAVEPOINT muse_tool");
+              throw error;
+            }
           } else
             result = await executeReadOnlyTool(
               call,
@@ -702,7 +1273,7 @@ export class Worker {
         }
         return one(
           db,
-          "INSERT INTO tool_calls(session_id,call_event_id,owner_id,name,input,result,is_error,state,lease_token) VALUES($1,$2,$3,$4,$5,$6,$7,'return_pending',$8) ON CONFLICT(session_id,call_event_id) DO UPDATE SET result=EXCLUDED.result,is_error=EXCLUDED.is_error,state='return_pending',lease_token=EXCLUDED.lease_token RETURNING *",
+          "INSERT INTO tool_calls(session_id,call_event_id,owner_id,name,input,result,is_error,state,lease_token) VALUES($1,$2,$3,$4,$5,$6,$7,'return_pending',$8) ON CONFLICT(session_id,call_event_id) DO UPDATE SET result=EXCLUDED.result,is_error=EXCLUDED.is_error,state='return_pending',lease_token=EXCLUDED.lease_token WHERE tool_calls.owner_id=EXCLUDED.owner_id RETURNING *",
           [
             session.qoder_session_id,
             call.id,
@@ -742,8 +1313,8 @@ export class Worker {
     );
     await fenced(this.pool, task, (db) =>
       db.query(
-        "UPDATE tool_calls SET state='returned' WHERE session_id=$1 AND call_event_id=$2",
-        [session.qoder_session_id, call.id],
+        "UPDATE tool_calls SET state='returned' WHERE session_id=$1 AND call_event_id=$2 AND owner_id=$3",
+        [session.qoder_session_id, call.id, task.owner_id],
       ),
     );
   }

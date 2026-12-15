@@ -30,6 +30,25 @@ import { PrivateMedia } from './media.mjs';
 import { PROMPT_VERSION } from '../../packages/seedream/index.mjs';
 import { publicAgentEvent } from '../../packages/qoder/public-events.mjs';
 import { registerInspirationRoutes } from '../../packages/inspiration/routes.mjs';
+import { registerMuse2Routes } from './muse2-routes.mjs';
+
+function garmentDetails(b) {
+  return [
+    b.lifecycle_state ?? 'active',
+    b.wear_count ?? 0,
+    b.last_worn_at ?? null,
+    b.brand ?? null,
+    b.style_code ?? null,
+    b.label_size ?? null,
+    b.fit_notes ?? null,
+    b.wash_notes ?? null,
+    b.purchase_price_fen ?? null,
+    b.currency ?? 'CNY',
+    b.care_alert ?? null,
+    JSON.stringify(b.tags ?? []),
+    b.is_reference_garment ?? false,
+  ];
+}
 
 const DEV_USER = '00000000-0000-4000-8000-000000000001';
 export async function createApp({ pool, media: providedMedia, ...config }) {
@@ -222,10 +241,25 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
     mode: 'live',
     ai_styling: Boolean(config.stylingEnabled),
     image_tryon: Boolean(config.tryonEnabled),
-    realtime_tryon: false,
+    realtime_tryon: Boolean(config.realtimeTryonEnabled),
+    ikawn_realtime_tryon: Boolean(
+      config.ikawnEnabled && config.realtimeTryonEnabled,
+    ),
+    realtime_tryon_provider:
+      config.realtimeTryonProvider ??
+      (config.ikawnEnabled
+        ? 'ikawn'
+        : config.decartApiKey
+          ? 'decart'
+          : 'unconfigured'),
     memory: Boolean(config.memoryEnabled),
     dream: Boolean(config.dreamEnabled),
     inspiration: Boolean(config.inspirationEnabled),
+    products: Boolean(config.productsEnabled ?? config.inspirationEnabled),
+    justoneapi: Boolean(config.justOneApiEnabled),
+    deep_research: Boolean(config.deepResearchEnabled),
+    size_consultant: config.sizeConsultantEnabled !== false,
+    scheduler: Boolean(config.schedulerEnabled),
   }));
   route('GET', '/me', async (req) => ({
     id: req.user.id,
@@ -296,7 +330,9 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
         return publicGarment(
           await one(
             db,
-            'INSERT INTO garments(id,owner_id,name,category,color,material,image_asset_id,measurements,source,garment_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *',
+            `INSERT INTO garments(id,owner_id,name,category,color,material,image_asset_id,measurements,source,garment_kind,
+              lifecycle_state,wear_count,last_worn_at,brand,style_code,label_size,fit_notes,wash_notes,purchase_price_fen,currency,care_alert,tags,is_reference_garment)
+              VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) RETURNING *`,
             [
               randomUUID(),
               req.user.id,
@@ -308,6 +344,7 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
               b.measurements ?? {},
               b.source,
               b.garment_kind ?? null,
+              ...garmentDetails(b),
             ],
           ),
         );
@@ -324,7 +361,9 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
       await validAsset(db, b.image_asset_id, req.user.id, 'garment');
       const row = await one(
         db,
-        'UPDATE garments SET name=$3,category=$4,color=$5,material=$6,image_asset_id=$7,measurements=$8,source=$9,garment_kind=$11,revision=revision+1,updated_at=now() WHERE id=$1 AND owner_id=$2 AND revision=$10 RETURNING *',
+        `UPDATE garments SET name=$3,category=$4,color=$5,material=$6,image_asset_id=$7,measurements=$8,source=$9,garment_kind=$11,
+          lifecycle_state=$12,wear_count=$13,last_worn_at=$14,brand=$15,style_code=$16,label_size=$17,fit_notes=$18,wash_notes=$19,purchase_price_fen=$20,currency=$21,care_alert=$22,tags=$23,is_reference_garment=$24,
+          revision=revision+1,updated_at=now() WHERE id=$1 AND owner_id=$2 AND revision=$10 RETURNING *`,
         [
           g.id,
           req.user.id,
@@ -337,6 +376,7 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
           b.source,
           req.body.expected_revision,
           b.garment_kind ?? null,
+          ...garmentDetails(b),
         ],
       );
       if (!row)
@@ -1021,6 +1061,15 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
   );
   route('GET', '/products', async () => ({ data: [], next_cursor: null }));
   registerInspirationRoutes({ route, pool, config, idempotent, validate });
+  registerMuse2Routes({
+    route,
+    pool,
+    config,
+    idempotent,
+    validate,
+    contract,
+    media,
+  });
   route('POST', '/garment-extraction-tasks', async () =>
     fail(503, 'extraction_unconfigured', '请手动填写衣物信息'),
   );

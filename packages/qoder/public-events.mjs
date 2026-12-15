@@ -1,3 +1,4 @@
+import { MUSE2_TOOL_NAMES } from './muse2-tools.mjs';
 // Public buffered Qoder events only. Never expose raw envelopes or memory reads.
 const fields = {
   'user.message': ['content'],
@@ -11,6 +12,7 @@ const fields = {
   'session.status_terminated': [],
 };
 const businessTools = new Set([
+  ...MUSE2_TOOL_NAMES,
   'read_wardrobe',
   'propose_outfit',
   'get_style_definition',
@@ -24,7 +26,7 @@ const redact = (text) =>
   text
     .slice(0, 16384)
     .replace(/\bBearer\s+[^\s"']+/gi, 'Bearer [redacted]')
-    .replace(/\b(?:sk|pat|sat|ei)[-_][A-Za-z0-9_-]{12,}/g, '[redacted]')
+    .replace(/\b(?:sk|pat|sat|ei|ik[_-]live)[-_][A-Za-z0-9_-]{12,}/gi, '[redacted]')
     .replace(
       /((?:api[_-]?key|access[_-]?token|password|secret)\s*[=:]\s*)[^\s,;"']+/gi,
       '$1[redacted]',

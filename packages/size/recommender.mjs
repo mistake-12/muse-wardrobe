@@ -1,0 +1,308 @@
+import {
+  compareGarmentToSizeRow,
+  fail,
+  toCentimeters,
+  validateFitProfile,
+  validateGenerativeBlock,
+} from '../domain/index.mjs';
+import {
+  calibrationFromHistory,
+  normalizeBodyArchive,
+  normalizeReferenceGarment,
+  selectBestReferenceGarment,
+} from './archive.mjs';
+import { coreDimensions, fallbackPrompt, girths, parseSizeChart } from './parser.mjs';
+
+const ease = { slim: -1, fitted: 0, regular: 1.5, relaxed: 3.5, oversized: 6, unspecified: 1.5 };
+const confidenceLabels = { high: '高', medium: '中', low: '低', insufficient_data: '资料不足' };
+const disclaimer = '尺码建议基于实测厘米对比；虚拟试穿图仅作视觉审美参考，不替代松紧度判断';
+const round = (value) => Math.round(value * 10) / 10;
+
+function chartOf(input, category) {
+  if (input?.available === false) return input;
+  if (
+    Array.isArray(input?.rows) &&
+    input.rows.every(
+      (row) =>
+        row?.measurements &&
+        Object.entries(row.measurements).every(
+          ([key, m]) =>
+            m?.measurement_type &&
+            m.value_cm != null &&
+            (input.measurement_type_by_key?.[key] !== 'body_circumference' ||
+              m.measurement_type === 'body_circumference'),
+        ),
+    )
+  )
+    return input;
+  return parseSizeChart(input?.rows ?? input, {
+    category,
+    unit: input?.unit,
+    source: input?.source,
+    measurement_type_by_key: input?.measurement_type_by_key,
+  });
+}
+
+function fitFeel(delta) {
+  if (delta == null) return null;
+  if (delta < -1) return '偏紧需谨慎';
+  if (delta < 0) return '修身贴合';
+  if (delta < 3) return '正常合身';
+  if (delta < 6) return '正常偏宽松';
+  return '宽松廓形';
+}
+
+function comparable(measurements, dimensions) {
+  const values = {};
+  for (const key of dimensions) {
+    const m = measurements[key];
+    if (m == null || m.measurement_type === 'body_circumference') continue;
+    if (typeof m === 'number') {
+      values[key] = m;
+      continue;
+    }
+    const type = m.measurement_type;
+    if (girths.includes(key) ? type === 'length' : type !== 'length') continue;
+    // Use full girths for scoring even when both archives are flat measurements.
+    const cm = m.value_cm ?? toCentimeters(m.value, m.unit);
+    if (cm == null) continue;
+    values[key] =
+      type === 'garment_half_width'
+        ? { value: round(cm * 2), unit: 'cm', measurement_type: 'garment_circumference' }
+        : { value: cm, unit: 'cm', measurement_type: type };
+  }
+  return values;
+}
+
+function targetOffsets(dimensions, fitPreference, calibration, shrinkage) {
+  if (!Object.hasOwn(ease, fitPreference)) fail(400, 'invalid_fit_preference', '松紧偏好无效');
+  const offsets = {};
+  for (const key of dimensions) {
+    const adjustment = calibration[key] ?? 0;
+    if (!Number.isFinite(adjustment)) fail(400, 'invalid_calibration', '校准值必须为有限数值');
+    // A scalar wash allowance denotes lost garment length. Other axes require explicit amounts.
+    const allowance =
+      typeof shrinkage === 'number'
+        ? ['length', 'inseam'].includes(key)
+          ? shrinkage
+          : 0
+        : (shrinkage[key] ?? 0);
+    offsets[key] = round((girths.includes(key) ? ease[fitPreference] : 0) + adjustment + allowance);
+  }
+  return offsets;
+}
+
+export function compareSizesAgainstReference({
+  referenceGarment,
+  sizeChart,
+  category,
+  fitPreference = 'regular',
+  calibration = {},
+}) {
+  const ref = normalizeReferenceGarment(referenceGarment);
+  const chart = chartOf(sizeChart, category ?? ref.category);
+  if (chart.available === false) return [];
+  const dimensions = coreDimensions(category ?? ref.category, Object.keys(ref.measurements));
+  const baseline = comparable(ref.measurements, dimensions);
+  const offsets = targetOffsets(
+    dimensions,
+    fitPreference,
+    calibration.ease_adjustments_cm ?? calibration,
+    ref.shrinkage_cm,
+  );
+  return chart.rows.map((row) => {
+    const candidate = comparable(row.measurements, dimensions);
+    const comparison = compareGarmentToSizeRow(baseline, candidate, dimensions);
+    const known = comparison.deltas.filter((d) => d.delta_cm != null);
+    let loss = 0,
+      totalWeight = 0;
+    for (const { key, delta_cm } of known) {
+      // Girth determines ease. Length, shoulder and sleeve track the reference unless calibrated.
+      const weight = girths.includes(key) ? 3 : 1;
+      loss += weight * Math.abs(delta_cm - offsets[key]);
+      totalWeight += weight;
+    }
+    const main =
+      known.find((d) => girths.includes(d.key)) ??
+      known.find((d) => d.key === 'shoulder' || d.key === 'foot_length');
+    return {
+      size: row.size,
+      ...comparison,
+      matched_dimensions: known.length,
+      target_offsets_cm: offsets,
+      score: totalWeight ? Number((loss / totalWeight).toFixed(4)) : null,
+      expected_fit_feel: fitFeel(main?.delta_cm),
+    };
+  });
+}
+
+// Product heuristics in cm, independent of the wearer's additional fit preference.
+const minimumEase = {
+  top: { chest: 6, shoulder: 1 },
+  coat: { chest: 10, shoulder: 2 },
+  bottom: { waist: 2, hip: 4, inseam: 0 },
+  skirt: { waist: 2, hip: 4 },
+  dress: { chest: 6, waist: 4, hip: 6, shoulder: 1 },
+  shoes: { foot_length: 1 },
+};
+
+function bodyTarget(body, category) {
+  const allowances =
+    minimumEase[category] ??
+    (['pants', 'trousers'].includes(category) ? minimumEase.bottom : minimumEase.top);
+  const measurements = {},
+    ease_cm = {};
+  for (const [key, amount] of Object.entries(allowances)) {
+    const measurement = body.measurements[key];
+    if (!measurement) continue;
+    measurements[key] = {
+      value: round(measurement.value + amount),
+      unit: 'cm',
+      source: 'body_plus_ease',
+      measurement_type: girths.includes(key) ? 'garment_circumference' : 'length',
+    };
+    ease_cm[key] = amount;
+  }
+  return { category, measurements, ease_cm };
+}
+
+export function recommendSize({
+  fitProfile = {},
+  sizeChart,
+  product = {},
+  category = product.category,
+  referenceGarmentId,
+  fitPreference = fitProfile.fit_preference,
+} = {}) {
+  const profile = validateFitProfile({ ...fitProfile, fit_preference: fitPreference });
+  const preference = profile.fit_preference === 'unspecified' ? 'regular' : profile.fit_preference;
+  const chart = chartOf(sizeChart ?? product.size_chart, category);
+  const result = {
+    product_id: product.id ?? product.product_id ?? product.external_id ?? null,
+    category: category ?? null,
+    fit_preference: preference,
+    profile_revision: profile.revision,
+    recommended_size: null,
+    confidence: 'insufficient_data',
+    expected_fit_feel: null,
+    comparisons: [],
+    reference_garment: null,
+    basis: null,
+    wash_notes: product.wash_notes ?? '',
+    shrinkage_cm: product.shrinkage_cm ?? null,
+    missing_dimensions: chart.missing_dimensions ?? [],
+    warnings: chart.warnings ?? [],
+    chart_source: chart.source ?? null,
+    disclaimer,
+  };
+  if (chart.available === false || !chart.rows.length) {
+    return { ...result, missing_chart_fallback: fallbackPrompt, explanation: fallbackPrompt };
+  }
+
+  const ref = selectBestReferenceGarment(profile, {
+    category,
+    referenceGarmentId,
+    preferredFit: preference,
+  });
+  const keys = Object.keys(chart.measurement_type_by_key ?? {});
+  const inferred =
+    coreDimensions(category, keys)[0] === 'waist'
+      ? 'bottom'
+      : keys.includes('foot_length')
+        ? 'shoes'
+        : 'top';
+  const baseline =
+    ref ?? bodyTarget(normalizeBodyArchive(profile.body_measurements), category ?? inferred);
+  if (ref) {
+    const { id, garment_id, name, category, brand, label_size } = ref;
+    result.reference_garment = { id, garment_id, name, category, brand, label_size };
+    result.basis = 'reference_garment';
+    result.explanation =
+      '与参考衣物「' + (name || label_size || '已拥有的衣物') + '」的实测尺寸逐项对比。';
+  } else {
+    result.basis = 'body_plus_ease';
+    result.ease_allowance_cm = baseline.ease_cm;
+    result.explanation =
+      '缺少同类参考衣物，已根据人体测量值加上品类放松量估算成衣目标尺寸，再与商家尺码表比较。';
+  }
+  const target = normalizeReferenceGarment({
+    ...baseline,
+    wash_notes: product.wash_notes ?? baseline.wash_notes,
+    shrinkage_cm:
+      product.shrinkage_cm ?? (product.wash_notes == null ? baseline.shrinkage_cm : undefined),
+  });
+  result.wash_notes = target.wash_notes;
+  result.shrinkage_cm = target.shrinkage_cm;
+  const calibration =
+    fitProfile.ease_adjustments_cm ?? calibrationFromHistory(profile.fit_feedback);
+  result.comparisons = compareSizesAgainstReference({
+    referenceGarment: target,
+    sizeChart: chart,
+    category,
+    fitPreference: preference,
+    calibration,
+  });
+  // Body baselines already include minimum ease. Never recommend a smaller girth.
+  const candidates = result.comparisons.filter((row) => row.score != null);
+  const eligible = ref
+    ? candidates
+    : candidates.filter(
+        (row) =>
+          !row.deltas.some((d) => girths.includes(d.key) && d.delta_cm != null && d.delta_cm < 0),
+      );
+  if (candidates.length && !eligible.length) {
+    return {
+      ...result,
+      explanation: '根据人体测量值估算，所有可比尺码均低于该品类的最低放松量，建议确认更大尺码。',
+    };
+  }
+  // Prefer complete evidence. Within equal coverage lower mean error wins, then merchant order.
+  const best = eligible.sort(
+    (a, b) => b.matched_dimensions - a.matched_dimensions || a.score - b.score,
+  )[0];
+  if (!best) {
+    return {
+      ...result,
+      explanation: '缺少可比较的成衣尺寸，请补充同类参考衣物实测值、身体尺寸或商家成衣尺码表。',
+    };
+  }
+  result.recommended_size = best.size;
+  result.expected_fit_feel = best.expected_fit_feel;
+  result.confidence = ref
+    ? best.matched_dimensions >= 3
+      ? 'high'
+      : 'medium'
+    : best.matched_dimensions >= 2
+      ? 'medium'
+      : 'low';
+  return result;
+}
+
+export function toSizeCardBlock(recommendation) {
+  const { product_id, reference_garment, confidence, profile_revision, recommended_size } =
+    recommendation;
+  const refId = reference_garment?.garment_id;
+  return validateGenerativeBlock({
+    kind: 'card',
+    type: 'SizeCard',
+    id: 'size:' + (product_id ?? refId ?? 'preview'),
+    rev: profile_revision + 1,
+    status: recommended_size ? 'ready' : 'partial',
+    title: '个人尺码顾问',
+    entity_ref: product_id ? { type: 'product', id: product_id } : null,
+    evidence_refs: refId ? [{ type: 'garment', id: refId }] : [],
+    data: {
+      ...recommendation,
+      confidence_pill: { level: confidence, label: confidenceLabels[confidence] },
+    },
+    actions: [
+      {
+        id: 'submit_fit_feedback',
+        label: '反馈合身度',
+        payload: { product_id, size_label: recommended_size },
+      },
+      { id: 'add_to_fitting_room', label: '加入试衣间', payload: { product_id } },
+      { id: 'open_product', label: '查看商品', payload: { product_id } },
+    ],
+  });
+}

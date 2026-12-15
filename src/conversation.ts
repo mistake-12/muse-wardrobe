@@ -1,5 +1,13 @@
 import type { Scene, Task } from './api/client';
 import { newKey } from './api/client.ts';
+import type {
+  GenerativeCard,
+  ReasoningStage,
+} from './types/muse2';
+import {
+  parseLumiReplyEnvelope,
+  type SafeReplyEnvelope,
+} from './generative/utils.ts';
 
 /** Public native event fields only. The renderer never infers event types from text. */
 export type NativeConversationEvent = {
@@ -422,4 +430,158 @@ export function projectConversation(
     firstUser = false;
     return { ...part, text };
   });
+}
+
+/** Human-readable Chinese labels covering legacy + all 21 MUSE 2.0 Custom Tools. */
+export const MUSE2_TOOL_LABELS: Record<string, string> = {
+  Read: '读取搭配资料',
+  read_wardrobe: '查看我的衣橱',
+  get_wardrobe: '读取衣橱可用单品',
+  propose_outfit: '整理搭配方案',
+  create_outfit: '生成三阶混搭方案',
+  revise_outfit: '局部修改搭配版本',
+  analyze_wardrobe: '执行 AI 衣橱诊断',
+  compare_outfits: '并排对比搭配方案',
+  create_tryon: '生成高清试穿效果',
+  get_tryon_result: '读取试穿结果',
+  open_realtime_tryon: '准备 iKawn Mirror 实时试衣',
+  read_memory: '了解穿搭偏好',
+  search_memory: '查找穿搭偏好',
+  get_style_profile: '读取五层风格档案',
+  save_preference: '保存穿搭偏好记忆',
+  get_style_report: '生成风格与趋势报告',
+  get_weather: '查看当地天气与温差',
+  get_style_definition: '了解风格特点',
+  search_inspirations: '检索小红书穿搭灵感',
+  read_inspiration_note: '读取小红书灵感笔记',
+  read_inspiration: '拆解灵感单品与配色',
+  search_products: '搜索淘宝候补商品',
+  get_product_detail: '核对商品详情与衣橱增益',
+  get_trends: '采样当季流行趋势',
+  get_size_chart: '解析商家尺码表',
+  recommend_size: '比对参考衣推荐尺码',
+  compare_fit: '对比多码合身差值',
+  create_schedule: '创建主动定时委托',
+  manage_schedule: '管理定时与长期委托',
+};
+
+function unwrapEventOutput(output: unknown): unknown {
+  if (
+    Array.isArray(output) &&
+    output.every(
+      (part) =>
+        part &&
+        typeof part === 'object' &&
+        (part as { type?: unknown }).type === 'text' &&
+        typeof (part as { text?: unknown }).text === 'string',
+    )
+  ) {
+    return (output as Array<{ text: string }>).map((part) => part.text).join('');
+  }
+  return output;
+}
+
+/**
+ * Extract structured MUSE 2.0 LumiReplyEnvelopes from a task snapshot and its
+ * native event stream without reclassifying ordinary conversational text.
+ */
+export function extractTaskReplyEnvelopes(
+  task?: Partial<ConversationTask> | null,
+  events: NativeConversationEvent[] = [],
+): SafeReplyEnvelope[] {
+  const seenReplyIds = new Set<string>();
+  const envelopes: SafeReplyEnvelope[] = [];
+
+  const accept = (candidate: unknown) => {
+    const parsed = parseLumiReplyEnvelope(candidate);
+    if (!parsed || !parsed.blocks.length) return;
+    if (seenReplyIds.has(parsed.replyId)) return;
+    seenReplyIds.add(parsed.replyId);
+    envelopes.push(parsed);
+  };
+
+  if (task && typeof task === 'object') {
+    const rec = task as Record<string, unknown>;
+    if (rec.replyEnvelope) accept(rec.replyEnvelope);
+    if (rec.reply_envelope) accept(rec.reply_envelope);
+    if (rec.result && typeof rec.result === 'object') {
+      const resultObj = rec.result as Record<string, unknown>;
+      accept(resultObj);
+      if (resultObj.replyEnvelope) accept(resultObj.replyEnvelope);
+      if (resultObj.reply_envelope) accept(resultObj.reply_envelope);
+      if (resultObj.envelope) accept(resultObj.envelope);
+    }
+  }
+
+  const looksLikeEnvelopeJson = (text: string) =>
+    text.startsWith('{') &&
+    (text.includes('"schemaVersion"') || text.includes('"schema_version"'));
+
+  for (const event of events) {
+    if (event.type === 'agent.message') {
+      const text = eventText(event).trim();
+      if (looksLikeEnvelopeJson(text)) {
+        accept(text);
+      }
+      continue;
+    }
+    const payload = unwrapEventOutput(
+      event.output ?? event.result ?? event.content,
+    );
+    if (typeof payload === 'string') {
+      const trimmed = payload.trim();
+      if (looksLikeEnvelopeJson(trimmed)) {
+        accept(trimmed);
+      }
+    } else if (payload && typeof payload === 'object') {
+      const obj = payload as Record<string, unknown>;
+      accept(obj);
+      if (obj.replyEnvelope) accept(obj.replyEnvelope);
+      if (obj.reply_envelope) accept(obj.reply_envelope);
+      if (obj.envelope) accept(obj.envelope);
+    }
+  }
+
+  return envelopes;
+}
+
+/** Flatten all valid registered Generative UI cards from a task & event stream. */
+export function extractGenerativeCards(
+  task?: Partial<ConversationTask> | null,
+  events: NativeConversationEvent[] = [],
+): GenerativeCard[] {
+  const seenCardIds = new Set<string>();
+  const cards: GenerativeCard[] = [];
+  for (const envelope of extractTaskReplyEnvelopes(task, events)) {
+    for (const block of envelope.blocks) {
+      if (block.kind === 'card' && !seenCardIds.has(block.id)) {
+        seenCardIds.add(block.id);
+        cards.push(block);
+      }
+    }
+  }
+  return cards;
+}
+
+/** Map native tool parts into live ReasoningStage pills for DeepResearchBanner. */
+export function deriveReasoningStages(
+  parts: ConversationPart[],
+  completed: boolean,
+): ReasoningStage[] {
+  const toolParts = parts.filter(
+    (part): part is Extract<ConversationPart, { type: 'tool' }> =>
+      part.type === 'tool',
+  );
+  return toolParts.map((part) => ({
+    id: part.id,
+    label: MUSE2_TOOL_LABELS[part.name] || part.name,
+    status:
+      part.status === 'failed'
+        ? 'failed'
+        : part.status === 'succeeded'
+          ? 'done'
+          : completed
+            ? 'done'
+            : 'running',
+  }));
 }

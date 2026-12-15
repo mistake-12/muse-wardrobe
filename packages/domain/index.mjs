@@ -59,6 +59,25 @@ export function publicGarment(g) {
     measurements: g.measurements,
     source: g.source,
     revision: g.revision,
+    ...(g.lifecycle_state !== undefined
+      ? { lifecycle_state: g.lifecycle_state }
+      : {}),
+    ...(g.wear_count !== undefined ? { wear_count: g.wear_count } : {}),
+    ...(g.last_worn_at ? { last_worn_at: iso(g.last_worn_at) } : {}),
+    ...(g.brand ? { brand: g.brand } : {}),
+    ...(g.style_code ? { style_code: g.style_code } : {}),
+    ...(g.label_size ? { label_size: g.label_size } : {}),
+    ...(g.fit_notes ? { fit_notes: g.fit_notes } : {}),
+    ...(g.wash_notes ? { wash_notes: g.wash_notes } : {}),
+    ...(g.purchase_price_fen !== undefined && g.purchase_price_fen !== null
+      ? { purchase_price_fen: g.purchase_price_fen }
+      : {}),
+    ...(g.currency ? { currency: g.currency } : {}),
+    ...(g.care_alert ? { care_alert: g.care_alert } : {}),
+    ...(Array.isArray(g.tags) ? { tags: g.tags } : {}),
+    ...(typeof g.is_reference_garment === 'boolean'
+      ? { is_reference_garment: g.is_reference_garment }
+      : {}),
     created_at: iso(g.created_at),
     updated_at: iso(g.updated_at),
   };
@@ -81,6 +100,17 @@ export const owned = async (db, table, id, owner) => {
     'outfit_versions',
     'outfit_drafts',
     'wear_feedback',
+    'looks',
+    'look_versions',
+    'conversations',
+    'fit_profiles',
+    'style_profiles',
+    'memory_entries',
+    'schedules',
+    'schedule_runs',
+    'dream_reviews',
+    'tryon_sessions',
+    'saved_items',
   ];
   if (!allowed.includes(table)) throw new Error('Invalid repository');
   const row = await one(
@@ -133,3 +163,5 @@ export function garmentRepository(db) {
       ),
   };
 }
+
+export * from './muse2.mjs';

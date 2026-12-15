@@ -5,10 +5,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import {
+  MUSE2_TOOL_LABELS,
   composeStylingMessage,
   conversationStorageKey,
   conversationHistoryKey,
   conversationTitle,
+  deriveReasoningStages,
+  extractGenerativeCards,
+  extractTaskReplyEnvelopes,
   newConversationThread,
   readConversationHistory,
   updateConversationThread,
@@ -449,4 +453,114 @@ test('home cards retain scene origins from every v2 thread regardless of active 
   assert.deepEqual(index.ids, ['task-daily', 'task-meeting']);
   assert.equal(index.contexts['task-daily'].scene, 'daily');
   assert.equal(index.contexts['task-meeting'].scene, 'meeting');
+});
+
+test('MUSE 2.0 reply envelope extraction surfaces structured cards without reclassifying ordinary text', () => {
+  const envelope = {
+    schemaVersion: 1,
+    replyId: 'reply-m2-1',
+    turnId: 'turn-m2-1',
+    state: 'complete',
+    blocks: [
+      { kind: 'text', text: '为你生成三套方案。' },
+      {
+        kind: 'card',
+        id: 'card-size-1',
+        type: 'SizeCard',
+        rev: 1,
+        status: 'ready',
+        title: '建议选择 L 码',
+        updatedAt: '2026-12-15T07:00:00Z',
+        actions: [{ id: 'add_to_fitting_room', label: '加入试衣间' }],
+        data: {},
+      },
+    ],
+  };
+
+  const task = {
+    id: 'task-m2',
+    status: 'succeeded',
+    last_event_seq: 5,
+    result: { reply_envelope: envelope },
+  };
+  const events = [
+    text('a-plain', '普通聊天文本不会被误判为卡片'),
+    {
+      id: 'tool-1',
+      type: 'agent.custom_tool_use',
+      name: 'get_wardrobe',
+    },
+    {
+      id: 'res-1',
+      type: 'user.custom_tool_result',
+      custom_tool_use_id: 'tool-1',
+      content: [{ type: 'text', text: JSON.stringify(envelope) }],
+    },
+  ];
+
+  const envelopes = extractTaskReplyEnvelopes(task, events);
+  assert.equal(envelopes.length, 1);
+  assert.equal(envelopes[0].replyId, 'reply-m2-1');
+
+  const cards = extractGenerativeCards(task, events);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].type, 'SizeCard');
+
+  const stages = deriveReasoningStages(projectNativeEvents(events), true);
+  assert.equal(stages.length, 1);
+  assert.equal(stages[0].label, MUSE2_TOOL_LABELS.get_wardrobe);
+  assert.equal(stages[0].status, 'done');
+  assert.equal(MUSE2_TOOL_LABELS.open_realtime_tryon, '准备 iKawn Mirror 实时试衣');
+});
+
+test('extractTaskReplyEnvelopes accepts backend snake_case schema_version envelopes from task.result and agent events', () => {
+  const snakeEnvelope = {
+    schema_version: 1,
+    reply_id: 'reply-wire-snake',
+    turn_id: 'turn-wire-snake',
+    state: 'complete',
+    blocks: [
+      { kind: 'text', text: '服务端 snake_case 回复' },
+      {
+        kind: 'card',
+        id: 'card-wire-1',
+        type: 'ProductCard',
+        rev: 1,
+        status: 'ready',
+        title: '候选外套',
+        entity_ref: 'prod-1',
+        evidence_refs: ['ev-1'],
+        updated_at: '2026-12-15T07:00:00Z',
+        actions: [{ id: 'after_buying', label: '买它之后', target_ref: 'prod-1' }],
+        data: {
+          product: {
+            id: 'prod-1',
+            external_id: '123456',
+            title: '候选外套',
+            price_fen: 21900,
+            price_basis: 'page',
+            image_urls: ['/assets/garments/navy.png'],
+            url: 'https://item.taobao.com/item.htm?id=123456',
+            wardrobe_gain: { unlocked_outfit_count: 5, matched_garment_ids: ['trouser'] },
+          },
+        },
+      },
+    ],
+  };
+
+  const fromTask = extractTaskReplyEnvelopes({
+    id: 't-snake',
+    result: { envelope: snakeEnvelope },
+  });
+  assert.equal(fromTask.length, 1);
+  assert.equal(fromTask[0].replyId, 'reply-wire-snake');
+
+  const fromEvent = extractGenerativeCards(null, [
+    text('agent-snake', JSON.stringify(snakeEnvelope)),
+  ]);
+  assert.equal(fromEvent.length, 1);
+  assert.equal(fromEvent[0].type, 'ProductCard');
+  assert.equal(fromEvent[0].entityRef, 'prod-1');
+  assert.equal(fromEvent[0].actions[0].targetRef, 'prod-1');
+  assert.equal(fromEvent[0].data.product.priceFen, 21900);
 });

@@ -46,3 +46,121 @@ CREATE TABLE IF NOT EXISTS inspiration_usage (
  month text PRIMARY KEY, search_count integer NOT NULL DEFAULT 0, note_count integer NOT NULL DEFAULT 0
 );
 ALTER TABLE inspiration_usage ADD COLUMN IF NOT EXISTS taobao_search_count integer NOT NULL DEFAULT 0;
+
+-- MUSE 2.0. Keep existing rows, drafts and queue leases intact.
+ALTER TABLE garments
+ ADD COLUMN IF NOT EXISTS lifecycle_state text NOT NULL DEFAULT 'active',
+ ADD COLUMN IF NOT EXISTS wear_count integer NOT NULL DEFAULT 0,
+ ADD COLUMN IF NOT EXISTS last_worn_at timestamptz,
+ ADD COLUMN IF NOT EXISTS brand text,
+ ADD COLUMN IF NOT EXISTS style_code text,
+ ADD COLUMN IF NOT EXISTS label_size text,
+ ADD COLUMN IF NOT EXISTS fit_notes text,
+ ADD COLUMN IF NOT EXISTS wash_notes text,
+ ADD COLUMN IF NOT EXISTS purchase_price_fen integer,
+ ADD COLUMN IF NOT EXISTS currency text NOT NULL DEFAULT 'CNY',
+ ADD COLUMN IF NOT EXISTS care_alert text,
+ ADD COLUMN IF NOT EXISTS tags jsonb NOT NULL DEFAULT '[]',
+ ADD COLUMN IF NOT EXISTS is_reference_garment boolean NOT NULL DEFAULT false;
+ALTER TABLE tasks
+ ADD COLUMN IF NOT EXISTS confirmation_required boolean NOT NULL DEFAULT false,
+ ADD COLUMN IF NOT EXISTS confirmed_at timestamptz,
+ ADD COLUMN IF NOT EXISTS schedule_id uuid,
+ ADD COLUMN IF NOT EXISTS cost_ledger jsonb,
+ ADD COLUMN IF NOT EXISTS reply_envelope jsonb;
+DO $$
+BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='media_assets'::regclass
+   AND conname='media_assets_kind_check' AND pg_get_constraintdef(oid) LIKE '%size_chart%') THEN
+   ALTER TABLE media_assets DROP CONSTRAINT IF EXISTS media_assets_kind_check;
+   ALTER TABLE media_assets ADD CONSTRAINT media_assets_kind_check
+     CHECK (kind IN ('garment','person','tryon_result','selfie','screenshot','size_chart','schedule'));
+ END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS saved_items (
+ id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ bucket text NOT NULL, ref_id text NOT NULL, snapshot jsonb NOT NULL DEFAULT '{}',
+ created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(owner_id,bucket,ref_id)
+);
+CREATE TABLE IF NOT EXISTS product_snapshots (
+ id text PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ platform text NOT NULL, external_id text NOT NULL, data jsonb NOT NULL,
+ queried_at timestamptz NOT NULL, updated_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(owner_id,platform,external_id)
+);
+CREATE TABLE IF NOT EXISTS conversations (
+ id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ title text NOT NULL, seq integer NOT NULL DEFAULT 0,
+ created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(owner_id,id)
+);
+CREATE TABLE IF NOT EXISTS conversation_turns (
+ id uuid PRIMARY KEY, conversation_id uuid NOT NULL, owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ seq integer NOT NULL, role text NOT NULL, request jsonb, reply_envelope jsonb, task_id uuid,
+ created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(conversation_id,seq),
+ FOREIGN KEY(owner_id,conversation_id) REFERENCES conversations(owner_id,id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS looks (
+ id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ scene text NOT NULL, tier text NOT NULL, title text NOT NULL, current_revision integer NOT NULL DEFAULT 1,
+ data jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(owner_id,id)
+);
+CREATE TABLE IF NOT EXISTS look_versions (
+ id uuid PRIMARY KEY, look_id uuid NOT NULL, owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ revision integer NOT NULL, parent_revision integer, data jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(look_id,revision), FOREIGN KEY(owner_id,look_id) REFERENCES looks(owner_id,id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS tryon_sessions (
+ id text PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ provider text NOT NULL, capability text NOT NULL, execution_mode text NOT NULL, status text NOT NULL,
+ data jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(), released_at timestamptz
+);
+CREATE TABLE IF NOT EXISTS fit_profiles (
+ id uuid PRIMARY KEY, owner_id uuid NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+ revision integer NOT NULL DEFAULT 0, body_measurements jsonb NOT NULL DEFAULT '{}',
+ fit_preference text NOT NULL DEFAULT 'unspecified', reference_garments jsonb NOT NULL DEFAULT '[]',
+ fit_feedback jsonb NOT NULL DEFAULT '[]', updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS style_profiles (
+ id uuid PRIMARY KEY, owner_id uuid NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+ revision integer NOT NULL DEFAULT 0, base_profile jsonb NOT NULL DEFAULT '{}',
+ style_dna jsonb NOT NULL DEFAULT '[]', representative_palette jsonb NOT NULL DEFAULT '[]',
+ signature_garments jsonb NOT NULL DEFAULT '[]', common_formulas jsonb NOT NULL DEFAULT '[]',
+ growth_plan jsonb, last_dream_at timestamptz, updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS memory_entries (
+ id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ layer text NOT NULL, kind text NOT NULL, scope text NOT NULL, status text NOT NULL, statement text NOT NULL,
+ evidence_refs jsonb NOT NULL DEFAULT '[]', confidence numeric, observed_at timestamptz NOT NULL DEFAULT now(),
+ expires_at timestamptz, revoked_at timestamptz, updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS memory_owner_idx ON memory_entries(owner_id,observed_at);
+CREATE TABLE IF NOT EXISTS dream_reviews (
+ id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ task_id uuid NOT NULL, scope text NOT NULL, status text NOT NULL, result jsonb,
+ created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS schedules (
+ id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ kind text NOT NULL, title text NOT NULL, goal text NOT NULL, cadence_label text, cron_or_rule text NOT NULL,
+ timezone text NOT NULL, budget_cap_fen integer, constraints jsonb NOT NULL DEFAULT '[]',
+ channel text NOT NULL DEFAULT 'in_app', paused boolean NOT NULL DEFAULT false, revision integer NOT NULL DEFAULT 0,
+ next_run_at timestamptz, last_run_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(), UNIQUE(owner_id,id)
+);
+CREATE INDEX IF NOT EXISTS schedules_due_idx ON schedules(next_run_at) WHERE NOT paused;
+CREATE TABLE IF NOT EXISTS schedule_runs (
+ id uuid PRIMARY KEY, schedule_id uuid NOT NULL, owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ task_id uuid, status text NOT NULL, summary text NOT NULL, result jsonb, created_at timestamptz NOT NULL DEFAULT now(),
+ FOREIGN KEY(owner_id,schedule_id) REFERENCES schedules(owner_id,id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS schedule_history_idx ON schedule_runs(owner_id,schedule_id,created_at);
+
+-- Provider cache keys include scope. The monthly quota bucket spans owners.
+CREATE TABLE IF NOT EXISTS justoneapi_cache (
+ key text PRIMARY KEY, payload jsonb NOT NULL, expires_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS justoneapi_usage (bucket text PRIMARY KEY, used bigint NOT NULL);

@@ -1,0 +1,356 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  compareGarmentToSizeRow,
+  validateFitProfile,
+  validateGenerativeBlock,
+  FIT_CONFIDENCE_LEVELS,
+  FIT_FEEDBACK_TAGS,
+} from '../domain/index.mjs';
+import {
+  parseSizeChart,
+  normalizeBodyArchive,
+  normalizeReferenceGarment,
+  selectBestReferenceGarment,
+  applyFitFeedback,
+  compareSizesAgainstReference,
+  recommendSize,
+  toSizeCardBlock,
+} from './index.mjs';
+
+const referenceGarment = {
+  id: 'r1',
+  garment_id: 'g1',
+  category: 'coat',
+  name: '短夹克',
+  brand: 'MUSE',
+  label_size: 'L',
+  fit_feel: 'regular',
+  wash_notes: '冷水洗',
+  measurements: { chest: 112, length: 67, shoulder: 48, sleeve: 60 },
+};
+const product = { id: 'p1', category: 'coat' };
+const fitProfile = { revision: 2, reference_garments: [referenceGarment] };
+const sizeChart = parseSizeChart([
+  { size: 'M', chest: 110, length: 66, shoulder: 47, sleeve: 59 },
+  { size: 'L', chest: 114, length: 68, shoulder: 48, sleeve: 60 },
+  { size: 'XL', chest: 118, length: 69, shoulder: 49, sleeve: 61 },
+]);
+const recommend = (overrides = {}) =>
+  recommendSize({ fitProfile, sizeChart, product, ...overrides });
+const fallback =
+  '该商品未提供完整尺码表，请上传商家尺码表截图或粘贴尺寸参数，以便与你最合身的参考衣物做厘米级对比。';
+
+test('Chinese OCR rows keep raw text, normalized ranges and empty column positions', () => {
+  const chart = parseSizeChart(
+    '单位：厘米\n尺码，胸围，衣长，肩宽，袖长\nＭ，106 - 110，67，，60\nL，112，69，48，62',
+    { source: 'ocr' },
+  );
+  assert.equal(chart.unit, 'cm');
+  assert.equal(chart.source, 'ocr');
+  assert.equal(chart.rows[0].size, 'M');
+  assert.equal(chart.rows[0].raw_row, 'Ｍ，106 - 110，67，，60');
+  const { chest, sleeve } = chart.rows[0].measurements;
+  assert.equal(chest.value_cm, 108);
+  assert.deepEqual(chest.range, [106, 110]);
+  assert.equal(sleeve.value, 60);
+  assert.equal(chart.measurement_type_by_key.chest, 'garment_circumference');
+  assert.equal(chart.measurement_type_by_key.shoulder, 'length');
+  assert.deepEqual(chart.missing_dimensions, ['shoulder']);
+});
+
+test('English headers, per-column units, cell overrides and inch ranges', () => {
+  const chart = parseSizeChart(
+    'Size (inch) Chest Length Shoulder Sleeve Length\nM 40~42 26 18 60cm',
+  );
+  const m = chart.rows[0].measurements;
+  assert.equal(m.chest.value, 104.1);
+  assert.deepEqual(m.chest.range, [101.6, 106.7]);
+  assert.equal(m.shoulder.value, 45.7);
+  assert.equal(m.length.value, 66);
+  assert.equal(m.sleeve.value, 60);
+  const pants = parseSizeChart('Size | Waist (in) | Hip (cm) | Inseam (in)\n30 | 30 | 98 | 32');
+  assert.deepEqual(
+    Object.values(pants.rows[0].measurements).map((m) => m.value),
+    [76.2, 98, 81.3],
+  );
+  assert.deepEqual(pants.missing_dimensions, []);
+  assert.equal(
+    parseSizeChart([{ size: 'M', chest: 40 }], { unit: 'inch' }).rows[0].measurements.chest.value,
+    101.6,
+  );
+});
+
+test('bilingual headers, slashes, flat table context and explicit full girths', () => {
+  const chart = parseSizeChart('尺码/Size 胸围/Chest 衣长/Length\nL 110 67');
+  assert.equal(chart.rows[0].measurements.chest.value, 110);
+  assert.equal(chart.rows[0].measurements.length.value, 67);
+  const skirt = parseSizeChart('尺码表 平铺（cm）\n尺码/腰围/臀围整围/裙长\nM/35/96/50');
+  assert.deepEqual(skirt.measurement_type_by_key, {
+    waist: 'garment_half_width',
+    hip: 'garment_circumference',
+    length: 'length',
+  });
+  const flat = parseSizeChart('尺码（平铺） 胸围 衣长\nL 55 68');
+  assert.equal(flat.measurement_type_by_key.chest, 'garment_half_width');
+  assert.equal(flat.measurement_type_by_key.length, 'length');
+  assert.equal(
+    parseSizeChart('尺码 半腰围 臀围 裤长\n32 40 104 100').rows[0].measurements.inseam.value,
+    100,
+  );
+});
+
+test('half-width conversion works across and within measurement types', () => {
+  const flat = parseSizeChart('尺码 半胸围 衣长\nL 57 68');
+  const m = flat.rows[0].measurements;
+  assert.equal(compareGarmentToSizeRow({ chest: 112 }, m, ['chest']).deltas[0].label, '+2cm');
+  const flatRef = {
+    measurements: { chest: { value: 56, measurement_type: 'garment_half_width' } },
+  };
+  for (const chart of [flat, sizeChart]) {
+    const row = compareSizesAgainstReference({ referenceGarment: flatRef, sizeChart: chart }).find(
+      (r) => r.size === 'L',
+    );
+    assert.equal(row.deltas[0].label, '+2cm');
+    assert.equal(row.deltas[0].reference_cm, 112);
+  }
+});
+
+test('body guidance stays tagged and can never enter garment subtraction', () => {
+  for (const raw of ['尺码 建议腰围\nM 80', '人体围度\n尺码 腰围\nM 80', 'Size Body Waist\nM 80']) {
+    const chart = parseSizeChart(raw);
+    assert.equal(chart.measurement_type_by_key.waist, 'body_circumference');
+    assert.ok(chart.warnings.length);
+    assert.throws(
+      () => compareGarmentToSizeRow({ waist: 82 }, chart.rows[0].measurements, ['waist']),
+      { code: 'incompatible_measurement_type' },
+    );
+    const result = recommend({
+      category: 'bottom',
+      sizeChart: chart,
+      fitProfile: { body_measurements: { waist_cm: 80 } },
+    });
+    assert.equal(result.recommended_size, null);
+    assert.equal(result.comparisons[0].deltas[0].label, '未知');
+  }
+  const both = parseSizeChart('尺码 建议胸围 胸围\nL 100 114');
+  assert.equal(both.rows[0].measurements.chest.value, 114);
+  assert.ok(both.warnings.length);
+  const conflict = parseSizeChart('尺码 建议胸围\nM 92', {
+    measurement_type_by_key: { chest: 'garment_circumference' },
+  });
+  assert.equal(conflict.measurement_type_by_key.chest, 'body_circumference');
+  assert.throws(
+    () =>
+      normalizeReferenceGarment({
+        measurements: normalizeBodyArchive({ chest_cm: 92 }).measurements,
+      }),
+    { code: 'incompatible_measurement_type' },
+  );
+});
+
+test('pre-structured chart metadata also protects raw body girths', () => {
+  const chart = {
+    available: true,
+    measurement_type_by_key: { chest: 'body_circumference' },
+    rows: [{ size: 'L', measurements: { chest: 112 } }],
+  };
+  const result = recommend({ sizeChart: chart });
+  assert.equal(result.recommended_size, null);
+  assert.equal(result.comparisons[0].deltas[0].delta_cm, null);
+});
+
+test('body archive is voluntary, positive, and keeps weight and shoe labels out of cm math', () => {
+  const body = normalizeBodyArchive({
+    height_cm: 175,
+    weight_kg: 60,
+    shoe_size_eu: 41,
+    chest_cm: 90,
+    foot_length_cm: 25,
+  });
+  assert.equal(body.measurements.chest.measurement_type, 'body_circumference');
+  assert.equal(body.measurements.height.measurement_type, 'length');
+  assert.equal(body.measurements.foot_length.value, 25);
+  assert.equal(body.measurements.weight, undefined);
+  assert.equal(body.shoe_size_eu, 41);
+  assert.deepEqual(normalizeBodyArchive().measurements, {});
+  for (const bad of [0, -1, '80', false, NaN, Infinity])
+    assert.throws(() => normalizeBodyArchive({ waist_cm: bad }), { code: 'invalid_measurement' });
+});
+
+test('references normalize once, match category, respect explicit IDs and prefer coverage', () => {
+  const partial = { id: 'partial', category: 'coat', measurements_cm: { chest: 100 } };
+  const wrong = { ...referenceGarment, id: 'wrong', category: 'top' };
+  const profile = { reference_garments: [wrong, partial, referenceGarment] };
+  const select = (id) =>
+    selectBestReferenceGarment(profile, { category: 'coat', referenceGarmentId: id });
+  assert.equal(select('wrong').id, 'r1');
+  assert.equal(select('partial').measurements.chest.value_cm, 100);
+  assert.equal(select('g1').id, 'r1');
+  assert.equal(selectBestReferenceGarment(profile, { category: 'bottom' }), null);
+  const ref = normalizeReferenceGarment({ measurements: { chest: { value: 40, unit: 'inch' } } });
+  assert.equal(ref.measurements.chest.value_cm, 101.6);
+  assert.deepEqual(normalizeReferenceGarment(ref), ref);
+  assert.throws(() => normalizeReferenceGarment({ measurements: { chest: -1 } }), {
+    code: 'invalid_measurement',
+  });
+});
+
+test('all merchant rows retain exact signed domain deltas and L wins with high confidence', () => {
+  const result = recommend();
+  assert.equal(result.recommended_size, 'L');
+  assert.equal(result.confidence, 'high');
+  assert.equal(result.reference_garment.garment_id, 'g1');
+  assert.equal(result.expected_fit_feel, '正常合身');
+  assert.deepEqual(
+    result.comparisons.map((row) => row.size),
+    ['M', 'L', 'XL'],
+  );
+  assert.deepEqual(
+    result.comparisons[1].deltas.map((d) => d.label),
+    ['+2cm', '+1cm', '相同', '相同'],
+  );
+  assert.equal(result.comparisons[0].deltas[0].label, '-2cm');
+  assert.deepEqual(recommend(), result);
+  const partial = recommend({ sizeChart: '尺码 胸围 衣长\nL 114 68' });
+  assert.equal(partial.confidence, 'medium');
+  assert.deepEqual(partial.comparisons[0].missing_fields, ['shoulder', 'sleeve']);
+});
+
+test('preference changes targets without rewriting deltas and wash allowance changes the winner', () => {
+  for (const [fitPreference, value] of Object.entries({
+    slim: -1,
+    fitted: 0,
+    regular: 1.5,
+    relaxed: 3.5,
+    oversized: 6,
+  })) {
+    const result = recommend({ fitPreference });
+    assert.equal(result.comparisons[0].target_offsets_cm.chest, value);
+    assert.equal(result.comparisons[1].deltas[0].label, '+2cm');
+  }
+  assert.equal(recommend({ fitPreference: 'oversized' }).recommended_size, 'XL');
+  const rows = [
+    { size: 'M', length: 67 },
+    { size: 'L', length: 69 },
+  ];
+  assert.equal(recommend({ sizeChart: rows }).recommended_size, 'M');
+  const wash = recommend({ sizeChart: rows, product: { ...product, wash_notes: '洗后缩水约2cm' } });
+  assert.equal(wash.recommended_size, 'L');
+  assert.equal(wash.shrinkage_cm, 2);
+  assert.throws(() => recommend({ fitPreference: 'fake' }), { code: 'invalid_fit_preference' });
+});
+
+test('empty or invalid charts request the merchant table and produce no measurements', () => {
+  for (const raw of [
+    null,
+    undefined,
+    '',
+    [],
+    '没有尺码表',
+    'Size Chest\nM ?',
+    [{ size: 'M', chest: -20 }],
+  ]) {
+    const chart = parseSizeChart(raw);
+    assert.equal(chart.available, false);
+    assert.equal(chart.fallback_prompt, fallback);
+    assert.deepEqual(chart.rows, []);
+    const result = recommend({ sizeChart: chart });
+    assert.equal(result.recommended_size, null);
+    assert.equal(result.confidence, 'insufficient_data');
+    assert.equal(result.missing_chart_fallback, fallback);
+    assert.deepEqual(result.comparisons, []);
+    assert.equal(toSizeCardBlock(result).status, 'partial');
+  }
+});
+
+test('body fallback uses category allowances before comparison and limits confidence', () => {
+  const profile = { ...fitProfile, body_measurements: { chest_cm: 100, shoulder_cm: 47 } };
+  const result = recommend({ category: 'top', fitProfile: profile });
+  assert.equal(result.basis, 'body_plus_ease');
+  assert.equal(result.reference_garment, null);
+  assert.equal(result.ease_allowance_cm.chest, 6);
+  assert.equal(result.comparisons[0].deltas[0].reference_cm, 106);
+  assert.equal(result.confidence, 'medium');
+  assert.match(result.explanation, /人体.*放松量/);
+  const coat = recommend({ fitProfile: { body_measurements: { chest_cm: 100 } } });
+  assert.equal(coat.confidence, 'low');
+  assert.equal(coat.comparisons[0].deltas[0].reference_cm, 110);
+  assert.equal(
+    recommend({ fitProfile: { body_measurements: { weight_kg: 55 } } }).recommended_size,
+    null,
+  );
+});
+
+test('body estimates exclude undersized waists and never report a match if all are too small', () => {
+  const options = {
+    fitProfile: { body_measurements: { waist_cm: 80 } },
+    category: 'bottom',
+    fitPreference: 'slim',
+  };
+  const result = recommend({ ...options, sizeChart: 'Size Waist\nM 81\nL 85' });
+  assert.equal(result.recommended_size, 'L');
+  assert.equal(result.comparisons[0].deltas[0].reference_cm, 82);
+  const none = recommend({ ...options, sizeChart: 'Size Waist\nM 81' });
+  assert.equal(none.recommended_size, null);
+  assert.match(none.explanation, /最低放松量/);
+});
+
+test('every row is compared, including S and partially populated rows', () => {
+  const chart = parseSizeChart(
+    'Size Chest Length Shoulder Sleeve\nS 108 65 46 58\nM 111 66 47 59\nL 114 68 48 60\nXL 116 69 49 61\nXXL 118',
+  );
+  const comparisons = compareSizesAgainstReference({ referenceGarment, sizeChart: chart });
+  assert.deepEqual(
+    comparisons.map((row) => row.expected_fit_feel),
+    ['偏紧需谨慎', '修身贴合', '正常合身', '正常偏宽松', '宽松廓形'],
+  );
+  assert.equal(comparisons[4].matched_dimensions, 1);
+});
+
+test('feedback increments revisions, deduplicates tags and changes later choices, including after validation', () => {
+  const feedback = {
+    tags: ['too_tight', 'too_tight', 'shoulder_tight'],
+    size_label: 'L',
+    garment_or_product_id: 'p1',
+    recorded_at: '2026-01-02T03:04:05.000Z',
+  };
+  const once = applyFitFeedback(fitProfile, feedback);
+  assert.equal(once.revision, 3);
+  assert.equal(once.fit_feedback[0].recorded_at, feedback.recorded_at);
+  assert.deepEqual(once.ease_adjustments_cm, { chest: 2, shoulder: 1 });
+  const twice = applyFitFeedback(once, feedback);
+  assert.equal(twice.revision, 4);
+  assert.equal(twice.fit_feedback.length, 2);
+  assert.equal(twice.ease_adjustments_cm.chest, 4);
+  assert.equal(recommend({ fitProfile: twice }).recommended_size, 'XL');
+  assert.equal(recommend({ fitProfile: validateFitProfile(twice) }).recommended_size, 'XL');
+  assert.equal(fitProfile.revision, 2);
+  assert.equal(fitProfile.fit_feedback, undefined);
+  assert.throws(() => applyFitFeedback(once, { tags: ['bad'] }), {
+    code: 'invalid_fit_feedback_tag',
+  });
+  for (const tag of FIT_FEEDBACK_TAGS)
+    assert.equal(applyFitFeedback({}, { tags: [tag] }).revision, 1);
+});
+
+test('SizeCard validates, cites the owned garment, and keeps structured rows and actionable feedback', () => {
+  const result = recommend();
+  const card = toSizeCardBlock(result);
+  assert.deepEqual(validateGenerativeBlock(card), card);
+  assert.equal(card.type, 'SizeCard');
+  assert.equal(card.status, 'ready');
+  assert.equal(card.evidence_refs[0].id, 'g1');
+  assert.ok(FIT_CONFIDENCE_LEVELS.includes(card.data.confidence_pill.level));
+  assert.equal(card.data.wash_notes, '冷水洗');
+  assert.deepEqual(card.data.comparisons, result.comparisons);
+  assert.equal(
+    card.data.disclaimer,
+    '尺码建议基于实测厘米对比；虚拟试穿图仅作视觉审美参考，不替代松紧度判断',
+  );
+  assert.deepEqual(
+    card.actions.map((a) => a.id),
+    ['submit_fit_feedback', 'add_to_fitting_room', 'open_product'],
+  );
+  assert.equal(card.actions[0].payload.size_label, 'L');
+});

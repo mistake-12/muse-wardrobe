@@ -24,7 +24,9 @@ export async function loadStyleSkill() {
       const file = new URL(`./skills/${name}/${path}`, import.meta.url);
       if (!(await lstat(file)).isFile())
         throw new Error("Skill uploads must contain regular files only");
-      return { path: `${name}/${path}`, bytes: await readFile(file) };
+      // Keep the uploaded Markdown and its fingerprint stable across Git checkouts.
+      const markdown = await readFile(file, "utf8");
+      return { path: `${name}/${path}`, bytes: Buffer.from(markdown.replace(/\r\n/g, "\n")) };
     }),
   );
   if (!files[0].bytes.toString().startsWith(`---\nname: ${name}\n`))
@@ -290,4 +292,54 @@ export async function publishStyleSkill({
   journal.skill = { ...journal.skill, id, version: v };
   await persist();
   return confirm(id, v);
+}
+
+export const MUSE2_SKILL_NAMES = Object.freeze([
+  "personal-stylist",
+  "outfit-composition",
+  "shopping-advisor",
+  "virtual-tryon",
+  "fashion-discovery",
+  "trend-research",
+  "size-consultant",
+  "style-intelligence",
+  "proactive-stylist",
+]);
+
+export async function loadMuse2Skill(name) {
+  if (!MUSE2_SKILL_NAMES.includes(name)) throw new Error("Unknown MUSE Skill");
+  const dir = new URL(`../../skills/${name}/`, import.meta.url);
+  const file = new URL("SKILL.md", dir);
+  if (!(await lstat(dir)).isDirectory() || !(await lstat(file)).isFile())
+    throw new Error("Skill uploads must contain regular files only");
+  const markdown = (await readFile(file, "utf8")).replace(/\r\n/g, "\n");
+  const header = /^---\nname: ([a-z-]+)\ndescription: (\S[^\n]*)\n---\n/.exec(markdown);
+  if (header?.[1] !== name) throw new Error("Invalid Skill frontmatter");
+  const bytes = Buffer.from(markdown);
+  if (
+    bytes.length > 20000 ||
+    /\b(?:(?:ei|sk|pat|sat|ik[_-]live)[-_][A-Za-z0-9_-]{12,}|Bearer\s+\S+|(?:api[_-]?key|token|password|secret|authorization)["']?\s*[:=])|BEGIN [\w ]*PRIVATE KEY/i.test(markdown)
+  ) throw new Error("Skill file too large or contains a credential-like value");
+  const files = [{ path: `${name}/SKILL.md`, bytes }];
+  return { name, files, fingerprint: fingerprint(files) };
+}
+
+export const loadMuse2Skills = () => Promise.all(MUSE2_SKILL_NAMES.map(loadMuse2Skill));
+
+export async function publishMuse2Skills({ client, journal, persist, configuredIds = {} }) {
+  const packages = await loadMuse2Skills();
+  const bindings = [];
+  journal.skills ??= {};
+  // Keep the legacy journal.skill separate and persist every per-skill checkpoint.
+  for (const pkg of packages) {
+    const state = { skill: journal.skills[pkg.name] };
+    bindings.push(await publishStyleSkill({
+      client, pkg, journal: state, configuredId: configuredIds[pkg.name],
+      persist: async () => {
+        journal.skills[pkg.name] = state.skill;
+        await persist();
+      },
+    }));
+  }
+  return bindings;
 }

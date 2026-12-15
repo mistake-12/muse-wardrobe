@@ -855,3 +855,40 @@
   color: #007aff;
   flex-shrink: 0;
 }
+
+/* MUSE 2.0 Generative UI stream containers inside Lumi conversation */
+.ai-card-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 4px;
+  min-width: 0;
+}
+.ai-research-slot {
+  margin: 4px 0 6px;
+}
+.ai-envelope-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.ai-envelope-text {
+  font-size: 14px;
+  line-height: 1.8;
+  color: #242224;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ai-envelope-state-note {
+  font-size: 11px;
+  color: #777477;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: #f6f5f2;
+  border: 1px solid #eae7e7;
+}
+.ai-multimodal-dock {
+  flex-shrink: 0;
+  background: #ffffff;
+}
