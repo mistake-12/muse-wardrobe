@@ -160,6 +160,8 @@ flowchart TB
         D("Dream 记忆整理引擎"):::hero
     end
 
+    SK("专业造型 Skills 路由"):::mem
+
     subgraph Skills["专业造型 Skills 矩阵"]
         direction LR
         S1("穿搭造型"):::item
@@ -171,7 +173,9 @@ flowchart TB
         S7("生活排期"):::item
     end
 
-    subgraph Tools["共享 Custom Tools 与底层能力"]
+    CT("共享 Custom Tools 调度层"):::mem
+
+    subgraph Tools["底层能力与数据服务"]
         direction LR
         T1("结构化个人衣橱<br/>色彩 · 材质 · 标签"):::tool
         T2("社区灵感与商品检索"):::tool
@@ -185,8 +189,10 @@ flowchart TB
     M --> D
     D -.->|"待确认洞察 → 用户确认后生效"| U4
     A --> UI
-    A --> S1 & S2 & S3 & S4 & S5 & S6 & S7
-    S1 & S2 & S3 & S4 & S5 & S6 & S7 --> T1 & T2 & T3 & T4 & T5
+    A --> SK
+    SK --> S1 & S2 & S3 & S4 & S5 & S6 & S7
+    S1 & S2 & S3 & S4 & S5 & S6 & S7 --> CT
+    CT --> T1 & T2 & T3 & T4 & T5
 
     classDef hero fill:#2563EB,stroke:#60A5FA,stroke-width:2px,color:#FFFFFF
     classDef mem fill:#1E3A8A,stroke:#60A5FA,stroke-width:1.5px,color:#EFF6FF
