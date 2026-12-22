@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -16,6 +16,7 @@ import {
   type GarmentCategory,
   type MuseProduct,
   type ProductSizeChart,
+  type SizeRecommendation,
 } from '../types/muse2.ts';
 import {
   CATEGORY_LABELS,
@@ -61,6 +62,7 @@ export interface SizeConsultantModalProps {
     notes?: string;
   }) => void;
   onOpenFittingRoom: (product: MuseProduct) => void;
+  onRecommend: (profile: FitProfile, product: MuseProduct, chart?: ProductSizeChart) => Promise<SizeRecommendation>;
 }
 
 export function SizeConsultantModal({
@@ -73,6 +75,7 @@ export function SizeConsultantModal({
   onAddReference,
   onSubmitFitFeedback,
   onOpenFittingRoom,
+  onRecommend,
 }: SizeConsultantModalProps) {
   const [tab, setTab] = useState<SizeTab>('recommend');
   const [selectedProductId, setSelectedProductId] = useState<string>(
@@ -80,9 +83,10 @@ export function SizeConsultantModal({
   );
   const [customCharts, setCustomCharts] = useState<Record<string, ProductSizeChart>>({});
   const [manualChartOpen, setManualChartOpen] = useState(false);
-  const [manualChestL, setManualChestL] = useState('114');
-  const [manualLengthL, setManualLengthL] = useState('71');
-  const [manualShoulderL, setManualShoulderL] = useState('44');
+  const [manualSize, setManualSize] = useState('');
+  const [manualChestL, setManualChestL] = useState('');
+  const [manualLengthL, setManualLengthL] = useState('');
+  const [manualShoulderL, setManualShoulderL] = useState('');
 
   // Fit Feedback state
   const [selectedFeedbackTags, setSelectedFeedbackTags] = useState<FitFeedbackTag[]>([]);
@@ -119,11 +123,20 @@ export function SizeConsultantModal({
     products.find((p) => p.id === selectedProductId) ||
     products[0];
 
-  const recommendation = useMemo(() => {
-    if (!activeProduct) return null;
-    const custom = customCharts[activeProduct.id];
-    return computeSizeRecommendation(fitProfile, activeProduct, custom);
-  }, [fitProfile, activeProduct, customCharts]);
+  const [resolved, setResolved] = useState<{ key: string; data: SizeRecommendation } | null>(null);
+  const chart = activeProduct ? customCharts[activeProduct.id] : undefined;
+  const requestKey = activeProduct ? `${activeProduct.id}:${fitProfile.revision}:${chart?.parsedAt ?? ''}` : '';
+  useEffect(() => {
+    if (!open || !activeProduct) return;
+    let cancelled = false;
+    void onRecommend(fitProfile, activeProduct, chart).then((data) => {
+      if (!cancelled) setResolved({ key: requestKey, data });
+    }).catch(() => {
+      if (!cancelled) setResolved({ key: requestKey, data: computeSizeRecommendation(fitProfile, activeProduct, null) });
+    });
+    return () => { cancelled = true; };
+  }, [open, activeProduct, fitProfile, chart, requestKey, onRecommend]);
+  const recommendation = resolved?.key === requestKey ? resolved.data : null;
 
   const toggleFeedbackTag = (tag: FitFeedbackTag) => {
     setFeedbackSubmitted(false);
@@ -134,20 +147,22 @@ export function SizeConsultantModal({
 
   const handleSaveManualChart = () => {
     if (!activeProduct) return;
-    const chest = Number(manualChestL) || 114;
-    const length = Number(manualLengthL) || 71;
-    const shoulder = Number(manualShoulderL) || 44;
+    const size = manualSize.trim();
+    const measurement = (value: string) => {
+      const number = Number(value);
+      return value.trim() && Number.isFinite(number) && number > 0 ? number : null;
+    };
+    const chest = measurement(manualChestL);
+    const length = measurement(manualLengthL);
+    const shoulder = measurement(manualShoulderL);
+    if (!size || (chest == null && length == null && shoulder == null)) return;
     const parsedChart: ProductSizeChart = {
       productId: activeProduct.id,
       chartRev: 2,
       unit: 'cm',
       measurementMethod: 'garment_circumference',
       source: 'user_upload',
-      rows: [
-        { sizeLabel: 'M', chestCm: chest - 4, lengthCm: length - 2, shoulderCm: shoulder - 1, sleeveCm: 59 },
-        { sizeLabel: 'L', chestCm: chest, lengthCm: length, shoulderCm: shoulder, sleeveCm: 60 },
-        { sizeLabel: 'XL', chestCm: chest + 4, lengthCm: length + 2, shoulderCm: shoulder + 1, sleeveCm: 61 },
-      ],
+      rows: [{ sizeLabel: size, chestCm: chest, lengthCm: length, shoulderCm: shoulder }],
       parsedAt: new Date().toISOString(),
     };
     setCustomCharts((prev) => ({ ...prev, [activeProduct.id]: parsedChart }));
@@ -196,6 +211,7 @@ export function SizeConsultantModal({
       </div>
 
       {/* TAB 1: Product Size Recommendation + M/L/XL Matrix + Fit Feedback */}
+      {tab === 'recommend' && activeProduct && !recommendation && <p className="m2-subtitle">正在读取尺码建议…</p>}
       {tab === 'recommend' && activeProduct && recommendation && (
         <div>
           <label className="m2-field" style={{ marginBottom: 12 }}>
@@ -308,7 +324,7 @@ export function SizeConsultantModal({
                 onClick={() => setManualChartOpen((v) => !v)}
               >
                 <Upload size={13} />
-                补传 / 手填尺码表
+                手填尺码数据
               </button>
               <button
                 type="button"
@@ -323,11 +339,15 @@ export function SizeConsultantModal({
             {manualChartOpen && (
               <div className="m2-card paper" style={{ marginTop: 12, marginBottom: 0, padding: 12 }}>
                 <strong style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
-                  上传商家尺码表截图或录入 L 码成衣厘米数
+                  录入商家实际提供的一个尺码及成衣尺寸
                 </strong>
                 <div className="m2-field-grid">
                   <label className="m2-field">
-                    L 码胸围 (cm)
+                    尺码标签
+                    <input className="m2-input" value={manualSize} onChange={(e) => setManualSize(e.target.value)} placeholder="例如 L" />
+                  </label>
+                  <label className="m2-field">
+                    成衣整圈胸围 (cm)
                     <input
                       className="m2-input m2-tabular"
                       value={manualChestL}
@@ -335,7 +355,7 @@ export function SizeConsultantModal({
                     />
                   </label>
                   <label className="m2-field">
-                    L 码衣长 (cm)
+                    衣长 (cm)
                     <input
                       className="m2-input m2-tabular"
                       value={manualLengthL}
@@ -343,7 +363,7 @@ export function SizeConsultantModal({
                     />
                   </label>
                   <label className="m2-field">
-                    L 码肩宽 (cm)
+                    肩宽 (cm)
                     <input
                       className="m2-input m2-tabular"
                       value={manualShoulderL}
@@ -355,9 +375,10 @@ export function SizeConsultantModal({
                   type="button"
                   className="m2-btn full wine"
                   style={{ marginTop: 10 }}
+                  disabled={!manualSize.trim() || ![manualChestL, manualLengthL, manualShoulderL].some((v) => Number.isFinite(Number(v)) && Number(v) > 0)}
                   onClick={handleSaveManualChart}
                 >
-                  应用尺码表并重新计算差值
+                  应用实际尺寸并重新计算
                 </button>
               </div>
             )}
@@ -392,7 +413,7 @@ export function SizeConsultantModal({
               <button
                 type="button"
                 className="m2-btn full primary"
-                disabled={!selectedFeedbackTags.length}
+                disabled={!selectedFeedbackTags.length || !recommendation.recommendedSize}
                 onClick={() => {
                   onSubmitFitFeedback({
                     garmentOrProductId: activeProduct.id,

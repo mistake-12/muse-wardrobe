@@ -1943,6 +1943,9 @@ export function createInitialFitProfile(): FitProfile {
 }
 
 export function getDefaultSizeChartForProduct(product: MuseProduct): ProductSizeChart | null {
+  // Bundled charts describe demonstration products only.
+  const demoIds = ['prod-brown-leather', 'prod-navy-blazer', 'prod-striped-shirt', 'prod-gorpcore-shell'];
+  if (!demoIds.includes(product.id)) return null;
   const category = product.category || 'coat';
   if (category === 'shoes' || category === 'bag') return null;
   if (category === 'bottom') {
@@ -2004,10 +2007,12 @@ export function computeSizeRecommendation(
   const category = product.category || 'coat';
   const chart = customChart === undefined ? getDefaultSizeChartForProduct(product) : customChart;
   const reference: ReferenceGarment | undefined =
-    fitProfile.referenceGarments.find((r) => r.category === category) ||
-    fitProfile.referenceGarments[0];
+    fitProfile.referenceGarments.find((r) => r.category === category);
 
-  if (!chart || !chart.rows.length) {
+  const comparable = reference && chart?.rows.some((row) =>
+    (['chest', 'waist', 'shoulder'] as const)
+      .some((key) => reference.measurementsCm[key] != null && row[`${key}Cm` as keyof typeof row] != null));
+  if (!chart || !chart.rows.length || !comparable) {
     return {
       productId: product.id,
       productTitle: product.title,
@@ -2018,10 +2023,10 @@ export function computeSizeRecommendation(
       referenceGarmentName: reference?.name || null,
       referenceGarmentSize: reference?.labelSize || null,
       deltas: [],
-      expectedFitFeel: '待补充商家尺码表',
+      expectedFitFeel: chart?.rows.length ? '待补充同品类参考衣尺寸' : '待补充商家尺码表',
       confidence: 'insufficient_data',
       confidenceLabel: '数据不足',
-      missingFields: ['商家平铺/成衣尺码表'],
+      missingFields: [chart?.rows.length ? '同品类参考衣的可比较尺寸' : '商家平铺/成衣尺码表'],
       caveat: '当前商品未附带标准成衣尺寸表；你可以拍照/粘贴尺码表截图或手动输入，切勿仅凭试穿效果图判断松紧。',
       sourceChartUrl: product.url,
     };

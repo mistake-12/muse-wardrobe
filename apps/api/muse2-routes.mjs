@@ -1074,8 +1074,14 @@ function registerProfiles(register, config) {
           ),
         })),
         reference_garment_name: r.reference_garment?.name ?? null,
+        adjacent_sizes: r.comparisons
+          .slice(Math.max(0, r.comparisons.findIndex((c) => c.size === r.recommended_size) - 1),
+            r.comparisons.findIndex((c) => c.size === r.recommended_size) + 2)
+          .filter((c) => r.recommended_size && c.size !== r.recommended_size)
+          .map((c) => c.size),
         deltas: (best?.deltas ?? []).map(({ label, ...d }) => ({
           ...d,
+          label_zh: ({ chest: '胸围', waist: '腰围', hip: '臀围', shoulder: '肩宽', sleeve: '袖长', length: '衣长', inseam: '内长', foot_length: '脚长' })[d.key] ?? d.key,
           delta_text: label,
         })),
         expected_fit_feel: r.expected_fit_feel ?? r.explanation,

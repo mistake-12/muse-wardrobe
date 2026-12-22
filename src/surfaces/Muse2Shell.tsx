@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckCheck,
@@ -37,6 +37,7 @@ import type {
   MuseGarment,
   MuseOutfit,
   MuseProduct,
+  ProductSizeChart,
   ProactiveSchedule,
   StyleGrowthPlan,
   StyleProfile,
@@ -399,6 +400,10 @@ export function Muse2DemoShell({
     setSchedules((prev) => [res.data, ...prev]);
     notify(`已创建主动任务：${res.data.title}`);
   };
+
+  const handleRecommendSize = useCallback(async (
+    profile: FitProfile, product: MuseProduct, chart?: ProductSizeChart,
+  ) => (await muse2Client.recommendSize(profile, product, chart)).data, [muse2Client]);
 
   const handleSaveBody = async (
     measurements: FitProfile['bodyMeasurements'],
@@ -878,6 +883,7 @@ export function Muse2DemoShell({
             onClose={() => setSizeModal({ open: false })}
             onSaveBody={(m, p) => void handleSaveBody(m, p)}
             onAddReference={(ref) => void handleAddReference(ref)}
+            onRecommend={handleRecommendSize}
             onSubmitFitFeedback={(entry) => void handleSubmitFitFeedback(entry)}
             onOpenFittingRoom={(product) => {
               setSizeModal({ open: false });

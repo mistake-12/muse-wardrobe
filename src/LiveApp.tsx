@@ -160,6 +160,12 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
     [api, capabilities],
   );
 
+  const recommendSizeForModal = useCallback(async (
+    profile: Parameters<typeof muse2Client.recommendSize>[0],
+    product: Parameters<typeof muse2Client.recommendSize>[1],
+    chart?: Parameters<typeof muse2Client.recommendSize>[2],
+  ) => (await muse2Client.recommendSize(profile, product, chart)).data, [muse2Client]);
+
   const [page, setPage] = useState<Page>(() =>
     normalizeScreen(
       new URLSearchParams(location.search).get('screen') ||
@@ -1954,6 +1960,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             fitProfile={fitProfile}
             products={products}
             initialProduct={sizeModal.product}
+            onRecommend={recommendSizeForModal}
             onClose={() => setSizeModal({ open: false })}
             onSaveBody={async (m, p) => {
               const res = await muse2Client.saveBodyMeasurements(fitProfile, m, p);
