@@ -73,7 +73,7 @@ export function productInput(args, owner) {
     params,
     cache_hours: 6,
     cache_key: digest({
-      version: 1,
+      version: 2,
       platform: "taobao",
       scope: owner,
       action: "search",

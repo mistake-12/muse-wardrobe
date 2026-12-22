@@ -248,6 +248,7 @@ export class JustOneApiService {
   searchTaobaoProducts(p, o) {
     return this.request('searchTaobaoProducts', p, o);
   }
+  getTaobaoItemDescription(p, o) { return this.request('getTaobaoItemDescription', p, o); }
   getTaobaoItemDetail(p, o) {
     return this.request('getTaobaoItemDetail', p, o);
   }

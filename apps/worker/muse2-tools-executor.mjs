@@ -149,10 +149,7 @@ async function productDetail(
   );
   if (
     snapshot &&
-    (preferSnapshot ||
-      snapshot.data.size_chart ||
-      snapshot.data.size_info ||
-      !services.justoneapi)
+    (preferSnapshot || !services.justoneapi)
   ) {
     const product = categoryOf(snapshot.data);
     return {
@@ -166,12 +163,17 @@ async function productDetail(
   const itemId = id.replace(/^taobao:/, '');
   if (!/^\d{1,20}$/.test(itemId)) badInput();
   const raw = await gateway(services).getTaobaoItemDetail(
-    { itemId },
+    { itemId, version: 'v12' },
     scope(ownerId),
   );
   const product = categoryOf(normalizeTaobaoItemDetail(raw));
   if (product.external_id !== itemId) missing();
   const size_info = extractProductSizeInfo(raw);
+  if (!size_info.sku_size_labels.length) {
+    size_info.sku_size_labels = (product.sku_summary?.props ?? [])
+      .filter((p) => /尺码|尺寸|码数|size/i.test(p.name))
+      .flatMap((p) => p.values);
+  }
   return { product, size_info, cached: raw.cached, card: buildProductCard(product) };
 }
 async function productSearch(services, ownerId, args, wardrobe, db = null) {
@@ -184,7 +186,8 @@ async function productSearch(services, ownerId, args, wardrobe, db = null) {
   } = args;
   if (min > max) badInput();
   const raw = await gateway(services).searchTaobaoProducts(
-    { keyword },
+    { keyword, min_price: min == null ? undefined : min / 100,
+      max_price: max == null ? undefined : max / 100, tmall_only },
     scope(ownerId),
   );
   const data = normalizeTaobaoSearch(raw)
@@ -192,7 +195,7 @@ async function productSearch(services, ownerId, args, wardrobe, db = null) {
     .filter(
       (p) =>
         (!category || category === p.category) &&
-        (!tmall_only || p.shop.is_tmall) &&
+        (!tmall_only || p.shop.is_tmall !== false) &&
         (min === undefined || (p.price_fen != null && p.price_fen >= min)) &&
         (max === undefined || (p.price_fen != null && p.price_fen <= max)),
     )

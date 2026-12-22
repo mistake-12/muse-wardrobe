@@ -329,6 +329,29 @@ export function createInitialMuse2Garments(): MuseGarment[] {
 }
 
 export function createInitialProducts(): MuseProduct[] {
+  const samples = createSampleProducts();
+  const base = samples[0];
+  const real: MuseProduct = {
+    ...base, id: 'taobao:830948926355', externalId: '830948926355',
+    title: '350G重磅纯棉宽松衬衫 · 尺码核对样本', category: 'top',
+    url: 'https://detail.tmall.com/item.htm?id=830948926355',
+    imageUrls: ['/api/v1/product-reference/830948926355/image/0'],
+    priceFen: null, priceBasis: 'unknown',
+    shop: { name: '纯团旗舰店', isTmall: true, salesText: null },
+    skuSummary: { colorLabel: null, sizesAvailable: ['M','L','XL','2XL','3XL'], selectedSize: null, stockState: 'unknown' },
+    wardrobeGain: { ...base.wardrobeGain, matchedGarmentIds: [], matchedGarmentCount: 0,
+      unlockedOutfitCount: 0, combinations: [], duplicateGarmentIds: [], duplicateWarning: false, duplicateSummary: null, sceneCount: 0 },
+  };
+  const second: MuseProduct = {
+    ...real, id: 'taobao:1080652879579', externalId: '1080652879579',
+    title: "啄木鸟男士长袖衬衫秋季纯棉磨毛翻领条纹休闲宽松中年爸爸装衬衣", url: 'https://item.taobao.com/item.htm?id=1080652879579&skuId=6299764418515',
+    imageUrls: ['/api/v1/product-reference/1080652879579/image/0'],
+    shop: { name: "啄木鸟正品服饰衬衫店", isTmall: null, salesText: null },
+    skuSummary: { colorLabel: null, sizesAvailable: [], selectedSize: null, stockState: 'unknown' },
+  };
+  return [real, second, ...samples];
+}
+function createSampleProducts(): MuseProduct[] {
   return [
     {
       id: 'prod-brown-leather',
@@ -2019,7 +2042,7 @@ export function computeSizeRecommendation(
       skuLabel: product.skuSummary?.colorLabel || null,
       recommendedSize: null,
       adjacentSizes: [],
-      sizeMatrix: [],
+      sizeMatrix: chart?.rows ?? [],
       referenceGarmentName: reference?.name || null,
       referenceGarmentSize: reference?.labelSize || null,
       deltas: [],
@@ -2027,8 +2050,8 @@ export function computeSizeRecommendation(
       confidence: 'insufficient_data',
       confidenceLabel: '数据不足',
       missingFields: [chart?.rows.length ? '同品类参考衣的可比较尺寸' : '商家平铺/成衣尺码表'],
-      caveat: '当前商品未附带标准成衣尺寸表；你可以拍照/粘贴尺码表截图或手动输入，切勿仅凭试穿效果图判断松紧。',
-      sourceChartUrl: product.url,
+      caveat: chart?.rows.length ? '已提供商品尺码表；请补充同品类合身参考衣的尺寸后再比较。' : '当前商品未附带标准成衣尺寸表；请补充尺码表。',
+      sourceChartUrl: chart?.sourceImageUrl ?? product.url,
     };
   }
 
@@ -2134,7 +2157,7 @@ export function computeSizeRecommendation(
     confidenceLabel,
     missingFields,
     caveat: '基于同品类最合身参考衣成衣尺寸对比，不使用人体围度直接相减；不同面料弹性仍有 ±1cm 误差。',
-    sourceChartUrl: product.url,
+    sourceChartUrl: chart?.sourceImageUrl ?? product.url,
   };
 }
 

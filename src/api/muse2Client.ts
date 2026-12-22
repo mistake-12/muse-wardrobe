@@ -905,7 +905,15 @@ export function createMuse2Client(options: {
       );
     },
 
-    recommendSize(fitProfile, product, customChart) {
+    async recommendSize(fitProfile, product, customChart) {
+      const external = product.externalId?.replace(/^taobao:/, '') || product.id.replace(/^taobao:/, '');
+      if (!customChart && api && /^\d{5,20}$/.test(external)) {
+        const result = await api.post<{ chart: ProductSizeChart; note: string }>(
+          '/products/' + encodeURIComponent(external) + '/auto-size-chart', {});
+        const data = computeSizeRecommendation(fitProfile, product, result.chart);
+        data.caveat = result.note;
+        return { data, provenance: 'live' as const, notice: result.note };
+      }
       // OpenAPI POST /size-recommendations enforces `additionalProperties: false` without `custom_chart`;
       // user-supplied manual charts are calculated deterministically client-side.
       if (customChart) {

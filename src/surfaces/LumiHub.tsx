@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
+import ShoppingReply from '../components/ShoppingReply';
+import { shoppingIds } from '../product-links';
 import {
   CheckCircle2,
   ChevronDown,
@@ -744,6 +746,10 @@ function LumiHubView({
               const working = taskIsWorking(task);
               const parts = projectConversation(events, liveConv.messages[task.id]);
               const stages = deriveReasoningStages(parts, !working);
+              const productResults = parts.filter(
+                (p): p is Extract<(typeof parts)[number], { type: 'tool' }> =>
+                  p.type === 'tool' && p.name === 'search_products' && p.status === 'succeeded' && p.output != null,
+              );
               const textParts = parts.filter(
                 (p): p is Extract<(typeof parts)[number], { type: 'text' }> =>
                   p.type === 'text',
@@ -769,8 +775,10 @@ function LumiHubView({
                       onPreviewImage={(url, alt) => setLightbox({ url, alt })}
                     />
                   ))}
-                  {!envelopes.length &&
-                    textParts.map((tp) => (
+                  {!envelopes.length && (productResults.length > 0 || shoppingIds(textParts.map((p) => p.text).join(' ')))
+                    ? <ShoppingReply text={textParts.map((p) => displayAgentText(p.text)).join('\n\n')}
+                        outputs={productResults.map((p) => p.output)} onUse={(text) => void runTurn(text)} />
+                    : !envelopes.length && textParts.map((tp) => (
                       <div key={tp.id} className="m2-lumi-assistant-text">
                         <ReactMarkdown>{displayAgentText(tp.text)}</ReactMarkdown>
                       </div>

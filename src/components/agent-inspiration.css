@@ -104,3 +104,47 @@
   gap: 2px;
   min-height: 32px;
 }
+
+.ai-product-results .ai-inspiration-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  overflow: visible;
+  gap: 12px;
+}
+.ai-product-results .ai-product-card { min-width: 0; }
+.ai-product-results .ai-inspiration-image img { aspect-ratio: 4 / 4.5; object-fit: cover; }
+.ai-product-results .ai-product-card h4 { overflow-wrap: anywhere; }
+
+.shopping-reply { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.shopping-reply-item { width: 100%; max-width: 620px; border-radius: 16px; }
+.shopping-reply-item .m2-lumi-assistant-text { padding: 14px 16px 8px; }
+.shopping-reply-item .m2-lumi-assistant-text > :first-child { margin-top: 0; }
+.shopping-reply-item .m2-lumi-assistant-text > :last-child { margin-bottom: 0; }
+.shopping-reply-item .ai-inspiration-image { background: #f5f5f8; }
+.shopping-reply-item .ai-inspiration-image img {
+  aspect-ratio: auto; height: clamp(180px, 42vw, 320px); object-fit: contain;
+}
+.shopping-reply-item > a { margin: 8px 16px; }
+
+/* The surrounding reply is a column flexbox. Cards must size to their contents. */
+.shopping-reply > .shopping-reply-item {
+  flex: 0 0 auto;
+  height: auto;
+  min-height: min-content;
+  max-height: none;
+  box-sizing: border-box;
+}
+.shopping-reply-item > .ai-inspiration-image {
+  display: block;
+  height: auto;
+  min-height: 240px;
+  max-height: none;
+  overflow: visible;
+}
+.shopping-reply-item > .ai-inspiration-image > img {
+  display: block;
+  width: 100%;
+  height: 300px;
+  min-height: 240px;
+  object-fit: contain;
+}

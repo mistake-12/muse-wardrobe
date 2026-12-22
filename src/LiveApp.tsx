@@ -353,7 +353,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           for (const item of disc.data.items) {
             if (item.product) liveProducts.set(item.product.id, item.product);
           }
-          if (liveProducts.size > 0) setProducts([...liveProducts.values()]);
+          if (liveProducts.size > 0) setProducts([...createInitialProducts().slice(0, 2), ...[...liveProducts.values()].filter((p) => !['830948926355', '1080652879579'].includes(p.externalId))]);
         }
       }
       setDiscoverProv(disc.provenance);

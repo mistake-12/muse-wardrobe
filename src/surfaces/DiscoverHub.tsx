@@ -409,7 +409,17 @@ export function DiscoverHub({
       )}
 
       {subTab === 'shop' ? (
-        <div className="m2-product-grid">{ranked.items.filter((i) => i.product).map(renderProductCard)}</div>
+        <div className="m2-product-grid">
+          {products.filter((p) => ['830948926355', '1080652879579'].includes(p.externalId)).map((p) => <article className="m2-product-card" key={'size-sample-' + p.id}>
+            <button type="button" onClick={() => onOpenProductGain(p)} style={{ border: 0, padding: 0, background: 'transparent', width: '100%', textAlign: 'left', cursor: 'pointer' }}>
+              <img src={p.imageUrls[0]} alt={p.title} style={{ width: '100%', aspectRatio: '4/5', objectFit: 'contain' }} />
+              <strong style={{ display: 'block', padding: '12px' }}>{p.title}</strong>
+            </button>
+            <p className="m2-subtitle" style={{ padding: '0 12px' }}>打开尺码顾问自动获取商家尺码表</p>
+            <a href={p.url} target="_blank" rel="noopener noreferrer" style={{ display: 'block', padding: '12px' }}>前往天猫商品页 ↗</a>
+          </article>)}
+          {ranked.items.filter((i) => i.product && !['830948926355', '1080652879579'].includes(i.product.externalId)).map(renderProductCard)}
+        </div>
       ) : (
         <>
           {fusionResults.map((item) => renderCommunityCard(item))}

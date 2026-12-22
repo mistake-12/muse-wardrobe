@@ -74,7 +74,7 @@ test('all endpoint paths, query names, defaults, escaping and redirect policy', 
       },
     ],
     ['/api/xiaohongshu/share-url-transfer/v1', { shareUrl: url }],
-    ['/api/taobao/search-item-list/v2', { keyword, page: '1' }],
+    ['/api/taobao/search-item-list/v1', { keyword, page: '1' }],
     ['/api/taobao/get-item-detail/v6', { itemId: '123456' }],
     ['/api/taobao/get-item-detail/v12', { itemId: '123456' }],
   ]);
@@ -242,6 +242,28 @@ test('XHS search/detail/user lists preserve attribution, metrics, tags and CDN p
     'inspiration_result',
   );
   assert.throws(() => normalizeXhsSearch({ data: {} }), { status: 502 });
+});
+test('Taobao V1 search sends filters and parses model.itemList', async () => {
+  const api = fixture(async (url) => {
+    const u = new URL(url);
+    assert.equal(u.pathname, '/api/taobao/search-item-list/v1');
+    assert.equal(u.searchParams.get('sort'), '_bid');
+    assert.equal(u.searchParams.get('tmall'), 'true');
+    assert.equal(u.searchParams.get('startPrice'), '30');
+    assert.equal(u.searchParams.get('endPrice'), '100');
+    return Response.json({ code: '0', data: { model: { success: true, itemList: [
+      { itemId: 123456789012, itemName: '衬衫', priceYuanDouble: 69.9,
+        picUrlFull: '//img.alicdn.com/test.jpg', shopName: '测试店铺' },
+    ] } } });
+  });
+  const payload = await api.searchTaobaoProducts({
+    keyword: '衬衫', sort: 'price_desc', tmall_only: true, min_price: 30, max_price: 100,
+  });
+  const product = normalizeTaobaoSearch(payload)[0];
+  assert.equal(product.title, '衬衫');
+  assert.equal(product.price_fen, 6990);
+  assert.equal(product.shop.name, '测试店铺');
+  assert.equal(product.image_urls[0], 'https://img.alicdn.com/test.jpg');
 });
 test('Taobao search and detail retain integer fen, SKU, delivery, safe images and v1 budget', async () => {
   const api = createOfflineJustOneApiClient();

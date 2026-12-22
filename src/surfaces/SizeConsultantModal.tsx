@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -21,6 +21,7 @@ import {
 import {
   CATEGORY_LABELS,
   computeSizeRecommendation,
+  getDefaultSizeChartForProduct,
 } from './muse2Fixtures.ts';
 import { MuseSheet } from './MuseSheet.tsx';
 
@@ -124,15 +125,15 @@ export function SizeConsultantModal({
     products[0];
 
   const [resolved, setResolved] = useState<{ key: string; data: SizeRecommendation } | null>(null);
-  const chart = activeProduct ? customCharts[activeProduct.id] : undefined;
+  const chart = useMemo(() => activeProduct ? customCharts[activeProduct.id] : undefined, [activeProduct, customCharts]);
   const requestKey = activeProduct ? `${activeProduct.id}:${fitProfile.revision}:${chart?.parsedAt ?? ''}` : '';
   useEffect(() => {
     if (!open || !activeProduct) return;
     let cancelled = false;
     void onRecommend(fitProfile, activeProduct, chart).then((data) => {
       if (!cancelled) setResolved({ key: requestKey, data });
-    }).catch(() => {
-      if (!cancelled) setResolved({ key: requestKey, data: computeSizeRecommendation(fitProfile, activeProduct, null) });
+    }).catch((error) => {
+      if (!cancelled) setResolved({ key: requestKey, data: { ...computeSizeRecommendation(fitProfile, activeProduct, null), caveat: error instanceof Error ? error.message : '自动获取尺码表失败，请稍后再试' } });
     });
     return () => { cancelled = true; };
   }, [open, activeProduct, fitProfile, chart, requestKey, onRecommend]);
@@ -265,7 +266,7 @@ export function SizeConsultantModal({
               )}
             </div>
 
-            {recommendation.deltas.length > 0 ? (
+            {recommendation.sizeMatrix.length > 0 ? (
               <>
                 <div className="m2-delta-grid m2-tabular">
                   {recommendation.deltas.map((d) => (
@@ -316,6 +317,7 @@ export function SizeConsultantModal({
             )}
 
             <p className="m2-subtitle" style={{ marginTop: 6 }}>{recommendation.caveat}</p>
+            {recommendation.sourceChartUrl && <a href={recommendation.sourceChartUrl} target="_blank" rel="noopener noreferrer">查看尺码数据来源</a>}
 
             <div className="m2-btn-row stretch">
               <button

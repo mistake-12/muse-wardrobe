@@ -32,6 +32,7 @@ import {
 import {
   createOfflineJustOneApiClient,
   normalizeTaobaoSearch,
+  taobaoSearchRows,
   normalizeXhsNotes,
 } from '../../packages/justoneapi/index.mjs';
 import {
@@ -437,7 +438,7 @@ export function registerMuse2Routes({
       : (await products(db, owner)).filter((p) => p.title.includes(keyword));
     const payload = service
       ? await service.searchTaobaoProducts(
-          { keyword, page },
+          { keyword, page, min_price: min == null ? undefined : min / 100, max_price: max == null ? undefined : max / 100, tmall_only: b.tmall_only },
           { ownerId: owner, scope: owner },
         )
       : cached.length
@@ -453,7 +454,7 @@ export function registerMuse2Routes({
     for (const p of data) {
       // Retain structured merchant charts for the fit consultant without another
       // provider request. Never treat a list of SKU labels as measurements.
-      const source = payload?.data.itemsArray.find(
+      const source = (payload ? taobaoSearchRows(payload) : []).find(
         (row) =>
           row &&
           String(
