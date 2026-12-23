@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';import{pathToFileURL}from'node:url';
+const root=new URL('../', import.meta.url);const {reviewedReference}=await import(new URL('src/reference-measurements.ts',root));const{computeSizeRecommendation,createInitialFitProfile,createInitialProducts}=await import(new URL('src/surfaces/muse2Fixtures.ts',root));const{normalizeReferenceGarment}=await import(new URL('packages/size/archive.mjs',root));
+const ref={id:'test',name:'参考衬衫',category:'top',labelSize:'XL',measurementsCm:{chest:62,shoulder:15.1,length:70,sleeve:71.5},wearImpression:'合适'};
+assert.equal(reviewedReference(ref).measurementsCm.chest,undefined);assert.equal(reviewedReference(ref).measurementsCm.shoulder,undefined);
+const reviewed={...ref,measurementReview:{sourceKind:'merchant',rawValues:ref.measurementsCm,girthMethod:'flat',shoulderMethod:'single'}};
+assert.equal(reviewedReference(reviewed).measurementsCm.chest,124);assert.equal(reviewedReference(reviewed).measurementsCm.shoulder,undefined);assert.equal(ref.measurementsCm.chest,62);
+const wire={id:'test',category:'top',measurements_cm:ref.measurementsCm,measurement_review:reviewed.measurementReview};const n=normalizeReferenceGarment(wire);assert.equal(n.measurements.chest.value_cm,124);assert.equal(n.measurements.shoulder,undefined);
+const profile={...createInitialFitProfile(),referenceGarments:[reviewed],fitPreference:'regular'};
+const chart={productId:'test',source:'ocr_image',rows:[{sizeLabel:'M',chestCm:110,shoulderCm:43,lengthCm:68,sleeveCm:59},{sizeLabel:'L',chestCm:114,shoulderCm:44,lengthCm:71,sleeveCm:60}]};
+const result=computeSizeRecommendation(profile,createInitialProducts()[0],chart);assert.equal(result.recommendedSize,null);assert.notEqual(result.confidence,'high');
+console.log('PASS raw values preserved, flat conversion, single shoulder excluded, legacy suspicious values, frontend/backend agreement, unsuitable candidates withheld');

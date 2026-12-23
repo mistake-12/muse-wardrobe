@@ -10187,6 +10187,54 @@
           }
         }
       }
+    },
+    "/fit-profile/import-reference-chart": {
+      "post": {
+        "operationId": "importReferenceSizeChart",
+        "summary": "从已购商品完整链接自动识别参考衣尺码表，不保存为已拥有衣物",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "url"
+                ],
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "maxLength": 2000
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "自动识别的尺码行、来源原图及链接；需用户选择实际购买尺码"
+          },
+          "400": {
+            "description": "链接格式无效"
+          },
+          "422": {
+            "description": "未识别到可靠尺码表"
+          },
+          "429": {
+            "description": "识别繁忙或来源额度受限"
+          },
+          "502": {
+            "description": "商品来源获取失败"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -12667,6 +12715,43 @@
           "measured_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "measurement_review": {
+            "type": "object",
+            "properties": {
+              "sourceUrl": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "sourceKind": {
+                "enum": [
+                  "merchant",
+                  "measured"
+                ]
+              },
+              "rawValues": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              },
+              "girthMethod": {
+                "enum": [
+                  "full",
+                  "flat",
+                  "unknown"
+                ]
+              },
+              "shoulderMethod": {
+                "enum": [
+                  "total",
+                  "single",
+                  "unknown"
+                ]
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": [

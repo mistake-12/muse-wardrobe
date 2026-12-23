@@ -225,6 +225,7 @@ export interface Muse2Client {
   ): Promise<Muse2Result<StyleProfile>>;
   updateGrowthPlan(plan: StyleGrowthPlan): Promise<Muse2Result<StyleGrowthPlan>>;
   getFitProfile(): Promise<Muse2Result<FitProfile>>;
+  importReferenceSizeChart(url: string): Promise<{ chart: ProductSizeChart; note: string; sourceUrl: string; productId: string }>;
   saveBodyMeasurements(current: FitProfile, measurements: BodyMeasurements, fitPreference: FitProfile['fitPreference']): Promise<Muse2Result<FitProfile>>;
   addReferenceGarment(current: FitProfile, refGarment: Omit<ReferenceGarment, 'id'>): Promise<Muse2Result<FitProfile>>;
   recommendSize(fitProfile: FitProfile, product: MuseProduct, customChart?: ProductSizeChart | null): Promise<Muse2Result<SizeRecommendation>>;
@@ -833,6 +834,11 @@ export function createMuse2Client(options: {
       );
     },
 
+    async importReferenceSizeChart(url) {
+      if (!isLive || !api) throw new Error('请连接真实业务服务后导入商品尺码表');
+      return api.post('/fit-profile/import-reference-chart', { url });
+    },
+
     getFitProfile() {
       return tryLive(
         async () => {
@@ -877,16 +883,15 @@ export function createMuse2Client(options: {
       );
     },
 
-    addReferenceGarment(current, refGarment) {
-      const created: ReferenceGarment = { ...refGarment, id: `ref-${Date.now()}` };
+    async addReferenceGarment(current, refGarment) {
+      const created: ReferenceGarment = { ...refGarment, id: (refGarment as ReferenceGarment).id || `ref-${Date.now()}` };
       const next: FitProfile = {
         ...current,
         revision: current.revision + 1,
-        referenceGarments: [created, ...current.referenceGarments],
+        referenceGarments: [created, ...current.referenceGarments.filter((r) => r.id !== created.id)],
         updatedAt: new Date().toISOString(),
       };
-      return tryLive(
-        async () => {
+      const persist = async () => {
           await api!.post('/fit-profile/reference-garments', {
             id: created.id,
             name: refGarment.name,
@@ -895,14 +900,17 @@ export function createMuse2Client(options: {
             style_code: refGarment.styleCode ?? null,
             label_size: refGarment.labelSize,
             measurements_cm: refGarment.measurementsCm,
+            ...(refGarment.measurementReview ? { measurement_review: refGarment.measurementReview } : {}),
             wear_impression: refGarment.wearImpression,
             wash_notes: refGarment.washNotes ?? null,
             measured_at: new Date().toISOString(),
           });
-          return next;
-        },
-        () => next,
-      );
+          const saved = normalizeSnakeToCamel<FitProfile>(await api!.get('/fit-profile'));
+          if (!Array.isArray(saved.referenceGarments) || !saved.referenceGarments.some((r) => r.id === created.id)) throw new Error('参考衣保存后未能核实，请刷新重试');
+          return saved;
+      };
+      if (isLive && api) return { data: await persist(), provenance: 'live' as const };
+      return { data: next, provenance: 'demo_sample' as const };
     },
 
     async recommendSize(fitProfile, product, customChart) {
@@ -911,7 +919,7 @@ export function createMuse2Client(options: {
         const result = await api.post<{ chart: ProductSizeChart; note: string }>(
           '/products/' + encodeURIComponent(external) + '/auto-size-chart', {});
         const data = computeSizeRecommendation(fitProfile, product, result.chart);
-        data.caveat = result.note;
+        data.caveat = data.caveat + ' ' + result.note;
         return { data, provenance: 'live' as const, notice: result.note };
       }
       // OpenAPI POST /size-recommendations enforces `additionalProperties: false` without `custom_chart`;

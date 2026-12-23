@@ -51,7 +51,15 @@ export function normalizeReferenceGarment(garment) {
   const measurements = {};
   for (const [key, raw] of Object.entries(garment.measurements ?? garment.measurements_cm ?? {})) {
     if (raw == null) continue;
-    const data = typeof raw === 'number' ? { value: raw } : raw;
+    const review = garment.measurement_review;
+    if (['chest','waist','hip'].includes(key) && review?.girthMethod === 'unknown') continue;
+    if (key === 'shoulder' && ['single','unknown'].includes(review?.shoulderMethod)) continue;
+    const data = typeof raw === 'number' ? { value: raw } : { ...raw };
+    if (key === 'shoulder' && data.value != null && (data.value < 20 || data.value > 90)) continue;
+    if (['chest','waist','hip'].includes(key) && !review && garment.measurements_cm && typeof raw === 'number' && raw < 70) continue;
+    if (['chest','waist','hip'].includes(key) && review?.girthMethod === 'flat') {
+      data.value = (review.rawValues?.[key] ?? data.value) * 2;
+    }
     const declared = garment.measurement_type_by_key?.[key];
     if (data.measurement_type === 'body_circumference' || declared === 'body_circumference')
       fail(422, 'incompatible_measurement_type', '参考衣物不能使用人体净围度');

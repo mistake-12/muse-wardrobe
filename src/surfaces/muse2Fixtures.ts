@@ -1,3 +1,4 @@
+import { reviewedReference } from '../reference-measurements.ts';
 import {
   computeDiscoverWeights,
   formatFenYuan,
@@ -2030,7 +2031,8 @@ export function computeSizeRecommendation(
   const category = product.category || 'coat';
   const chart = customChart === undefined ? getDefaultSizeChartForProduct(product) : customChart;
   const reference: ReferenceGarment | undefined =
-    fitProfile.referenceGarments.find((r) => r.category === category);
+    fitProfile.referenceGarments.map(reviewedReference).filter((r) => r.category === category)
+      .sort((a,b) => Object.values(b.measurementsCm).filter(v => v != null).length - Object.values(a.measurementsCm).filter(v => v != null).length || (b.measuredAt ?? '').localeCompare(a.measuredAt ?? ''))[0];
 
   const comparable = reference && chart?.rows.some((row) =>
     (['chest', 'waist', 'shoulder'] as const)
@@ -2081,7 +2083,8 @@ export function computeSizeRecommendation(
       err += Math.abs(row.shoulderCm - reference.measurementsCm.shoulder) * 1.2;
       matched += 1;
     }
-    if (matched === 0) err = Math.abs(chart.rows.indexOf(row) - Math.floor(chart.rows.length / 2));
+    const expected = ['chest', 'waist', 'shoulder'].filter(k => reference?.measurementsCm[k as keyof typeof reference.measurementsCm] != null && (k === 'waist' ? category === 'bottom' : category !== 'bottom')).length;
+    err = matched ? err / matched + (expected - matched) * 10 : Number.POSITIVE_INFINITY;
     if (err < bestErr) {
       bestErr = err;
       bestRow = row;
@@ -2124,9 +2127,9 @@ export function computeSizeRecommendation(
 
   const knownCount = deltas.filter((d) => d.deltaCm !== null).length;
   const missingFields = deltas.filter((d) => d.deltaCm === null).map((d) => d.labelZh);
-  const primaryDelta = deltas[0]?.deltaCm ?? 0;
+  const primaryDelta = deltas[0]?.deltaCm;
   const expectedFitFeel =
-    primaryDelta >= 3
+    primaryDelta == null ? '围度数据不足，松紧未知' : primaryDelta >= 3
       ? '明显宽松（可叠穿厚针织）'
       : primaryDelta >= 1
         ? '正常偏宽松'
@@ -2134,7 +2137,20 @@ export function computeSizeRecommendation(
           ? '偏修身贴合'
           : '标准合身';
 
-  const confidence = knownCount >= 3 ? 'high' : knownCount >= 2 ? 'medium' : 'low';
+  // A nearest size can still be far from the reference. Treat these as review
+  // triggers, not universal fit limits or proof that a garment cannot be worn.
+  const reviewLimits: Record<string, number> = { chest: 16, waist: 12, shoulder: 6, length: 12, sleeve: 10, hip: 16, inseam: 10 };
+  const conflicts = deltas.filter(d => d.deltaCm != null && Math.abs(d.deltaCm) > reviewLimits[d.key]);
+  if (!Number.isFinite(bestErr) || conflicts.length) return {
+    productId: product.id, productTitle: product.title, recommendedSize: null, adjacentSizes: [],
+    sizeMatrix: chart.rows, referenceGarmentName: reference?.name ?? null,
+    referenceGarmentSize: reference?.labelSize, deltas, expectedFitFeel: '尺寸差异较大，请先核对',
+    confidence: 'insufficient_data', confidenceLabel: '待核对',
+    missingFields: conflicts.map(d => d.labelZh + '量法或数值'),
+    caveat: '最接近的尺码仍有较大尺寸差异。请核对参考衣的平铺/整圈量法、购买尺码和商家原图；差异提醒不等于衣服一定不适合。',
+    sourceChartUrl: chart.sourceImageUrl ?? product.url,
+  };
+  const confidence = knownCount >= 3 && reference?.measurementReview?.sourceKind === 'measured' && chart.source !== 'ocr_image' ? 'high' : knownCount >= 2 ? 'medium' : 'low';
   const confidenceLabel = confidence === 'high' ? '较高' : confidence === 'medium' ? '中等' : '较低';
 
   const idx = chart.rows.findIndex((r) => r.sizeLabel === bestRow.sizeLabel);
@@ -2156,7 +2172,7 @@ export function computeSizeRecommendation(
     confidence,
     confidenceLabel,
     missingFields,
-    caveat: '基于同品类最合身参考衣成衣尺寸对比，不使用人体围度直接相减；不同面料弹性仍有 ±1cm 误差。',
+    caveat: '基于同品类参考衣成衣尺寸比较；结果仅表示尺寸接近程度，面料弹性、量法和商家测量误差仍需核对。',
     sourceChartUrl: chart?.sourceImageUrl ?? product.url,
   };
 }

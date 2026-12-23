@@ -1,3 +1,4 @@
+import { recognizeTableCells } from './rapid-table.mjs';
 import { mkdir } from 'node:fs/promises';
 import { createWorker } from 'tesseract.js';
 import sharp from 'sharp';
@@ -24,9 +25,9 @@ export function parseChartText(text) {
 }
 export function parseRowChart(header, text) {
  const names = header.replace(/\s+/g, '');
- const map = { '肩宽':'shoulderCm', '胸围':'chestCm', '衣长':'lengthCm', '袖长':'sleeveCm', '腰围':'waistCm', '臀围':'hipCm' };
- const columns = [...names.matchAll(/肩宽|胸围|衣长|袖长|腰围|臀围/g)].map(m => map[m[0]]);
- if(columns.length < 2 || new Set(columns).size !== columns.length) return null;
+ const map = { '肩宽':'shoulderCm', '胸围':'chestCm', '衣长':'lengthCm', '前中长':'lengthCm', '下摆宽':null, '袖长':'sleeveCm', '腰围':'waistCm', '臀围':'hipCm' };
+ const columns = [...names.matchAll(/肩宽|胸围|衣长|前中长|袖长|腰围|臀围|下摆宽/g)].map(m => map[m[0]]);
+ if(columns.length < 2 || new Set(columns.filter(Boolean)).size !== columns.filter(Boolean).length) return null;
  const rows=[];
  for(const line of text.split('\n')) {
   const match=line.trim().match(/^(XS|S|M|L|XL|[2-6]XL)\s+(.+)$/); if(!match)continue;
@@ -34,8 +35,11 @@ export function parseRowChart(header, text) {
   const numbers=tail.match(/\d+(?:\.\d+)?/g)?.map(Number);
   if(!numbers || numbers.length!==columns.length)continue;
   const row={sizeLabel:match[1]};
-  numbers.forEach((v,i)=>{ const field=columns[i]; const max=field==='shoulderCm'?90:field==='sleeveCm'?110:250; if(v>10&&v<=max)row[field]=v; });
+  numbers.forEach((v,i)=>{ const field=columns[i]; if(!field)return; const max=field==='shoulderCm'?90:field==='sleeveCm'?110:250; if(v>10&&v<=max)row[field]=v; });
   if(Object.keys(row).length>=3) rows.push(row);
+ }
+ for (const key of columns.filter(Boolean)) {
+   let previous; for (const row of rows) { const value=row[key]; if(value==null)continue; if(previous!=null && (value < previous - 1 || value - previous > 20)) { delete row[key]; continue; } previous=value; }
  }
  return rows.length>=2 && new Set(rows.map(r=>r.sizeLabel)).size===rows.length ? rows : null;
 }
@@ -63,14 +67,24 @@ async function readImage(url){
  for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>8*1024*1024){await reader.cancel();throw new Error('large');}chunks.push(Buffer.from(value));}
  return Buffer.concat(chunks);
 }
+export function parseReferenceLink(value) {
+ if(typeof value !== 'string' || value.length > 2000) fail(400,'invalid_reference_url','请粘贴淘宝或天猫商品完整链接');
+ let url;try { url=new URL(value.trim().replace(/[，。]+$/, '')); } catch { fail(400,'invalid_reference_url','链接格式无效，请复制商品详情页完整链接'); }
+ if(url.protocol!=='https:' || !['item.taobao.com','detail.tmall.com','detail.tmall.hk'].includes(url.hostname) || url.username || url.password || url.port)
+   fail(400,'invalid_reference_url','请使用淘宝或天猫商品详情页链接');
+ const id=url.searchParams.get('id');if(!/^\d{5,20}$/.test(id??''))fail(400,'invalid_reference_url','链接缺少商品编号，请复制完整详情页链接');
+ const source=new URL(url.origin+'/item.htm');source.searchParams.set('id',id);
+ const sku=url.searchParams.get('skuId');if(/^\d{1,24}$/.test(sku??''))source.searchParams.set('skuId',sku);
+ return {id,sourceUrl:source.href};
+}
 export function registerAutoSizeChart({route,pool,config}){
- route('POST','/products/:id/auto-size-chart',async(req)=>{
+ const getChart=async(req, importing=false)=>{
   const id=req.params.id.replace(/^taobao:/,'');if(!/^\d{5,20}$/.test(id))fail(400,'invalid_product','商品编号无效');
   const owner=req.user.id;
   const permitted=await one(pool,"SELECT 1 FROM tool_calls WHERE owner_id=$1 AND name='search_products' AND result->'data' @> $2::jsonb LIMIT 1",[owner,JSON.stringify([{id}])]);
   const snapshot=permitted?true:await one(pool,"SELECT 1 FROM product_snapshots WHERE owner_id=$1 AND external_id=$2 LIMIT 1",[owner,id]);
-  if(!snapshot)fail(404,'product_missing','请先搜索或选择该商品');
-  const key=digest(['auto-size-ocr-v1',owner,id]);
+  if(!snapshot && !importing)fail(404,'product_missing','请先搜索或选择该商品');
+  const key=digest(['auto-size-ocr-v2',owner,id]);
   const cached=await one(pool,'SELECT data FROM inspiration_cache WHERE cache_key=$1 AND expires_at>now()',[key]);
   if(cached?.data)return {...cached.data,cached:true};
   if(pending.has(key))return pending.get(key);
@@ -78,7 +92,7 @@ export function registerAutoSizeChart({route,pool,config}){
   const work=(async()=>{
    if(!config.justOneApiService)fail(503,'source_unconfigured','商品来源尚未配置');
    const payload=await config.justOneApiService.getTaobaoItemDescription({itemId:id},{ownerId:owner,scope:owner});
-   const urls=[...new Set((payload.data?.detail_imgs??[]).map(safeProductImageUrl).filter(Boolean))].slice(0,40);
+   const urls=[...new Set((payload.data?.detail_imgs??[]).map(safeProductImageUrl).filter(Boolean))].slice(0,80);
    if(!urls.length)fail(422,'size_chart_not_found','商品接口未提供详情图片');
    await mkdir('.local/ocr',{recursive:true});
    const worker=await createWorker(['eng','chi_sim'],1,{cachePath:'.local/ocr'});
@@ -88,13 +102,19 @@ export function registerAutoSizeChart({route,pool,config}){
      try{
       const url=new URL(source);if(/^g\.search\d*\.alicdn\.com$/.test(url.hostname))url.hostname='img.alicdn.com';
       const bytes=await readImage(url);const meta=await sharp(bytes,{limitInputPixels:30000000}).metadata();
-      if(meta.height/meta.width<0.35)continue;
+      if(meta.height/meta.width<0.2)continue;
       const image=await sharp(bytes).resize({width:1500,height:3000,fit:'inside',withoutEnlargement:true}).png().toBuffer();
       await worker.setParameters({tessedit_pageseg_mode:'3'});
       const {data}=await worker.recognize(image);let rows=/(?:cm|厘米)/i.test(data.text)?parseChartText(data.text):null;
       if(!rows && /(?:cm|厘米)/i.test(data.text)) {
         const table=await readDarkHeader(image,worker);
         if(table?.rows){rows=table.rows;data.text=table.text;}
+      }
+      if(!rows && /(?:cm|厘米|尺码|SIZE|^(?:XS|S|M|L|XL|[2-6]XL)\s+\d)/im.test(data.text)) {
+        await worker.setParameters({tessedit_pageseg_mode:'6'});
+        const enlarged=await sharp(bytes).resize({width:1800,height:5000,fit:'inside'}).png().toBuffer();
+        const body=await worker.recognize(enlarged);
+        try { const table=await recognizeTableCells(bytes,body.data.text); if(table?.rows && /(?:cm|厘米)/i.test(data.text+' '+table.text)) { rows=table.rows;data.text=table.text+'\n'+body.data.text; } } catch (error) { console.warn('Supplementary size OCR unavailable:',error.code??'ocr_error'); }
       }
       if(!rows)continue;
       const result={chart:{productId:req.params.id,chartRev:1,unit:'cm',measurementMethod:'mixed',source:'ocr_image',sourceImageUrl:source,rows,parsedAt:new Date().toISOString()},
@@ -106,5 +126,11 @@ export function registerAutoSizeChart({route,pool,config}){
     fail(422,'size_chart_unreadable','详情图片中未识别到可靠尺码表，请查看商家原图');
    }finally{await worker.terminate();}
   })();pending.set(key,work);try{return await work;}finally{pending.delete(key);}
+ };
+ route('POST','/products/:id/auto-size-chart',req=>getChart(req));
+ route('POST','/fit-profile/import-reference-chart',async req=>{
+   const parsed=parseReferenceLink(req.body?.url);
+   const result=await getChart({...req,params:{id:parsed.id}},true);
+   return {...result,sourceUrl:parsed.sourceUrl,productId:parsed.id};
  });
 }

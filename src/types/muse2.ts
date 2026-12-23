@@ -440,6 +440,7 @@ export interface BodyMeasurements {
 }
 
 export interface ReferenceGarment {
+  measurementReview?: import('../reference-measurements').MeasurementReview;
   id: string;
   garmentId?: string | null;
   name: string;
@@ -462,6 +463,7 @@ export interface ReferenceGarment {
 }
 
 export interface ProductSizeRow {
+  reviewFields?: string[];
   sizeLabel: string; // e.g. 'S' | 'M' | 'L' | 'XL'
   chestCm?: number | null;
   lengthCm?: number | null;

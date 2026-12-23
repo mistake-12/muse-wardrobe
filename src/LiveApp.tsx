@@ -1961,6 +1961,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             products={products}
             initialProduct={sizeModal.product}
             onRecommend={recommendSizeForModal}
+            onImportReference={(url) => muse2Client.importReferenceSizeChart(url)}
             onClose={() => setSizeModal({ open: false })}
             onSaveBody={async (m, p) => {
               const res = await muse2Client.saveBodyMeasurements(fitProfile, m, p);
@@ -1970,7 +1971,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             onAddReference={async (ref) => {
               const res = await muse2Client.addReferenceGarment(fitProfile, ref);
               setFitProfile(res.data);
-              notify(`已新增最合身参考衣：${ref.name}`);
+              notify(`已保存参考衣：${ref.name}`);
             }}
             onSubmitFitFeedback={async (entry) => {
               const res = await muse2Client.submitFitFeedback(fitProfile, entry);
