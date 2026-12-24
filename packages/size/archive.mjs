@@ -1,4 +1,5 @@
-import { fail, normalizeGarmentMeasurement, validateFitProfile } from '../domain/index.mjs';
+import { fail } from '../domain/primitives.mjs';
+import { normalizeGarmentMeasurement, validateFitProfile } from '../domain/muse2.mjs';
 import { coreDimensions, girths } from './parser.mjs';
 
 export function normalizeBodyArchive(body = {}) {
@@ -10,6 +11,7 @@ export function normalizeBodyArchive(body = {}) {
     'hip',
     'shoulder',
     'inseam',
+    'arm_length',
     'foot_length',
     'weight',
     'shoe_size',

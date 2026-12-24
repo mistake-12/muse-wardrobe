@@ -296,6 +296,21 @@ test('body estimates exclude undersized waists and never report a match if all a
   assert.match(none.explanation, /最低放松量/);
 });
 
+test('shoe recommendations reject undersized inner lengths and expose them in the size card', () => {
+  const input = {
+    product: { category: 'shoes', title: '乐福鞋' },
+    fitProfile: { body_measurements: { foot_length_cm: 24.5 } },
+    sizeChart: '尺码 鞋内长(cm)\n39 25.2\n40 26',
+  };
+  const result = recommendSize(input);
+  assert.equal(result.recommended_size, '40');
+  assert.equal(result.confidence, 'low');
+  const card = toSizeCardBlock(result);
+  assert.equal(card.data.size_matrix[0].foot_length_cm, 25.2);
+  assert.equal(card.data.deltas[0].label_zh, '鞋内长');
+  assert.equal(recommendSize({ ...input, sizeChart: '尺码 鞋内长(cm)\n39 25.2' }).recommended_size, null);
+});
+
 test('every row is compared, including S and partially populated rows', () => {
   const chart = parseSizeChart(
     'Size Chest Length Shoulder Sleeve\nS 108 65 46 58\nM 111 66 47 59\nL 114 68 48 60\nXL 116 69 49 61\nXXL 118',

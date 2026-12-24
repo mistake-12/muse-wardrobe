@@ -1,4 +1,4 @@
-import { MEASUREMENT_TYPES, toCentimeters } from '../domain/index.mjs';
+import { MEASUREMENT_TYPES, toCentimeters } from '../domain/muse2.mjs';
 
 export const fallbackPrompt =
   '该商品未提供完整尺码表，请上传商家尺码表截图或粘贴尺寸参数，以便与你最合身的参考衣物做厘米级对比。';

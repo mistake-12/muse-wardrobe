@@ -436,6 +436,8 @@ export interface BodyMeasurements {
   hipCm?: number | null;
   inseamCm?: number | null;
   armLengthCm?: number | null;
+  footLengthCm?: number | null;
+  shoeSizeEu?: number | null;
   updatedAt?: string;
 }
 
@@ -472,6 +474,7 @@ export interface ProductSizeRow {
   waistCm?: number | null;
   hipCm?: number | null;
   inseamCm?: number | null;
+  footLengthCm?: number | null; // Merchant shoe inner length
 }
 
 export interface ProductSizeChart {
@@ -487,7 +490,7 @@ export interface ProductSizeChart {
 }
 
 export interface SizeDimensionDelta {
-  key: 'chest' | 'length' | 'shoulder' | 'sleeve' | 'waist' | 'hip' | 'inseam';
+  key: 'chest' | 'length' | 'shoulder' | 'sleeve' | 'waist' | 'hip' | 'inseam' | 'foot_length';
   labelZh: string;
   referenceCm: number | null;
   candidateCm: number | null;

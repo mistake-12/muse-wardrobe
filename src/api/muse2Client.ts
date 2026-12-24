@@ -1,3 +1,4 @@
+import { bodyMeasurementsPayload } from '../size-measurements.ts';
 import type { Api, Capabilities } from './client.ts';
 import { buildXhsSearchUrl } from '../generative/utils.ts';
 import type {
@@ -852,7 +853,7 @@ export function createMuse2Client(options: {
       );
     },
 
-    saveBodyMeasurements(current, measurements, fitPreference) {
+    async saveBodyMeasurements(current, measurements, fitPreference) {
       const next: FitProfile = {
         ...current,
         revision: current.revision + 1,
@@ -860,27 +861,17 @@ export function createMuse2Client(options: {
         fitPreference,
         updatedAt: new Date().toISOString(),
       };
-      return tryLive(
-        async () => {
-          const raw = await api!.put<unknown>('/fit-profile', {
-            expected_revision: current.revision,
-            body_measurements: {
-              height_cm: measurements.heightCm ?? null,
-              weight_kg: measurements.weightKg ?? null,
-              shoulder_cm: measurements.shoulderCm ?? null,
-              chest_cm: measurements.chestCm ?? null,
-              waist_cm: measurements.waistCm ?? null,
-              hip_cm: measurements.hipCm ?? null,
-              inseam_cm: measurements.inseamCm ?? null,
-              arm_length_cm: measurements.armLengthCm ?? null,
-            },
-            fit_preference: fitPreference,
-          });
-          const res = normalizeSnakeToCamel<FitProfile>(raw);
-          return res?.bodyMeasurements ? res : next;
-        },
-        () => next,
-      );
+      if (!isLive || !api) return { data: next, provenance: 'demo_sample' };
+      const raw = await api.put<unknown>('/fit-profile', {
+        expected_revision: current.revision,
+        body_measurements: bodyMeasurementsPayload(measurements),
+        fit_preference: fitPreference,
+      });
+      const saved = normalizeSnakeToCamel<FitProfile>(raw);
+      if (!saved?.bodyMeasurements || !Number.isInteger(saved.revision) || saved.revision <= current.revision) {
+        throw new Error('暂时无法确认身体档案已保存，请刷新档案后核对。');
+      }
+      return { data: saved, provenance: 'live' };
     },
 
     async addReferenceGarment(current, refGarment) {
@@ -944,21 +935,22 @@ export function createMuse2Client(options: {
       );
     },
 
-    submitFitFeedback(fitProfile, entry) {
-      const updated = applyFitFeedbackToProfile(fitProfile, entry);
-      return tryLive(
-        async () => {
-          await api!.post('/fit-feedback', {
-            garment_or_product_id: entry.garmentOrProductId,
-            item_name: entry.itemName,
-            size_label: entry.sizeLabel,
-            tags: entry.tags,
-            ...(entry.notes ? { notes: entry.notes } : {}),
-          });
-          return updated;
-        },
-        () => updated,
-      );
+    async submitFitFeedback(fitProfile, entry) {
+      if (!isLive || !api) {
+        return { data: applyFitFeedbackToProfile(fitProfile, entry), provenance: 'demo_sample' };
+      }
+      const raw = await api.post<unknown>('/fit-feedback', {
+        garment_or_product_id: entry.garmentOrProductId,
+        item_name: entry.itemName,
+        size_label: entry.sizeLabel,
+        tags: entry.tags,
+        ...(entry.notes ? { notes: entry.notes } : {}),
+      });
+      const saved = normalizeSnakeToCamel<FitProfile>(raw);
+      if (!Array.isArray(saved?.fitFeedback) || !Number.isInteger(saved.revision)) {
+        throw new Error('暂时无法确认合身反馈已保存，请刷新档案后核对。');
+      }
+      return { data: saved, provenance: 'live' };
     },
 
     getSchedules() {

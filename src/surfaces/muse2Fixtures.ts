@@ -1,4 +1,6 @@
 import { reviewedReference } from '../reference-measurements.ts';
+import { bodyMeasurementsPayload } from '../size-measurements.ts';
+import { recommendSize } from '../../packages/size/recommender.mjs';
 import {
   computeDiscoverWeights,
   formatFenYuan,
@@ -2028,8 +2030,8 @@ export function computeSizeRecommendation(
   product: MuseProduct,
   customChart?: ProductSizeChart | null,
 ): SizeRecommendation {
-  const category = product.category || 'coat';
   const chart = customChart === undefined ? getDefaultSizeChartForProduct(product) : customChart;
+  const category = product.category ?? (chart?.rows.some((row) => row.footLengthCm != null) ? 'shoes' : 'coat');
   const reference: ReferenceGarment | undefined =
     fitProfile.referenceGarments.map(reviewedReference).filter((r) => r.category === category)
       .sort((a,b) => Object.values(b.measurementsCm).filter(v => v != null).length - Object.values(a.measurementsCm).filter(v => v != null).length || (b.measuredAt ?? '').localeCompare(a.measuredAt ?? ''))[0];
@@ -2037,6 +2039,76 @@ export function computeSizeRecommendation(
   const comparable = reference && chart?.rows.some((row) =>
     (['chest', 'waist', 'shoulder'] as const)
       .some((key) => reference.measurementsCm[key] != null && row[`${key}Cm` as keyof typeof row] != null));
+  if (chart?.rows.length && (category === 'shoes' || !reference) && category !== 'bag') {
+    const fields = {
+      chest: 'chestCm', waist: 'waistCm', hip: 'hipCm', length: 'lengthCm',
+      shoulder: 'shoulderCm', sleeve: 'sleeveCm', inseam: 'inseamCm', foot_length: 'footLengthCm',
+    } as const;
+    const labels = {
+      chest: '胸围', waist: '腰围', hip: '臀围', length: category === 'bottom' ? '裤长' : '衣长',
+      shoulder: '肩宽', sleeve: '袖长', inseam: '裤内长', foot_length: '鞋内长',
+    };
+    const shoeRows = category === 'shoes';
+    const result = recommendSize({
+      category,
+      fitProfile: {
+        body_measurements: bodyMeasurementsPayload(fitProfile.bodyMeasurements),
+        fit_preference: fitProfile.fitPreference,
+        revision: fitProfile.revision,
+      },
+      sizeChart: {
+        rows: chart.rows.map((row) => {
+          const measurements: Record<string, number> = {};
+          for (const [dimension, key] of Object.entries(fields)) {
+            const value = row[key];
+            if (value == null || !Number.isFinite(value) || value <= 0 || row.reviewFields?.includes(key)) continue;
+            if (shoeRows !== (dimension === 'foot_length')) continue;
+            if (chart.measurementMethod === 'mixed' && ['chest', 'waist', 'hip', 'shoulder'].includes(dimension)) continue;
+            measurements[dimension] = value;
+          }
+          return { size: row.sizeLabel, measurements };
+        }),
+        measurement_type_by_key: chart.measurementMethod === 'garment_half_width'
+          ? { chest: 'garment_half_width', waist: 'garment_half_width', hip: 'garment_half_width' }
+          : undefined,
+      },
+    });
+    const recommendedSize = result.recommended_size;
+    const idx = chart.rows.findIndex((row) => row.sizeLabel === recommendedSize);
+    const deltas = result.comparisons.find((row) => row.size === recommendedSize)?.deltas ?? [];
+    const hasShoeMeasurements = chart.rows.some((row) => row.footLengthCm != null && !row.reviewFields?.includes('footLengthCm'));
+    const caveat = shoeRows
+      ? !hasShoeMeasurements ? '请补充商家标注的鞋内长。'
+        : !fitProfile.bodyMeasurements.footLengthCm ? '请在身体档案填写较长一只脚的脚长。'
+        : result.explanation
+      : result.comparisons.length ? result.explanation : '请核对商家尺码表的尺寸与量法，再用于身体档案比对。';
+    return {
+      productId: product.id,
+      productTitle: product.title,
+      skuLabel: product.skuSummary?.colorLabel || null,
+      recommendedSize,
+      adjacentSizes: idx < 0 ? [] : [chart.rows[idx - 1]?.sizeLabel, chart.rows[idx + 1]?.sizeLabel]
+        .filter((size): size is string => Boolean(size)),
+      sizeMatrix: chart.rows,
+      referenceGarmentName: null,
+      deltas: deltas.filter((delta) => delta.delta_cm != null).map((delta) => ({
+        key: delta.key,
+        labelZh: labels[delta.key],
+        referenceCm: delta.reference_cm,
+        candidateCm: delta.candidate_cm,
+        deltaCm: delta.delta_cm,
+        deltaText: delta.label,
+      })),
+      confidence: result.confidence,
+      confidenceLabel: recommendedSize ? result.confidence === 'medium' ? '中等' : '较低' : '数据不足',
+      expectedFitFeel: result.expected_fit_feel ?? (recommendedSize ? '已按身体尺寸估算' : '待核对尺寸'),
+      missingFields: shoeRows
+        ? [!hasShoeMeasurements ? '鞋内长' : '', !fitProfile.bodyMeasurements.footLengthCm ? '脚长' : ''].filter(Boolean)
+        : deltas.filter((delta) => delta.delta_cm == null).map((delta) => labels[delta.key]),
+      caveat,
+      sourceChartUrl: chart.sourceImageUrl ?? product.url,
+    };
+  }
   if (!chart || !chart.rows.length || !comparable) {
     return {
       productId: product.id,
@@ -2052,7 +2124,9 @@ export function computeSizeRecommendation(
       confidence: 'insufficient_data',
       confidenceLabel: '数据不足',
       missingFields: [chart?.rows.length ? '同品类参考衣的可比较尺寸' : '商家平铺/成衣尺码表'],
-      caveat: chart?.rows.length ? '已提供商品尺码表；请补充同品类合身参考衣的尺寸后再比较。' : '当前商品未附带标准成衣尺寸表；请补充尺码表。',
+      caveat: category === 'shoes' ? '请补充商家鞋码与鞋内长进行比对。'
+        : chart?.rows.length ? '已提供商品尺码表，请核对同品类参考衣的尺寸与量法。'
+        : '当前商品缺少成衣尺寸表，请补充商家尺码数据。',
       sourceChartUrl: chart?.sourceImageUrl ?? product.url,
     };
   }

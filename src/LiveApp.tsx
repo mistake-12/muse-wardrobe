@@ -1370,9 +1370,13 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             notify(res.data.runSummary);
           }}
           onSubmitFitFeedback={async (entry) => {
-            const res = await muse2Client.submitFitFeedback(fitProfile, entry);
-            setFitProfile(res.data);
-            notify('合身反馈已回写尺码档案');
+            try {
+              const res = await muse2Client.submitFitFeedback(fitProfile, entry);
+              setFitProfile(res.data);
+              notify('合身反馈已回写尺码档案');
+            } catch (error) {
+              notify(error instanceof Error ? error.message : '保存合身反馈失败，请稍后再试。');
+            }
           }}
           onNotify={notify}
         />

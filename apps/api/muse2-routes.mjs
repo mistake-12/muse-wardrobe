@@ -54,6 +54,7 @@ import {
   normalizeBodyArchive,
   normalizeReferenceGarment,
   recommendSize,
+  sizeRecommendationDetails,
   toSizeCardBlock,
   applyFitFeedback,
 } from '../../packages/size/index.mjs';
@@ -1050,47 +1051,19 @@ function registerProfiles(register, config) {
         referenceGarmentId: b.reference_garment_id,
         sizeChart,
       });
-      const best = r.comparisons.find((c) => c.size === r.recommended_size);
-      const dimensions = [
-        'chest',
-        'length',
-        'shoulder',
-        'sleeve',
-        'waist',
-        'hip',
-        'inseam',
-      ];
       const result = {
         kind: 'size_recommendation',
         product_id: product.id,
         product_title: product.title,
         sku_label: b.sku_id ?? null,
         recommended_size: r.recommended_size,
-        size_matrix: r.comparisons.map((c) => ({
-          size_label: c.size,
-          ...Object.fromEntries(
-            c.deltas
-              .filter((d) => dimensions.includes(d.key))
-              .map((d) => [d.key + '_cm', d.candidate_cm]),
-          ),
-        })),
-        reference_garment_name: r.reference_garment?.name ?? null,
-        adjacent_sizes: r.comparisons
-          .slice(Math.max(0, r.comparisons.findIndex((c) => c.size === r.recommended_size) - 1),
-            r.comparisons.findIndex((c) => c.size === r.recommended_size) + 2)
-          .filter((c) => r.recommended_size && c.size !== r.recommended_size)
-          .map((c) => c.size),
-        deltas: (best?.deltas ?? []).map(({ label, ...d }) => ({
-          ...d,
-          label_zh: ({ chest: '胸围', waist: '腰围', hip: '臀围', shoulder: '肩宽', sleeve: '袖长', length: '衣长', inseam: '内长', foot_length: '脚长' })[d.key] ?? d.key,
-          delta_text: label,
-        })),
+        ...sizeRecommendationDetails(r),
         expected_fit_feel: r.expected_fit_feel ?? r.explanation,
         confidence: r.confidence,
         missing_fields: r.missing_chart_fallback
           ? ['size_chart']
           : r.missing_dimensions,
-        caveat: r.disclaimer,
+        caveat: r.explanation ? r.explanation + ' ' + r.disclaimer : r.disclaimer,
       };
       // SizeRecommendation is closed. Offer the card as a separate representation.
       const cardType = 'application/vnd.muse.size-card+json';

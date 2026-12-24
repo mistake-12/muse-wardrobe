@@ -90,7 +90,7 @@ test('Size Consultant compares garment-to-garment cm deltas, handles missing cha
 
   const coatRec = computeSizeRecommendation(fitProfile, leather);
   assert.equal(coatRec.recommendedSize, 'L');
-  assert.equal(coatRec.confidence, 'high');
+  assert.equal(coatRec.confidence, 'medium');
   assert.equal(coatRec.deltas.find((d) => d.key === 'chest')?.deltaText, '+2cm');
   assert.equal(coatRec.deltas.find((d) => d.key === 'length')?.deltaText, '+1cm');
   assert.equal(coatRec.deltas.find((d) => d.key === 'shoulder')?.deltaText, '相同');
@@ -109,6 +109,41 @@ test('Size Consultant compares garment-to-garment cm deltas, handles missing cha
   assert.equal(updatedFit.fitPreference, 'relaxed');
   assert.equal(updatedFit.revision, fitProfile.revision + 1);
   assert.equal(updatedFit.fitFeedback[0].tags[0], 'too_tight');
+});
+
+test('Shoe charts compare merchant inner length against foot length and preserve size labels', () => {
+  const product = createInitialProducts().find((p) => p.category === 'shoes');
+  const fit = createInitialFitProfile();
+  const chart = {
+    rows: [
+      { sizeLabel: 'EU 39', footLengthCm: 25.2 },
+      { sizeLabel: 'EU 40', footLengthCm: 26 },
+    ],
+    measurementMethod: 'garment_circumference',
+    source: 'user_upload',
+  };
+  const bodyMeasurements = { ...fit.bodyMeasurements, shoeSizeEu: 39 };
+  assert.equal(computeSizeRecommendation({ ...fit, bodyMeasurements }, product, chart).recommendedSize, null);
+
+  bodyMeasurements.footLengthCm = 24.5;
+  const recommendation = computeSizeRecommendation({ ...fit, bodyMeasurements }, product, chart);
+  assert.equal(recommendation.recommendedSize, 'EU 40');
+  assert.equal(recommendation.confidence, 'low');
+  assert.equal(recommendation.deltas[0].referenceCm, 25.5);
+  assert.equal(recommendation.deltas[0].candidateCm, 26);
+
+  const failed = computeSizeRecommendation({ ...fit, bodyMeasurements }, product, { ...chart, rows: chart.rows.slice(0, 1) });
+  assert.equal(failed.recommendedSize, null);
+  assert.match(failed.caveat, /更大尺码/);
+});
+
+test('Body archive keeps live write failures visible to the editor', async () => {
+  const fit = createInitialFitProfile();
+  const client = createMuse2Client({
+    api: { put: async () => { throw new Error('档案版本已更新'); } },
+    capabilities: { mode: 'live' },
+  });
+  await assert.rejects(client.saveBodyMeasurements(fit, fit.bodyMeasurements, fit.fitPreference), /档案版本已更新/);
 });
 
 test('Style Quiz updates Style DNA and adds explicit preference without overwriting prior explicit facts', () => {
@@ -362,7 +397,7 @@ test('Muse2Client normalizes OpenAPI snake_case live responses and sends initial
   assert.equal(fp.provenance, 'live');
   assert.equal(fp.data.bodyMeasurements.heightCm, 170);
 
-  const size = await client.recommendSize(fp.data, createInitialProducts()[0]);
+  const size = await client.recommendSize(fp.data, createInitialProducts().find((product) => product.id === 'prod-brown-leather'));
   assert.equal(size.provenance, 'live');
   assert.equal(size.data.recommendedSize, 'L');
   assert.equal(size.data.confidenceLabel, '较高');
@@ -465,10 +500,17 @@ test('Muse2Client live request bodies and query params pass strict OpenAPI Ajv20
       if (path.startsWith('/discover?')) {
         return { data: createInitialDiscoverFeed() };
       }
+      if (path === '/fit-profile') {
+        const reference = calls.findLast((call) => call.path === '/fit-profile/reference-garments');
+        return { reference_garments: reference ? [reference.body] : [] };
+      }
       return {};
     },
     post: async (path, body) => {
       calls.push({ method: 'post', path, body });
+      if (path === '/fit-feedback') {
+        return { revision: 5, fit_feedback: [body] };
+      }
       if (path === '/realtime-tryon-sessions') {
         return {
           session_id: 'sess-ajv-1',
@@ -493,6 +535,9 @@ test('Muse2Client live request bodies and query params pass strict OpenAPI Ajv20
     },
     put: async (path, body) => {
       calls.push({ method: 'put', path, body });
+      if (path === '/fit-profile') {
+        return { ...body, revision: body.expected_revision + 1, reference_garments: [], fit_feedback: [] };
+      }
       return body;
     },
     del: async (path) => {
@@ -559,8 +604,13 @@ test('Muse2Client live request bodies and query params pass strict OpenAPI Ajv20
 
   // 9. Fit profile PUT
   const fit = createInitialFitProfile();
-  await client.saveBodyMeasurements(fit, fit.bodyMeasurements, 'relaxed');
+  const measurements = { ...fit.bodyMeasurements, footLengthCm: 24.5, shoeSizeEu: 39 };
+  const saved = await client.saveBodyMeasurements(fit, measurements, 'relaxed');
   validateBody('put', '/fit-profile', calls.at(-1).body);
+  assert.deepEqual(
+    [saved.data.bodyMeasurements.footLengthCm, saved.data.bodyMeasurements.shoeSizeEu],
+    [24.5, 39],
+  );
 
   // 10. Reference garment POST
   await client.addReferenceGarment(fit, {
@@ -570,10 +620,10 @@ test('Muse2Client live request bodies and query params pass strict OpenAPI Ajv20
     measurementsCm: { chest: 112, length: 70, shoulder: 44 },
     wearImpression: '肩线挺括',
   });
-  validateBody('post', '/fit-profile/reference-garments', calls.at(-1).body);
+  validateBody('post', '/fit-profile/reference-garments', calls.findLast((call) => call.method === 'post').body);
 
   // 11. Size recommendations POST
-  await client.recommendSize(fit, createInitialProducts()[0]);
+  await client.recommendSize(fit, createInitialProducts().find((product) => product.id === 'prod-brown-leather'));
   validateBody('post', '/size-recommendations', calls.at(-1).body);
 
   // 11b. Fit feedback POST

@@ -1,4 +1,4 @@
-import { AppError, fail, iso, uuid } from './index.mjs';
+import { AppError, fail, iso, uuid } from './primitives.mjs';
 
 export const DRAFT_SCENES = ['daily', 'weekend', 'meeting'];
 export const EXTENDED_SCENES = [

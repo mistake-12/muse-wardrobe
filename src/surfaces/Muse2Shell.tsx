@@ -881,10 +881,10 @@ export function Muse2DemoShell({
             products={products}
             initialProduct={sizeModal.product}
             onClose={() => setSizeModal({ open: false })}
-            onSaveBody={(m, p) => void handleSaveBody(m, p)}
-            onAddReference={(ref) => void handleAddReference(ref)}
+            onSaveBody={handleSaveBody}
+            onAddReference={handleAddReference}
             onRecommend={handleRecommendSize}
-            onSubmitFitFeedback={(entry) => void handleSubmitFitFeedback(entry)}
+            onSubmitFitFeedback={handleSubmitFitFeedback}
             onOpenFittingRoom={(product) => {
               setSizeModal({ open: false });
               openFittingRoom({ mode: 'realtime', product });

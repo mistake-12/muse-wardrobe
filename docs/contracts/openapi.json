@@ -12648,6 +12648,20 @@
             ],
             "minimum": 35,
             "maximum": 100
+          },
+          "foot_length_cm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "exclusiveMinimum": 0
+          },
+          "shoe_size_eu": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "exclusiveMinimum": 0
           }
         },
         "additionalProperties": false
@@ -12880,6 +12894,12 @@
                   ]
                 },
                 "inseam_cm": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "foot_length_cm": {
                   "type": [
                     "number",
                     "null"

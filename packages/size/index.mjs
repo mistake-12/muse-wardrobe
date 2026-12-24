@@ -5,4 +5,4 @@ export {
   selectBestReferenceGarment,
   applyFitFeedback,
 } from './archive.mjs';
-export { compareSizesAgainstReference, recommendSize, toSizeCardBlock } from './recommender.mjs';
+export { compareSizesAgainstReference, recommendSize, sizeRecommendationDetails, toSizeCardBlock } from './recommender.mjs';

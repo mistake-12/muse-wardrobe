@@ -1,10 +1,10 @@
+import { fail } from '../domain/primitives.mjs';
 import {
   compareGarmentToSizeRow,
-  fail,
   toCentimeters,
   validateFitProfile,
   validateGenerativeBlock,
-} from '../domain/index.mjs';
+} from '../domain/muse2.mjs';
 import {
   calibrationFromHistory,
   normalizeBodyArchive,
@@ -179,6 +179,7 @@ export function recommendSize({
   const chart = chartOf(sizeChart ?? product.size_chart, category);
   const result = {
     product_id: product.id ?? product.product_id ?? product.external_id ?? null,
+    product_title: product.title ?? '',
     category: category ?? null,
     fit_preference: preference,
     profile_revision: profile.revision,
@@ -222,8 +223,9 @@ export function recommendSize({
   } else {
     result.basis = 'body_plus_ease';
     result.ease_allowance_cm = baseline.ease_cm;
-    result.explanation =
-      '缺少同类参考衣物，已根据人体测量值加上品类放松量估算成衣目标尺寸，再与商家尺码表比较。';
+    result.explanation = baseline.category === 'shoes'
+      ? '按较长一只脚的脚长加上 1 cm 留量估算，鞋宽与鞋型会影响实际合脚度。'
+      : '缺少同类参考衣物，已根据人体测量值加上品类放松量估算成衣目标尺寸，再与商家尺码表比较。';
   }
   const target = normalizeReferenceGarment({
     ...baseline,
@@ -242,18 +244,22 @@ export function recommendSize({
     fitPreference: preference,
     calibration,
   });
-  // Body baselines already include minimum ease. Never recommend a smaller girth.
+  // Body baselines already include the minimum girth or shoe-length allowance.
   const candidates = result.comparisons.filter((row) => row.score != null);
   const eligible = ref
     ? candidates
     : candidates.filter(
         (row) =>
-          !row.deltas.some((d) => girths.includes(d.key) && d.delta_cm != null && d.delta_cm < 0),
+          !row.deltas.some(
+            (d) => (girths.includes(d.key) || d.key === 'foot_length') && d.delta_cm < 0,
+          ),
       );
   if (candidates.length && !eligible.length) {
     return {
       ...result,
-      explanation: '根据人体测量值估算，所有可比尺码均低于该品类的最低放松量，建议确认更大尺码。',
+      explanation: baseline.category === 'shoes'
+        ? '商家尺码表中的鞋内长都小于按脚长估算的目标，请查看更大尺码。'
+        : '根据人体测量值估算，所有可比尺码均低于该品类的最低放松量，建议确认更大尺码。',
     };
   }
   // Prefer complete evidence. Within equal coverage lower mean error wins, then merchant order.
@@ -263,11 +269,15 @@ export function recommendSize({
   if (!best) {
     return {
       ...result,
-      explanation: '缺少可比较的成衣尺寸，请补充同类参考衣物实测值、身体尺寸或商家成衣尺码表。',
+      explanation: baseline.category === 'shoes'
+        ? '请核对身体档案中的脚长与商家提供的鞋内长。'
+        : '缺少可比较的成衣尺寸，请补充同类参考衣物实测值、身体尺寸或商家成衣尺码表。',
     };
   }
   result.recommended_size = best.size;
-  result.expected_fit_feel = best.expected_fit_feel;
+  result.expected_fit_feel = !ref && baseline.category === 'shoes'
+    ? '鞋内长达到估算留量'
+    : best.expected_fit_feel;
   result.confidence = ref
     ? best.matched_dimensions >= 3
       ? 'high'
@@ -276,6 +286,31 @@ export function recommendSize({
       ? 'medium'
       : 'low';
   return result;
+}
+
+export function sizeRecommendationDetails(recommendation) {
+  const { comparisons, recommended_size, reference_garment, category } = recommendation;
+  const index = comparisons.findIndex((row) => row.size === recommended_size);
+  const labels = {
+    chest: '胸围', waist: '腰围', hip: '臀围', shoulder: '肩宽', sleeve: '袖长',
+    length: category === 'bottom' ? '裤长' : '衣长', inseam: '裤内长', foot_length: '鞋内长',
+  };
+  return {
+    size_matrix: comparisons.map(({ size, deltas }) => ({
+      size_label: size,
+      ...Object.fromEntries(deltas
+        .filter((delta) => Object.hasOwn(labels, delta.key))
+        .map((delta) => [delta.key + '_cm', delta.candidate_cm])),
+    })),
+    reference_garment_name: reference_garment?.name ?? null,
+    adjacent_sizes: index < 0 ? [] : [comparisons[index - 1], comparisons[index + 1]]
+      .filter(Boolean).map((row) => row.size),
+    deltas: (comparisons[index]?.deltas ?? []).map(({ label, ...delta }) => ({
+      ...delta,
+      label_zh: labels[delta.key] ?? delta.key,
+      delta_text: label,
+    })),
+  };
 }
 
 export function toSizeCardBlock(recommendation) {
@@ -293,6 +328,10 @@ export function toSizeCardBlock(recommendation) {
     evidence_refs: refId ? [{ type: 'garment', id: refId }] : [],
     data: {
       ...recommendation,
+      ...sizeRecommendationDetails(recommendation),
+      missing_fields: recommendation.missing_chart_fallback ? ['尺码表'] : recommendation.missing_dimensions,
+      confidence_label: confidenceLabels[confidence],
+      caveat: recommendation.explanation || recommendation.disclaimer,
       confidence_pill: { level: confidence, label: confidenceLabels[confidence] },
     },
     actions: [

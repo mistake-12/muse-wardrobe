@@ -14,6 +14,7 @@ import {
   type SizeCard as SizeCardType,
 } from '../../types/muse2';
 import { CardChrome } from '../CardChrome';
+import { sizeColumns } from '../../size-measurements.ts';
 import { formatMeasureCm, safeExternalUrl, sanitizePlainText } from '../utils';
 
 export type SizeCardProps = {
@@ -49,6 +50,8 @@ export function SizeCard({
   const safeChartUrl = safeExternalUrl(rec?.sourceChartUrl);
   const rows = Array.isArray(rec?.sizeMatrix) ? rec.sizeMatrix : [];
   const deltas = Array.isArray(rec?.deltas) ? rec.deltas : [];
+  const columns = sizeColumns(undefined, rows);
+  const shoes = columns[0]?.key === 'footLengthCm';
   const missingFields = Array.isArray(rec?.missingFields)
     ? rec.missingFields
     : [];
@@ -115,7 +118,7 @@ export function SizeCard({
             </span>
             {rec.expectedFitFeel && (
               <span className="gen-pill gen-pill--candidate">
-                预计上身：{sanitizePlainText(rec.expectedFitFeel, 24)}
+                {shoes ? '鞋内长评估' : '预计上身'}：{sanitizePlainText(rec.expectedFitFeel, 24)}
               </span>
             )}
           </>
@@ -193,7 +196,7 @@ export function SizeCard({
         rec && (
           <>
             <span>{sanitizePlainText(rec.caveat, 120)}</span>
-            <span>单位：cm（成衣平铺/围度独立换算）</span>
+            <span>单位：cm</span>
           </>
         )
       }
@@ -216,7 +219,8 @@ export function SizeCard({
                     </strong>
                   </>
                 ) : (
-                  '暂未绑定参考衣，建议在个人尺码档案中添加 1 件最合身衣物。'
+                  shoes ? '鞋内长可与身体档案中的脚长比对。'
+                    : '可在个人尺码档案中添加最合身的参考衣。'
                 )}
               </div>
               {rec.adjacentSizes.length > 0 && (
@@ -265,10 +269,7 @@ export function SizeCard({
               <thead>
                 <tr>
                   <th>尺码</th>
-                  <th>胸围</th>
-                  <th>衣长</th>
-                  <th>肩宽</th>
-                  {rows.some((r) => r.sleeveCm != null) && <th>袖长</th>}
+                  {columns.map(({ key, label }) => <th key={key}>{label}</th>)}
                 </tr>
               </thead>
               <tbody>
@@ -297,12 +298,7 @@ export function SizeCard({
                           </span>
                         )}
                       </td>
-                      <td>{formatMeasureCm(row.chestCm)}</td>
-                      <td>{formatMeasureCm(row.lengthCm)}</td>
-                      <td>{formatMeasureCm(row.shoulderCm)}</td>
-                      {rows.some((r) => r.sleeveCm != null) && (
-                        <td>{formatMeasureCm(row.sleeveCm)}</td>
-                      )}
+                      {columns.map(({ key }) => <td key={key}>{formatMeasureCm(row[key])}</td>)}
                     </tr>
                   );
                 })}
@@ -320,8 +316,7 @@ export function SizeCard({
             </div>
           )}
 
-          {/* Post-Purchase Fit Feedback Chips */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {!shoes && rec.recommendedSize && <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <span className="gen-card-kicker">
               购后合身反馈（帮助校准下次推荐）
               {feedbackSent && (
@@ -348,7 +343,7 @@ export function SizeCard({
                 );
               })}
             </div>
-          </div>
+          </div>}
         </>
       )}
     </CardChrome>
