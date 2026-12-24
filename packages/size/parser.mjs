@@ -11,8 +11,8 @@ const headers = {
   shoulder: /肩宽|shoulder/i,
   sleeve: /袖长|sleeve/i,
   foot_length: /鞋内长|footlength|innerlength/i,
-  inseam: /裤长|内长|inseam/i,
-  length: /衣长|裙长|length/i,
+  inseam: /裤长内侧|内长|内侧裤?长|inseam/i,
+  length: /衣长|裙长|裤长|外长|outseam|length/i,
 };
 export const girths = ['chest', 'waist', 'hip'];
 
@@ -27,11 +27,7 @@ export function coreDimensions(category, keys = []) {
       !keys.includes('chest') &&
       keys.some((k) => ['waist', 'hip', 'inseam'].includes(k)))
   ) {
-    return [
-      'waist',
-      'hip',
-      keys.includes('length') && !keys.includes('inseam') ? 'length' : 'inseam',
-    ];
+    return ['waist', 'hip', 'length'];
   }
   return ['chest', 'length', 'shoulder', 'sleeve'];
 }
@@ -62,12 +58,12 @@ function cells(line) {
     .trim()
     .replace(/^\||\|$/g, '')
     .replace(
-      /(尺码|胸围|衣长|肩宽|袖长|腰围|臀围|裤长|裙长)\s*\/\s*(?:size|chest|length|shoulder|sleeve|waist|hips?|inseam|skirt length)\b/gi,
+      /(尺码|胸围|衣长|肩宽|袖长|腰围|臀围|裤内长|裤长|裙长)\s*\/\s*(?:size|chest|length|shoulder|sleeve|waist|hips?|inseam|outseam|(?:pants|skirt) length)\b/gi,
       '$1',
     )
     .replace(/\s*\(([^)]*)\)/g, '($1)')
     .replace(/(body|recommended|half|flat|full|建议|人体|平铺|半)\s+(?=[a-z胸腰臀])/gi, '$1')
-    .replace(/(sleeve|skirt|foot|shoulder)\s+(length|width)/gi, '$1$2')
+    .replace(/(sleeve|skirt|pants|foot|shoulder)\s+(length|width)/gi, '$1$2')
     .replace(/(\d)\s*[-–—~至]\s*(?=\d)/g, '$1-')
     .replace(/(\d)\s+(?=cm\b|in(?:ch(?:es)?)?\b|厘米|英寸)/gi, '$1');
   return /[|,\t]/.test(prepared)

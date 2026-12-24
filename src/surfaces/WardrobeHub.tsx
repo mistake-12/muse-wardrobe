@@ -45,7 +45,7 @@ export interface WardrobeHubProps {
   onBatchIntake: (items: Array<Omit<MuseGarment, 'id' | 'revision'>>) => void;
   onUpdateLifecycle: (garmentId: string, state: GarmentLifecycleState, wearDelta?: number) => void;
   onChooseForToday: (garment: MuseGarment) => void;
-  onOpenSizeConsultant: () => void;
+  onOpenSizeArchive: () => void;
   onOpenProductGain: (product: MuseProduct) => void;
   onAskLumi: (prompt: string) => void;
 }
@@ -60,7 +60,7 @@ export function WardrobeHub({
   onBatchIntake,
   onUpdateLifecycle,
   onChooseForToday,
-  onOpenSizeConsultant,
+  onOpenSizeArchive,
   onOpenProductGain,
   onAskLumi,
 }: WardrobeHubProps) {
@@ -166,7 +166,7 @@ export function WardrobeHub({
           <button
             type="button"
             className="m2-btn sm secondary"
-            onClick={onOpenSizeConsultant}
+            onClick={onOpenSizeArchive}
           >
             <Ruler size={13} />
             尺码档案 ({referenceGarmentCount} 件参考衣)

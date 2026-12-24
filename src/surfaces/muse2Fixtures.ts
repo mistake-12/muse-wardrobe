@@ -2042,11 +2042,11 @@ export function computeSizeRecommendation(
   if (chart?.rows.length && (category === 'shoes' || !reference) && category !== 'bag') {
     const fields = {
       chest: 'chestCm', waist: 'waistCm', hip: 'hipCm', length: 'lengthCm',
-      shoulder: 'shoulderCm', sleeve: 'sleeveCm', inseam: 'inseamCm', foot_length: 'footLengthCm',
+      shoulder: 'shoulderCm', sleeve: 'sleeveCm', foot_length: 'footLengthCm',
     } as const;
-    const labels = {
+    const labels: Partial<Record<SizeDimensionDelta['key'], string>> = {
       chest: '胸围', waist: '腰围', hip: '臀围', length: category === 'bottom' ? '裤长' : '衣长',
-      shoulder: '肩宽', sleeve: '袖长', inseam: '裤内长', foot_length: '鞋内长',
+      shoulder: '肩宽', sleeve: '袖长', foot_length: '鞋内长',
     };
     const shoeRows = category === 'shoes';
     const result = recommendSize({
@@ -2093,7 +2093,7 @@ export function computeSizeRecommendation(
       referenceGarmentName: null,
       deltas: deltas.filter((delta) => delta.delta_cm != null).map((delta) => ({
         key: delta.key,
-        labelZh: labels[delta.key],
+        labelZh: labels[delta.key] ?? delta.key,
         referenceCm: delta.reference_cm,
         candidateCm: delta.candidate_cm,
         deltaCm: delta.delta_cm,
@@ -2104,7 +2104,7 @@ export function computeSizeRecommendation(
       expectedFitFeel: result.expected_fit_feel ?? (recommendedSize ? '已按身体尺寸估算' : '待核对尺寸'),
       missingFields: shoeRows
         ? [!hasShoeMeasurements ? '鞋内长' : '', !fitProfile.bodyMeasurements.footLengthCm ? '脚长' : ''].filter(Boolean)
-        : deltas.filter((delta) => delta.delta_cm == null).map((delta) => labels[delta.key]),
+        : deltas.filter((delta) => delta.delta_cm == null).map((delta) => labels[delta.key] ?? delta.key),
       caveat,
       sourceChartUrl: chart.sourceImageUrl ?? product.url,
     };
@@ -2176,7 +2176,6 @@ export function computeSizeRecommendation(
           { key: 'waist', labelZh: '腰围', refVal: reference?.measurementsCm.waist, candVal: bestRow.waistCm },
           { key: 'hip', labelZh: '臀围', refVal: reference?.measurementsCm.hip, candVal: bestRow.hipCm },
           { key: 'length', labelZh: '裤长', refVal: reference?.measurementsCm.length, candVal: bestRow.lengthCm },
-          { key: 'inseam', labelZh: '内长', refVal: reference?.measurementsCm.inseam, candVal: bestRow.inseamCm },
         ]
       : [
           { key: 'chest', labelZh: '胸围', refVal: reference?.measurementsCm.chest, candVal: bestRow.chestCm },
@@ -2213,7 +2212,7 @@ export function computeSizeRecommendation(
 
   // A nearest size can still be far from the reference. Treat these as review
   // triggers, not universal fit limits or proof that a garment cannot be worn.
-  const reviewLimits: Record<string, number> = { chest: 16, waist: 12, shoulder: 6, length: 12, sleeve: 10, hip: 16, inseam: 10 };
+  const reviewLimits: Record<string, number> = { chest: 16, waist: 12, shoulder: 6, length: 12, sleeve: 10, hip: 16 };
   const conflicts = deltas.filter(d => d.deltaCm != null && Math.abs(d.deltaCm) > reviewLimits[d.key]);
   if (!Number.isFinite(bestErr) || conflicts.length) return {
     productId: product.id, productTitle: product.title, recommendedSize: null, adjacentSizes: [],

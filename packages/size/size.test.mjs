@@ -74,7 +74,7 @@ test('English headers, per-column units, cell overrides and inch ranges', () => 
     Object.values(pants.rows[0].measurements).map((m) => m.value),
     [76.2, 98, 81.3],
   );
-  assert.deepEqual(pants.missing_dimensions, []);
+  assert.deepEqual(pants.missing_dimensions, ['length']);
   assert.equal(
     parseSizeChart([{ size: 'M', chest: 40 }], { unit: 'inch' }).rows[0].measurements.chest.value,
     101.6,
@@ -95,9 +95,28 @@ test('bilingual headers, slashes, flat table context and explicit full girths', 
   assert.equal(flat.measurement_type_by_key.chest, 'garment_half_width');
   assert.equal(flat.measurement_type_by_key.length, 'length');
   assert.equal(
-    parseSizeChart('尺码 半腰围 臀围 裤长\n32 40 104 100').rows[0].measurements.inseam.value,
+    parseSizeChart('尺码 半腰围 臀围 裤长\n32 40 104 100').rows[0].measurements.length.value,
     100,
   );
+});
+
+test('trouser sizing compares full length and preserves separately labeled inseam data', () => {
+  const chart = parseSizeChart('尺码 腰围 裤长 裤内长\nM 80 100 74\nL 80 104 70', { category: 'bottom' });
+  assert.equal(chart.rows[0].measurements.length.value, 100);
+  assert.equal(chart.rows[0].measurements.inseam.value, 74);
+  const result = recommendSize({
+    category: 'bottom',
+    sizeChart: chart,
+    fitProfile: {
+      fit_preference: 'fitted',
+      reference_garments: [{ category: 'bottom', measurements: { waist: 80, length: 100, inseam: 70 } }],
+    },
+  });
+  assert.equal(result.recommended_size, 'M');
+  assert.deepEqual(result.comparisons[0].deltas.map(({ key }) => key), ['waist', 'hip', 'length']);
+  const innerOnly = parseSizeChart('尺码 腰围 裤内长\nM 80 74', { category: 'bottom' });
+  assert.ok(innerOnly.missing_dimensions.includes('length'));
+  assert.equal(innerOnly.rows[0].measurements.length, undefined);
 });
 
 test('half-width conversion works across and within measurement types', () => {

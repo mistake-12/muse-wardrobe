@@ -34,7 +34,6 @@ const bottoms: SizeColumn[] = [
   { key: 'waistCm', label: '腰围' },
   { key: 'hipCm', label: '臀围' },
   { key: 'lengthCm', label: '裤长' },
-  { key: 'inseamCm', label: '裤内长' },
 ];
 const shoes: SizeColumn[] = [{ key: 'footLengthCm', label: '鞋内长' }];
 

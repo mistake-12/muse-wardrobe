@@ -140,7 +140,7 @@ export function compareSizesAgainstReference({
 const minimumEase = {
   top: { chest: 6, shoulder: 1 },
   coat: { chest: 10, shoulder: 2 },
-  bottom: { waist: 2, hip: 4, inseam: 0 },
+  bottom: { waist: 2, hip: 4 },
   skirt: { waist: 2, hip: 4 },
   dress: { chest: 6, waist: 4, hip: 6, shoulder: 1 },
   shoes: { foot_length: 1 },
@@ -293,7 +293,7 @@ export function sizeRecommendationDetails(recommendation) {
   const index = comparisons.findIndex((row) => row.size === recommended_size);
   const labels = {
     chest: '胸围', waist: '腰围', hip: '臀围', shoulder: '肩宽', sleeve: '袖长',
-    length: category === 'bottom' ? '裤长' : '衣长', inseam: '裤内长', foot_length: '鞋内长',
+    length: category === 'bottom' ? '裤长' : '衣长', foot_length: '鞋内长',
   };
   return {
     size_matrix: comparisons.map(({ size, deltas }) => ({

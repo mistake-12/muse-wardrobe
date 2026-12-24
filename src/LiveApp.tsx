@@ -242,6 +242,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
   }>({ open: false, mode: 'photo' });
   const [sizeModal, setSizeModal] = useState<{
     open: boolean;
+    archiveOnly?: boolean;
     product?: MuseProduct | null;
   }>({ open: false });
   const [afterBuyingSheet, setAfterBuyingSheet] = useState<{
@@ -1422,7 +1423,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             const target = rawItems.find((x) => x.id === g.id);
             if (target) pick(target.category);
           }}
-          onOpenSizeConsultant={() => setSizeModal({ open: true, product: products[0] })}
+          onOpenSizeArchive={() => setSizeModal({ open: true, archiveOnly: true })}
           onOpenProductGain={(product) => setAfterBuyingSheet({ open: true, product })}
           onAskLumi={askLumi}
         />
@@ -1527,7 +1528,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             setSchedules((prev) => [res.data, ...prev]);
             notify(`已创建主动任务：${res.data.title}`);
           }}
-          onOpenSizeConsultant={() => setSizeModal({ open: true, product: products[0] })}
+          onOpenSizeArchive={() => setSizeModal({ open: true, archiveOnly: true })}
           onOpenFittingRoom={(product) => openFittingRoom({ mode: 'photo', product })}
           onOpenProductGain={(product) => setAfterBuyingSheet({ open: true, product })}
           onAskLumi={askLumi}
@@ -1961,6 +1962,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           {/* Global Shared Workspace 2: Personal Size Consultant */}
           <SizeConsultantModal
             open={sizeModal.open}
+            archiveOnly={sizeModal.archiveOnly}
             fitProfile={fitProfile}
             products={products}
             initialProduct={sizeModal.product}

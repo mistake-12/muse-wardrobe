@@ -160,6 +160,7 @@ export function Muse2DemoShell({
 
   const [sizeModal, setSizeModal] = useState<{
     open: boolean;
+    archiveOnly?: boolean;
     product?: MuseProduct | null;
   }>({ open: false });
 
@@ -726,7 +727,7 @@ export function Muse2DemoShell({
                   setScreen('today');
                   notify(`已把「${g.name}」换入今日搭配`);
                 }}
-                onOpenSizeConsultant={() => openSizeConsultant()}
+                onOpenSizeArchive={() => setSizeModal({ open: true, archiveOnly: true })}
                 onOpenProductGain={openProductGain}
                 onAskLumi={askLumi}
               />
@@ -751,7 +752,7 @@ export function Muse2DemoShell({
                 onToggleSchedule={(s) => void handleToggleSchedule(s)}
                 onRunScheduleNow={(s) => void handleRunScheduleNow(s)}
                 onCreateSchedule={(input) => void handleCreateSchedule(input)}
-                onOpenSizeConsultant={() => openSizeConsultant()}
+                onOpenSizeArchive={() => setSizeModal({ open: true, archiveOnly: true })}
                 onOpenFittingRoom={(product) => openFittingRoom({ mode: 'photo', product })}
                 onOpenProductGain={openProductGain}
                 onAskLumi={askLumi}
@@ -877,6 +878,7 @@ export function Muse2DemoShell({
           {/* Global Shared Workspace 2: Personal Size Consultant */}
           <SizeConsultantModal
             open={sizeModal.open}
+            archiveOnly={sizeModal.archiveOnly}
             fitProfile={fitProfile}
             products={products}
             initialProduct={sizeModal.product}

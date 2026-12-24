@@ -49,7 +49,7 @@ export function SizeCard({
 
   const safeChartUrl = safeExternalUrl(rec?.sourceChartUrl);
   const rows = Array.isArray(rec?.sizeMatrix) ? rec.sizeMatrix : [];
-  const deltas = Array.isArray(rec?.deltas) ? rec.deltas : [];
+  const deltas = Array.isArray(rec?.deltas) ? rec.deltas.filter((delta) => delta.key !== 'inseam') : [];
   const columns = sizeColumns(undefined, rows);
   const shoes = columns[0]?.key === 'footLengthCm';
   const missingFields = Array.isArray(rec?.missingFields)

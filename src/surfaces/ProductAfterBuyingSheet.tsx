@@ -160,7 +160,7 @@ export function ProductAfterBuyingSheet({
               onClick={() => onCheckSize(product)}
             >
               <Ruler size={14} />
-              查尺码 M/L/XL
+              查尺码
             </button>
           </div>
           <div className="m2-btn-row stretch" style={{ marginTop: 8 }}>

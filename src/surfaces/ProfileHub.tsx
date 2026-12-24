@@ -247,7 +247,7 @@ export interface ProfileHubProps {
     budgetCapFen?: number | null;
     constraints?: string[];
   }) => void;
-  onOpenSizeConsultant: () => void;
+  onOpenSizeArchive: () => void;
   onOpenFittingRoom: (product?: MuseProduct) => void;
   onOpenProductGain: (product: MuseProduct) => void;
   onAskLumi: (prompt: string) => void;
@@ -273,7 +273,7 @@ export function ProfileHub({
   onToggleSchedule,
   onRunScheduleNow,
   onCreateSchedule,
-  onOpenSizeConsultant,
+  onOpenSizeArchive,
   onOpenFittingRoom,
   onOpenProductGain,
   onAskLumi,
@@ -498,7 +498,7 @@ export function ProfileHub({
         <button
           type="button"
           className="m2-btn sm secondary"
-          onClick={onOpenSizeConsultant}
+          onClick={onOpenSizeArchive}
         >
           <Ruler size={13} />
           尺码档案
