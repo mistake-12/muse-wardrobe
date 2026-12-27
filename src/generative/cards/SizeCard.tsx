@@ -1,15 +1,11 @@
-import { useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
-  Check,
   Ruler,
   ShoppingBag,
   Upload,
 } from 'lucide-react';
 import {
-  FIT_FEEDBACK_LABELS,
-  type FitFeedbackTag,
   type GenerativeCardAction,
   type SizeCard as SizeCardType,
 } from '../../types/muse2';
@@ -24,14 +20,6 @@ export type SizeCardProps = {
   compact?: boolean;
 };
 
-const QUICK_FEEDBACK_TAGS: FitFeedbackTag[] = [
-  'just_right',
-  'too_tight',
-  'too_loose',
-  'sleeve_long',
-  'shoulder_tight',
-];
-
 export function SizeCard({
   card,
   onAction,
@@ -39,12 +27,6 @@ export function SizeCard({
   compact = false,
 }: SizeCardProps) {
   const rec = card.data?.recommendation;
-  const [selectedTags, setSelectedTags] = useState<FitFeedbackTag[]>(
-    card.data?.submittedFeedback || [],
-  );
-  const [feedbackSent, setFeedbackSent] = useState(
-    Boolean(card.data?.submittedFeedback?.length),
-  );
   const emit = (action: GenerativeCardAction) => onAction?.(action, card);
 
   const safeChartUrl = safeExternalUrl(rec?.sourceChartUrl);
@@ -55,27 +37,6 @@ export function SizeCard({
   const missingFields = Array.isArray(rec?.missingFields)
     ? rec.missingFields
     : [];
-
-  const toggleFeedback = (tag: FitFeedbackTag) => {
-    const next = selectedTags.includes(tag)
-      ? selectedTags.filter((t) => t !== tag)
-      : [...selectedTags, tag];
-    setSelectedTags(next);
-    setFeedbackSent(true);
-    emit({
-      id: 'submit_fit_feedback',
-      label: FIT_FEEDBACK_LABELS[tag],
-      targetRef: rec?.productId || card.entityRef || card.id,
-      payload: {
-        productId: rec?.productId,
-        itemName: rec?.productTitle,
-        sizeLabel: rec?.recommendedSize,
-        tag,
-        tags: next,
-        labels: next.map((t) => FIT_FEEDBACK_LABELS[t]),
-      },
-    });
-  };
 
   return (
     <CardChrome
@@ -316,34 +277,10 @@ export function SizeCard({
             </div>
           )}
 
-          {!shoes && rec.recommendedSize && <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span className="gen-card-kicker">
-              购后合身反馈（帮助校准下次推荐）
-              {feedbackSent && (
-                <span style={{ color: 'var(--gen-sage)', marginLeft: 4 }}>
-                  <Check size={11} style={{ verticalAlign: 'middle' }} /> 已记录
-                </span>
-              )}
-            </span>
-            <div className="gen-feedback-chips" role="group" aria-label="合身反馈标签">
-              {QUICK_FEEDBACK_TAGS.map((tag) => {
-                const active = selectedTags.includes(tag);
-                return (
-                  <button
-                    key={tag}
-                    type="button"
-                    aria-pressed={active}
-                    className={`gen-btn gen-btn--sm ${
-                      active ? 'gen-btn--active' : 'gen-btn--soft'
-                    }`}
-                    onClick={() => toggleFeedback(tag)}
-                  >
-                    {FIT_FEEDBACK_LABELS[tag]}
-                  </button>
-                );
-              })}
-            </div>
-          </div>}
+          <button type="button" className="gen-btn" onClick={() => emit({
+            id: 'check_size', label: '记录实穿反馈', targetRef: rec.productId,
+            payload: { productId: rec.productId },
+          })}>记录实穿反馈</button>
         </>
       )}
     </CardChrome>

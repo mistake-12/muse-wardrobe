@@ -58,7 +58,6 @@ import {
 } from './data';
 import type {
   DiscoverFeedItem,
-  FitFeedbackTag,
   FitProfile,
   FittingRoomMode,
   GarmentLifecycleState,
@@ -1370,15 +1369,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             setSchedules((prev) => prev.map((s) => (s.id === sched.id ? res.data.schedule : s)));
             notify(res.data.runSummary);
           }}
-          onSubmitFitFeedback={async (entry) => {
-            try {
-              const res = await muse2Client.submitFitFeedback(fitProfile, entry);
-              setFitProfile(res.data);
-              notify('合身反馈已回写尺码档案');
-            } catch (error) {
-              notify(error instanceof Error ? error.message : '保存合身反馈失败，请稍后再试。');
-            }
-          }}
+
           onNotify={notify}
         />
       );
@@ -1961,6 +1952,8 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
 
           {/* Global Shared Workspace 2: Personal Size Consultant */}
           <SizeConsultantModal
+            key={me.id}
+            reviewedChartStorageKey={prefix + ':reviewed-size-charts-v1'}
             open={sizeModal.open}
             archiveOnly={sizeModal.archiveOnly}
             fitProfile={fitProfile}

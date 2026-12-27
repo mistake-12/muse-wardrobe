@@ -3,7 +3,7 @@ import {promisify} from 'node:util';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';import{join}from'node:path';import{fileURLToPath}from'node:url';
 const exec=promisify(execFile);
-const fields={袖长:'sleeveCm',前中长:'lengthCm',衣长:'lengthCm',裤长:'lengthCm',肩宽:'shoulderCm',胸围:'chestCm',腰围:'waistCm',臀围:'hipCm'};
+const fields={袖长:'sleeveCm',前中长:'lengthCm',衣长:'lengthCm',裤长:'lengthCm',肩宽:'shoulderCm',胸围:'chestCm',腰围:'waistCm',臀围:'hipCm',胸宽:'chestCm',半胸围:'chestCm',腰宽:'waistCm',半腰围:'waistCm',臀宽:'hipCm',半臀围:'hipCm',总肩宽:'shoulderCm',单肩长:'shoulderCm'};
 export function mergeTableCells(cells,text){
  const clean=s=>s.replace(/\s/g,'');
  const headers=cells.filter(c=>fields[clean(c.text)]);
@@ -30,7 +30,7 @@ export function mergeTableCells(cells,text){
   for(const h of header){
     const matches=band.filter(c=>Math.abs(c.x-h.x)<height*1.6).sort((a,b)=>Math.abs(a.x-h.x)-Math.abs(b.x-h.x));
     const cell=matches[0];if(!cell)continue;const value=Number(clean(cell.text)),key=fields[clean(h.text)];
-    if(value<=0||value>250)continue;
+    if(value<=0||value>2500)continue;
     row[key]=value;
     if(!corroboration.includes(value)||cell.score<.6||h.score<.6)reviewFields.push(key);
   }

@@ -12743,6 +12743,17 @@
                   "measured"
                 ]
               },
+              "merchantOriginal": {
+                "type": "object",
+                "properties": {
+                  "sizeLabel": { "type": "string" },
+                  "values": { "type": "object", "additionalProperties": { "type": "number" } },
+                  "units": { "type": "object", "additionalProperties": { "type": "string" } },
+                  "methods": { "type": "object", "additionalProperties": { "type": "string" } }
+                },
+                "required": ["sizeLabel", "values", "units", "methods"],
+                "additionalProperties": false
+              },
               "rawValues": {
                 "type": "object",
                 "additionalProperties": {
@@ -12924,6 +12935,8 @@
               "$ref": "#/components/schemas/SizeDimensionDelta"
             }
           },
+          "base_target_cm": { "type": "object", "additionalProperties": { "type": "number" } },
+          "feedback_adjustments_cm": { "type": "object", "additionalProperties": { "type": "number" } },
           "expected_fit_feel": {
             "type": "string"
           },
@@ -12987,9 +13000,16 @@
             ],
             "maxLength": 32
           },
+          "feedback_id": { "type": "string", "maxLength": 128 },
+          "revoke": { "type": "boolean" },
+          "category": { "$ref": "#/components/schemas/Category" },
+          "fit_preference": { "enum": ["slim", "fitted", "regular", "relaxed", "oversized", "unspecified"] },
+          "chart_revision": { "type": "string", "maxLength": 128 },
+          "shoe_length_basis": { "enum": ["inner_length", "recommended_foot"] },
+          "purchased_measurements_cm": { "type": "object", "additionalProperties": { "type": "number", "exclusiveMinimum": 0, "maximum": 300 } },
+          "base_target_cm": { "type": "object", "additionalProperties": { "type": "number", "exclusiveMinimum": 0, "maximum": 300 } },
           "tags": {
             "type": "array",
-            "minItems": 1,
             "items": {
               "type": "string",
               "enum": [
@@ -13003,7 +13023,9 @@
                 "length_long",
                 "length_short",
                 "waist_tight",
-                "waist_loose"
+                "waist_loose",
+                "hip_tight",
+                "hip_loose"
               ]
             }
           },
@@ -13076,6 +13098,14 @@
                 "notes": {
                   "type": "string"
                 },
+                "status": { "enum": ["active", "revoked"] },
+                "updated_at": { "type": "string", "format": "date-time" },
+                "category": { "$ref": "#/components/schemas/Category" },
+                "fit_preference": { "enum": ["slim", "fitted", "regular", "relaxed", "oversized", "unspecified"] },
+                "chart_revision": { "type": "string" },
+                "shoe_length_basis": { "enum": ["inner_length", "recommended_foot"] },
+                "purchased_measurements_cm": { "type": "object", "additionalProperties": { "type": "number" } },
+                "base_target_cm": { "type": "object", "additionalProperties": { "type": "number" } },
                 "recorded_at": {
                   "type": "string",
                   "format": "date-time"

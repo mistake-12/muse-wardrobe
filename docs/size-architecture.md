@@ -12,11 +12,14 @@ flowchart TD
     TryOn["试衣间 → 查尺码"] --> Consultant
     Lumi["Lumi 尺码入口 / 商品卡"] --> Consultant
     Consultant --> Chart["候选商品尺码表<br/>商家详情图识别或手填"]
-    Chart --> WebFit["网页比对"]
+    Chart --> Review["尺寸统一与推荐前核对"]
+    Review --> WebFit["共用尺码计算"]
     Fit --> WebFit
     WebFit --> Result["推荐尺码、尺寸差值、可信度"]
-    Result --> Feedback["购后合身反馈"]
+    Result --> Feedback["购后实穿反馈（实际尺码与部位）"]
     Feedback --> Fit
+    Feedback --> Learn["同品类加权校准"]
+    Learn --> WebFit
 
     LumiTools["Lumi 对话里的尺码工具"] --> Worker["后端尺码工具<br/>读取商品尺码表与 FitProfile"]
     Fit --> Worker
@@ -37,6 +40,12 @@ flowchart TD
 - **服装**网页优先对比同品类参考衣。有可比身体尺寸时，可按品类放松量估算。尺码表保留商家原尺码标签。
 - **鞋履**用脚长和商家鞋内长估算，常穿欧码供档案记录。资料不足时，尺码顾问提示需要补充的尺寸。
 
+## 尺寸核对和反馈
+
+- 明确的 mm、inch 与平铺单面围度自动换算为 cm 整圈尺寸。原值、量法和用户核对结果随商品尺码表保留；未知量法、单位或待核对数字会暂停推荐。
+- 商品核对结果按账户保存在当前浏览器，商家数据沿用七天缓存窗口；手填表可保留并重新读取。参考衣导入记录另保留商家原始量法。
+- 实穿反馈使用实际购买尺码与确认后的厘米尺寸、当时基础目标，保存到 FitProfile。相同品类的偏差按时间和穿着偏好加权，加入三条基础观测进行保守校准。不同偏好的权重为 0.35，时间半衰期为 180 天；围度、长度、鞋内长的调整上限分别为 4、2、0.5 cm。修改或撤销反馈会重新计算。参数用于首版验证。
+
 ## 代码对应关系
 
 | 功能 | 代码 |
@@ -44,5 +53,5 @@ flowchart TD
 | 档案与顾问入口 | [LiveApp](../src/LiveApp.tsx)、[演示入口](../src/surfaces/Muse2Shell.tsx)、[尺码弹层](../src/surfaces/SizeConsultantModal.tsx) |
 | 身体档案、参考衣和反馈 | [前端客户端](../src/api/muse2Client.ts)、[档案 API](../apps/api/muse2-routes.mjs)、[数据库 FitProfile](../packages/db/schema.sql) |
 | 已购参考导入、候选商品尺码表识别 | [商家尺码识别](../apps/api/auto-size-chart.mjs) |
-| 网页比对 | [computeSizeRecommendation](../src/surfaces/muse2Fixtures.ts) 负责参考衣与前端尺码表比较，身体尺寸和鞋码估算复用 [尺码计算规则](../packages/size/recommender.mjs)。 |
+| 网页比对 | [computeSizeRecommendation](../src/surfaces/muse2Fixtures.ts) 使用核对后的商家数据，参考衣、身体尺寸与鞋码统一调用 [尺码计算规则](../packages/size/recommender.mjs)。 |
 | 后端选码与 Lumi 尺码卡 | [选码 API](../apps/api/muse2-routes.mjs) 和 [Lumi 工具](../apps/worker/muse2-tools-executor.mjs) 调用 [尺码计算规则](../packages/size/recommender.mjs)，卡片由 [SizeCard](../src/generative/cards/SizeCard.tsx) 展示。 |

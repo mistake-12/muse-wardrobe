@@ -342,30 +342,34 @@ test('every row is compared, including S and partially populated rows', () => {
   assert.equal(comparisons[4].matched_dimensions, 1);
 });
 
-test('feedback increments revisions, deduplicates tags and changes later choices, including after validation', () => {
-  const feedback = {
-    tags: ['too_tight', 'too_tight', 'shoulder_tight'],
-    size_label: 'L',
-    garment_or_product_id: 'p1',
-    recorded_at: '2026-01-02T03:04:05.000Z',
+test('fit feedback updates like-category targets gradually and is reversible', () => {
+  const chart = 'Size Chest\nM 112\nL 114';
+  const profile = { ...fitProfile, fit_preference: 'fitted' };
+  const options = { fitProfile: profile, sizeChart: chart, category: 'coat' };
+  assert.equal(recommend(options).recommended_size, 'M');
+  const base = {
+    category: 'coat', fit_preference: 'fitted', tags: ['too_tight', 'too_tight'], size_label: 'L',
+    base_target_cm: { chestCm: 112 }, purchased_measurements_cm: { chestCm: 114 },
   };
-  const once = applyFitFeedback(fitProfile, feedback);
-  assert.equal(once.revision, 3);
-  assert.equal(once.fit_feedback[0].recorded_at, feedback.recorded_at);
-  assert.deepEqual(once.ease_adjustments_cm, { chest: 2, shoulder: 1 });
-  const twice = applyFitFeedback(once, feedback);
-  assert.equal(twice.revision, 4);
-  assert.equal(twice.fit_feedback.length, 2);
-  assert.equal(twice.ease_adjustments_cm.chest, 4);
-  assert.equal(recommend({ fitProfile: twice }).recommended_size, 'XL');
-  assert.equal(recommend({ fitProfile: validateFitProfile(twice) }).recommended_size, 'XL');
-  assert.equal(fitProfile.revision, 2);
-  assert.equal(fitProfile.fit_feedback, undefined);
-  assert.throws(() => applyFitFeedback(once, { tags: ['bad'] }), {
-    code: 'invalid_fit_feedback_tag',
-  });
-  for (const tag of FIT_FEEDBACK_TAGS)
-    assert.equal(applyFitFeedback({}, { tags: [tag] }).revision, 1);
+  const once = applyFitFeedback(profile, { ...base, id: 'fb-1', garment_or_product_id: 'p1' });
+  assert.equal(once.revision, profile.revision + 1);
+  assert.deepEqual(once.fit_feedback[0].tags, ['too_tight']);
+  assert.equal(recommend({...options,fitProfile:once}).feedback_adjustments_cm.chestCm, 1);
+  const twice = applyFitFeedback(once, { ...base, id: 'fb-2', garment_or_product_id: 'p2' });
+  const updated = recommend({...options,fitProfile:twice});
+  assert.equal(updated.recommended_size,'L');
+  assert.equal(updated.feedback_adjustments_cm.chestCm,1.6);
+  const otherCategory = applyFitFeedback(twice, { ...base, id:'fb-3', garment_or_product_id:'p3', category:'bottom' });
+  assert.equal(recommend({...options,fitProfile:otherCategory}).feedback_adjustments_cm.chestCm,1.6);
+  const edited = applyFitFeedback(otherCategory, { ...base, feedback_id:'fb-2', garment_or_product_id:'p2', tags:['just_right'], purchased_measurements_cm:{chestCm:112} });
+  assert.equal(edited.fit_feedback.length,3);
+  assert.equal(recommend({...options,fitProfile:edited}).recommended_size,'M');
+  const revoked=applyFitFeedback(edited,{feedback_id:'fb-1',garment_or_product_id:'p1',revoke:true,tags:[]});
+  assert.equal(recommend({...options,fitProfile:revoked}).feedback_adjustments_cm.chestCm,undefined);
+  assert.equal(revoked.fit_feedback.find(entry=>entry.id==='fb-1').status,'revoked');
+  assert.equal(recommend({...options,fitProfile:validateFitProfile(twice)}).recommended_size,'L');
+  assert.throws(() => applyFitFeedback(once, {tags:['bad']}), {code:'invalid_fit_feedback_tag'});
+  for (const tag of FIT_FEEDBACK_TAGS) assert.equal(applyFitFeedback({}, { tags:[tag] }).revision,1);
 });
 
 test('SizeCard validates, cites the owned garment, and keeps structured rows and actionable feedback', () => {

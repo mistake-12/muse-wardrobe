@@ -85,6 +85,8 @@ export const FIT_FEEDBACK_TAGS = [
   'length_short',
   'waist_tight',
   'waist_loose',
+  'hip_tight',
+  'hip_loose',
 ];
 export const MEASUREMENT_TYPES = [
   'body_circumference',
@@ -839,6 +841,20 @@ export function compareGarmentToSizeRow(
   return { deltas, missing_fields: missingFields };
 }
 
+const feedbackMeasurementKeys = ['chestCm', 'waistCm', 'hipCm', 'shoulderCm', 'lengthCm', 'sleeveCm', 'footLengthCm'];
+
+function feedbackMeasurements(values) {
+  if (!values || typeof values !== 'object') return undefined;
+  const result = {};
+  for (const key of feedbackMeasurementKeys) {
+    const value = values[key];
+    if (value == null) continue;
+    if (!Number.isFinite(value) || value <= 0 || value > 300) fail(400, 'invalid_measurement', '反馈尺寸须为有效厘米数');
+    result[key] = value;
+  }
+  return result;
+}
+
 export function validateFitProfile(profile) {
   if (!profile || typeof profile !== 'object' || Array.isArray(profile))
     fail(400, 'invalid_fit_profile', '合身档案无效');
@@ -858,6 +874,15 @@ export function validateFitProfile(profile) {
         return {
           id: String(item.id ?? ''),
           garment_or_product_id: String(item.garment_or_product_id ?? ''),
+          ...(item.item_name ? { item_name: String(item.item_name).slice(0,160) } : {}),
+          ...(GARMENT_CATEGORIES.includes(item.category) ? { category: item.category } : {}),
+          ...(FIT_PREFERENCES.includes(item.fit_preference) ? { fit_preference: item.fit_preference } : {}),
+          ...(item.purchased_measurements_cm ? { purchased_measurements_cm: feedbackMeasurements(item.purchased_measurements_cm) } : {}),
+          ...(item.base_target_cm ? { base_target_cm: feedbackMeasurements(item.base_target_cm) } : {}),
+          ...(item.chart_revision ? { chart_revision: String(item.chart_revision).slice(0,128) } : {}),
+          ...(item.shoe_length_basis === 'inner_length' || item.shoe_length_basis === 'recommended_foot' ? { shoe_length_basis: item.shoe_length_basis } : {}),
+          ...(item.status ? { status: item.status === 'revoked' ? 'revoked' : 'active' } : {}),
+          ...(item.updated_at ? { updated_at: iso(item.updated_at) } : {}),
           size_label: item.size_label ? String(item.size_label) : null,
           tags,
           notes: item.notes ? String(item.notes).slice(0, 500) : '',

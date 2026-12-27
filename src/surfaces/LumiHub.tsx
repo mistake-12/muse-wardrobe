@@ -41,7 +41,6 @@ import { errorMessage, type Api, type Draft, type Task } from '../api/client.ts'
 import { useConversation } from '../hooks/useConversation.ts';
 import type {
   DiscoverFeedItem,
-  FitFeedbackTag,
   FitProfile,
   GenerativeCard,
   GenerativeCardAction,
@@ -59,7 +58,6 @@ import {
 } from './muse2Fixtures.ts';
 import {
   extractCorrectedMemoryStatement,
-  extractFitFeedbackTags,
   resolveOutfitFromAction,
 } from './lumiActions.ts';
 
@@ -100,12 +98,6 @@ export interface LumiHubProps {
   onTriggerDream: () => void;
   onToggleSchedule: (schedule: ProactiveSchedule) => void;
   onRunScheduleNow: (schedule: ProactiveSchedule) => void;
-  onSubmitFitFeedback: (entry: {
-    garmentOrProductId: string;
-    itemName: string;
-    sizeLabel: string | null;
-    tags: FitFeedbackTag[];
-  }) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -354,7 +346,6 @@ function LumiHubView({
   onTriggerDream,
   onToggleSchedule,
   onRunScheduleNow,
-  onSubmitFitFeedback,
   onNotify,
   liveConv,
 }: LumiHubProps & { liveConv: LiveConversationController | null }) {
@@ -576,17 +567,8 @@ function LumiHubView({
         return;
       }
       case 'submit_fit_feedback': {
-        const tags = extractFitFeedbackTags(action);
-        onSubmitFitFeedback({
-          garmentOrProductId: productFromCard.id,
-          itemName:
-            (typeof action.payload?.itemName === 'string' && action.payload.itemName) ||
-            productFromCard.title,
-          sizeLabel:
-            (typeof action.payload?.sizeLabel === 'string' && action.payload.sizeLabel) ||
-            'L',
-          tags,
-        });
+        onOpenSizeConsultant(productFromCard);
+        onNotify('请填写实际购买尺码与实穿反馈');
         return;
       }
       case 'save_look':

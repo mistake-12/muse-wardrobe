@@ -410,6 +410,8 @@ export const FIT_FEEDBACK_TAGS = [
   'length_short',
   'waist_tight',
   'waist_loose',
+  'hip_tight',
+  'hip_loose',
 ] as const;
 export type FitFeedbackTag = (typeof FIT_FEEDBACK_TAGS)[number];
 
@@ -425,6 +427,8 @@ export const FIT_FEEDBACK_LABELS: Record<FitFeedbackTag, string> = {
   length_short: '衣长/裤长偏短',
   waist_tight: '腰围偏紧',
   waist_loose: '腰围偏松',
+  hip_tight: '臀围偏紧',
+  hip_loose: '臀围偏松',
 };
 
 export interface BodyMeasurements {
@@ -477,11 +481,27 @@ export interface ProductSizeRow {
   footLengthCm?: number | null; // Merchant shoe inner length
 }
 
+export type ChartMeasureKey = Exclude<keyof ProductSizeRow, 'sizeLabel' | 'reviewFields'>;
+export type ChartUnit = 'cm' | 'mm' | 'inch' | 'unknown';
+export type ChartMeasureMethod = 'full' | 'flat' | 'body' | 'total' | 'single' | 'length' | 'recommended_foot' | 'unknown' | 'omit';
+
+export interface ChartOriginal {
+  unit: ChartUnit;
+  fieldUnits?: Partial<Record<ChartMeasureKey, ChartUnit>>;
+  fieldMethods?: Partial<Record<ChartMeasureKey, ChartMeasureMethod>>;
+  rows: ProductSizeRow[];
+}
+
 export interface ProductSizeChart {
   productId: string;
   skuId?: string | null;
   chartRev: number;
-  unit: 'cm';
+  unit: ChartUnit;
+  fieldUnits?: ChartOriginal['fieldUnits'];
+  fieldMethods?: ChartOriginal['fieldMethods'];
+  original?: ChartOriginal;
+  reviewChoice?: 'standard' | 'merchant';
+  measurementNotes?: string[];
   measurementMethod: 'garment_circumference' | 'garment_half_width' | 'mixed';
   source: 'merchant_detail' | 'ocr_image' | 'user_upload';
   sourceImageUrl?: string | null;
@@ -514,16 +534,33 @@ export interface SizeRecommendation {
   missingFields: string[];
   caveat: string;
   sourceChartUrl?: string | null;
+  merchantChart?: ProductSizeChart;
+  pendingReview?: string[];
+  baseTargetCm?: Partial<Record<ChartMeasureKey, number>>;
+  feedbackAdjustmentsCm?: Partial<Record<ChartMeasureKey, number>>;
 }
 
-export interface FitFeedbackEntry {
-  id: string;
+export interface FitFeedbackInput {
+  feedbackId?: string;
+  revoke?: boolean;
   garmentOrProductId: string;
   itemName: string;
   sizeLabel: string | null;
   tags: FitFeedbackTag[];
   notes?: string;
+  category?: GarmentCategory;
+  fitPreference?: FitPreference;
+  purchasedMeasurementsCm?: Partial<Record<ChartMeasureKey, number>>;
+  baseTargetCm?: Partial<Record<ChartMeasureKey, number>>;
+  chartRevision?: string;
+  shoeLengthBasis?: 'inner_length' | 'recommended_foot';
+}
+
+export interface FitFeedbackEntry extends Omit<FitFeedbackInput, 'feedbackId' | 'revoke'> {
+  id: string;
+  status?: 'active' | 'revoked';
   recordedAt: string;
+  updatedAt?: string;
 }
 
 export interface FitProfile {

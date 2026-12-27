@@ -1,5 +1,5 @@
 import { reviewedReference } from '../reference-measurements.ts';
-import { bodyMeasurementsPayload } from '../size-measurements.ts';
+import { bodyMeasurementsPayload, normalizeMerchantChart } from '../size-measurements.ts';
 import { recommendSize } from '../../packages/size/recommender.mjs';
 import {
   computeDiscoverWeights,
@@ -9,7 +9,7 @@ import {
   type CalendarCardData,
   type DiscoverFeedItem,
   type DiscoverSubTab,
-  type FitFeedbackTag,
+  type FitFeedbackInput,
   type FitProfile,
   type GarmentCategory,
   type GenerativeCard,
@@ -21,7 +21,6 @@ import {
   type MuseProduct,
   type ProactiveSchedule,
   type ProductSizeChart,
-  type ReferenceGarment,
   type ReportCardData,
   type SeasonalStyleReport,
   type SizeDimensionDelta,
@@ -2019,234 +2018,103 @@ export function getDefaultSizeChartForProduct(product: MuseProduct): ProductSize
   };
 }
 
-function formatDeltaText(delta: number | null): string {
-  if (delta === null) return '未知';
-  if (delta === 0) return '相同';
-  return delta > 0 ? `+${delta}cm` : `${delta}cm`;
-}
-
 export function computeSizeRecommendation(
   fitProfile: FitProfile,
   product: MuseProduct,
   customChart?: ProductSizeChart | null,
 ): SizeRecommendation {
-  const chart = customChart === undefined ? getDefaultSizeChartForProduct(product) : customChart;
-  const category = product.category ?? (chart?.rows.some((row) => row.footLengthCm != null) ? 'shoes' : 'coat');
-  const reference: ReferenceGarment | undefined =
-    fitProfile.referenceGarments.map(reviewedReference).filter((r) => r.category === category)
-      .sort((a,b) => Object.values(b.measurementsCm).filter(v => v != null).length - Object.values(a.measurementsCm).filter(v => v != null).length || (b.measuredAt ?? '').localeCompare(a.measuredAt ?? ''))[0];
-
-  const comparable = reference && chart?.rows.some((row) =>
-    (['chest', 'waist', 'shoulder'] as const)
-      .some((key) => reference.measurementsCm[key] != null && row[`${key}Cm` as keyof typeof row] != null));
-  if (chart?.rows.length && (category === 'shoes' || !reference) && category !== 'bag') {
-    const fields = {
-      chest: 'chestCm', waist: 'waistCm', hip: 'hipCm', length: 'lengthCm',
-      shoulder: 'shoulderCm', sleeve: 'sleeveCm', foot_length: 'footLengthCm',
-    } as const;
-    const labels: Partial<Record<SizeDimensionDelta['key'], string>> = {
-      chest: '胸围', waist: '腰围', hip: '臀围', length: category === 'bottom' ? '裤长' : '衣长',
-      shoulder: '肩宽', sleeve: '袖长', foot_length: '鞋内长',
-    };
-    const shoeRows = category === 'shoes';
-    const result = recommendSize({
-      category,
-      fitProfile: {
-        body_measurements: bodyMeasurementsPayload(fitProfile.bodyMeasurements),
-        fit_preference: fitProfile.fitPreference,
-        revision: fitProfile.revision,
-      },
-      sizeChart: {
-        rows: chart.rows.map((row) => {
-          const measurements: Record<string, number> = {};
-          for (const [dimension, key] of Object.entries(fields)) {
-            const value = row[key];
-            if (value == null || !Number.isFinite(value) || value <= 0 || row.reviewFields?.includes(key)) continue;
-            if (shoeRows !== (dimension === 'foot_length')) continue;
-            if (chart.measurementMethod === 'mixed' && ['chest', 'waist', 'hip', 'shoulder'].includes(dimension)) continue;
-            measurements[dimension] = value;
-          }
-          return { size: row.sizeLabel, measurements };
-        }),
-        measurement_type_by_key: chart.measurementMethod === 'garment_half_width'
-          ? { chest: 'garment_half_width', waist: 'garment_half_width', hip: 'garment_half_width' }
-          : undefined,
-      },
-    });
-    const recommendedSize = result.recommended_size;
-    const idx = chart.rows.findIndex((row) => row.sizeLabel === recommendedSize);
-    const deltas = result.comparisons.find((row) => row.size === recommendedSize)?.deltas ?? [];
-    const hasShoeMeasurements = chart.rows.some((row) => row.footLengthCm != null && !row.reviewFields?.includes('footLengthCm'));
-    const caveat = shoeRows
-      ? !hasShoeMeasurements ? '请补充商家标注的鞋内长。'
-        : !fitProfile.bodyMeasurements.footLengthCm ? '请在身体档案填写较长一只脚的脚长。'
-        : result.explanation
-      : result.comparisons.length ? result.explanation : '请核对商家尺码表的尺寸与量法，再用于身体档案比对。';
-    return {
-      productId: product.id,
-      productTitle: product.title,
-      skuLabel: product.skuSummary?.colorLabel || null,
-      recommendedSize,
-      adjacentSizes: idx < 0 ? [] : [chart.rows[idx - 1]?.sizeLabel, chart.rows[idx + 1]?.sizeLabel]
-        .filter((size): size is string => Boolean(size)),
-      sizeMatrix: chart.rows,
-      referenceGarmentName: null,
-      deltas: deltas.filter((delta) => delta.delta_cm != null).map((delta) => ({
-        key: delta.key,
-        labelZh: labels[delta.key] ?? delta.key,
-        referenceCm: delta.reference_cm,
-        candidateCm: delta.candidate_cm,
-        deltaCm: delta.delta_cm,
-        deltaText: delta.label,
-      })),
-      confidence: result.confidence,
-      confidenceLabel: recommendedSize ? result.confidence === 'medium' ? '中等' : '较低' : '数据不足',
-      expectedFitFeel: result.expected_fit_feel ?? (recommendedSize ? '已按身体尺寸估算' : '待核对尺寸'),
-      missingFields: shoeRows
-        ? [!hasShoeMeasurements ? '鞋内长' : '', !fitProfile.bodyMeasurements.footLengthCm ? '脚长' : ''].filter(Boolean)
-        : deltas.filter((delta) => delta.delta_cm == null).map((delta) => labels[delta.key] ?? delta.key),
-      caveat,
-      sourceChartUrl: chart.sourceImageUrl ?? product.url,
-    };
-  }
-  if (!chart || !chart.rows.length || !comparable) {
-    return {
-      productId: product.id,
-      productTitle: product.title,
-      skuLabel: product.skuSummary?.colorLabel || null,
-      recommendedSize: null,
-      adjacentSizes: [],
-      sizeMatrix: chart?.rows ?? [],
-      referenceGarmentName: reference?.name || null,
-      referenceGarmentSize: reference?.labelSize || null,
-      deltas: [],
-      expectedFitFeel: chart?.rows.length ? '待补充同品类参考衣尺寸' : '待补充商家尺码表',
-      confidence: 'insufficient_data',
-      confidenceLabel: '数据不足',
-      missingFields: [chart?.rows.length ? '同品类参考衣的可比较尺寸' : '商家平铺/成衣尺码表'],
-      caveat: category === 'shoes' ? '请补充商家鞋码与鞋内长进行比对。'
-        : chart?.rows.length ? '已提供商品尺码表，请核对同品类参考衣的尺寸与量法。'
-        : '当前商品缺少成衣尺寸表，请补充商家尺码数据。',
-      sourceChartUrl: chart?.sourceImageUrl ?? product.url,
-    };
-  }
-
-  const targetOffset =
-    fitProfile.fitPreference === 'oversized'
-      ? 4
-      : fitProfile.fitPreference === 'relaxed'
-        ? 2
-        : fitProfile.fitPreference === 'slim'
-          ? -1
-          : 0;
-
-  let bestRow = chart.rows[0];
-  let bestErr = Number.POSITIVE_INFINITY;
-  for (const row of chart.rows) {
-    let err = 0;
-    let matched = 0;
-    if (reference?.measurementsCm.chest != null && row.chestCm != null) {
-      err += Math.abs(row.chestCm - (reference.measurementsCm.chest + targetOffset));
-      matched += 1;
-    }
-    if (reference?.measurementsCm.waist != null && row.waistCm != null) {
-      err += Math.abs(row.waistCm - (reference.measurementsCm.waist + Math.min(targetOffset, 1)));
-      matched += 1;
-    }
-    if (reference?.measurementsCm.shoulder != null && row.shoulderCm != null) {
-      err += Math.abs(row.shoulderCm - reference.measurementsCm.shoulder) * 1.2;
-      matched += 1;
-    }
-    const expected = ['chest', 'waist', 'shoulder'].filter(k => reference?.measurementsCm[k as keyof typeof reference.measurementsCm] != null && (k === 'waist' ? category === 'bottom' : category !== 'bottom')).length;
-    err = matched ? err / matched + (expected - matched) * 10 : Number.POSITIVE_INFINITY;
-    if (err < bestErr) {
-      bestErr = err;
-      bestRow = row;
-    }
-  }
-
-  const dimSpecs: Array<{
-    key: SizeDimensionDelta['key'];
-    labelZh: string;
-    refVal: number | null | undefined;
-    candVal: number | null | undefined;
-  }> =
-    category === 'bottom'
-      ? [
-          { key: 'waist', labelZh: '腰围', refVal: reference?.measurementsCm.waist, candVal: bestRow.waistCm },
-          { key: 'hip', labelZh: '臀围', refVal: reference?.measurementsCm.hip, candVal: bestRow.hipCm },
-          { key: 'length', labelZh: '裤长', refVal: reference?.measurementsCm.length, candVal: bestRow.lengthCm },
-        ]
-      : [
-          { key: 'chest', labelZh: '胸围', refVal: reference?.measurementsCm.chest, candVal: bestRow.chestCm },
-          { key: 'length', labelZh: '衣长', refVal: reference?.measurementsCm.length, candVal: bestRow.lengthCm },
-          { key: 'shoulder', labelZh: '肩宽', refVal: reference?.measurementsCm.shoulder, candVal: bestRow.shoulderCm },
-          { key: 'sleeve', labelZh: '袖长', refVal: reference?.measurementsCm.sleeve, candVal: bestRow.sleeveCm },
-        ];
-
-  const deltas: SizeDimensionDelta[] = dimSpecs.map((d) => {
-    const refCm = d.refVal ?? null;
-    const candCm = d.candVal ?? null;
-    const deltaCm = refCm !== null && candCm !== null ? Number((candCm - refCm).toFixed(1)) : null;
-    return {
-      key: d.key,
-      labelZh: d.labelZh,
-      referenceCm: refCm,
-      candidateCm: candCm,
-      deltaCm,
-      deltaText: formatDeltaText(deltaCm),
-    };
-  });
-
-  const knownCount = deltas.filter((d) => d.deltaCm !== null).length;
-  const missingFields = deltas.filter((d) => d.deltaCm === null).map((d) => d.labelZh);
-  const primaryDelta = deltas[0]?.deltaCm;
-  const expectedFitFeel =
-    primaryDelta == null ? '围度数据不足，松紧未知' : primaryDelta >= 3
-      ? '明显宽松（可叠穿厚针织）'
-      : primaryDelta >= 1
-        ? '正常偏宽松'
-        : primaryDelta <= -2
-          ? '偏修身贴合'
-          : '标准合身';
-
-  // A nearest size can still be far from the reference. Treat these as review
-  // triggers, not universal fit limits or proof that a garment cannot be worn.
-  const reviewLimits: Record<string, number> = { chest: 16, waist: 12, shoulder: 6, length: 12, sleeve: 10, hip: 16 };
-  const conflicts = deltas.filter(d => d.deltaCm != null && Math.abs(d.deltaCm) > reviewLimits[d.key]);
-  if (!Number.isFinite(bestErr) || conflicts.length) return {
-    productId: product.id, productTitle: product.title, recommendedSize: null, adjacentSizes: [],
-    sizeMatrix: chart.rows, referenceGarmentName: reference?.name ?? null,
-    referenceGarmentSize: reference?.labelSize, deltas, expectedFitFeel: '尺寸差异较大，请先核对',
-    confidence: 'insufficient_data', confidenceLabel: '待核对',
-    missingFields: conflicts.map(d => d.labelZh + '量法或数值'),
-    caveat: '最接近的尺码仍有较大尺寸差异。请核对参考衣的平铺/整圈量法、购买尺码和商家原图；差异提醒不等于衣服一定不适合。',
-    sourceChartUrl: chart.sourceImageUrl ?? product.url,
+  const merchantChart = customChart === undefined ? getDefaultSizeChartForProduct(product) : customChart;
+  const category = product.category ?? (merchantChart?.rows.some((row) => row.footLengthCm != null) ? 'shoes' : 'coat');
+  const normalized = merchantChart ? normalizeMerchantChart(merchantChart, category) : null;
+  const sizeMatrix = normalized?.rows ?? [];
+  const context = {
+    productId: product.id, productTitle: product.title, skuLabel: product.skuSummary?.colorLabel ?? null,
+    sizeMatrix, sourceChartUrl: merchantChart?.sourceImageUrl ?? product.url,
+    merchantChart: merchantChart ?? undefined, pendingReview: normalized?.pending ?? [],
   };
-  const confidence = knownCount >= 3 && reference?.measurementReview?.sourceKind === 'measured' && chart.source !== 'ocr_image' ? 'high' : knownCount >= 2 ? 'medium' : 'low';
-  const confidenceLabel = confidence === 'high' ? '较高' : confidence === 'medium' ? '中等' : '较低';
+  const unavailable: SizeRecommendation = {
+    ...context, recommendedSize: null, adjacentSizes: [], referenceGarmentName: null, deltas: [],
+    expectedFitFeel: '待补充尺寸', confidence: 'insufficient_data', confidenceLabel: '数据不足',
+    missingFields: [], caveat: '',
+  };
+  if (!sizeMatrix.length) return {
+    ...unavailable, expectedFitFeel: '待补充商家尺码表',
+    missingFields: [category === 'shoes' ? '商家鞋码与鞋内长' : '商家成衣尺寸表'],
+    caveat: category === 'shoes' ? '请补充商家鞋码与鞋内长进行比对。' : '当前商品缺少成衣尺寸表，请补充商家尺码数据。',
+  };
+  if (category === 'bag') return { ...unavailable, caveat: '配饰可按商家规格查看尺寸。' };
 
-  const idx = chart.rows.findIndex((r) => r.sizeLabel === bestRow.sizeLabel);
-  const adjacentSizes = [chart.rows[idx - 1]?.sizeLabel, chart.rows[idx + 1]?.sizeLabel].filter(
-    (s): s is string => Boolean(s),
-  );
-
+  const fields = {
+    chest: 'chestCm', waist: 'waistCm', hip: 'hipCm', length: 'lengthCm',
+    shoulder: 'shoulderCm', sleeve: 'sleeveCm', foot_length: 'footLengthCm',
+  } as const;
+  const labels: Record<SizeDimensionDelta['key'], string> = {
+    chest: '胸围', waist: '腰围', hip: '臀围', length: category === 'bottom' ? '裤长' : '衣长',
+    shoulder: '肩宽', sleeve: '袖长', inseam: '内长', foot_length: normalized?.footGuidance ? '商家建议脚长' : '鞋内长',
+  };
+  const references = category === 'shoes' ? [] : fitProfile.referenceGarments
+    .map(reviewedReference).filter((ref) => ref.category === category)
+    .sort((a,b) => (b.measuredAt ?? '').localeCompare(a.measuredAt ?? ''));
+  const result = recommendSize({
+    category, shoeLengthBasis: normalized?.footGuidance ? 'recommended_foot' : 'inner_length',
+    fitProfile: {
+      revision: fitProfile.revision,
+      body_measurements: bodyMeasurementsPayload(fitProfile.bodyMeasurements),
+      fit_preference: fitProfile.fitPreference,
+      reference_garments: references.map((ref) => ({
+        id: ref.id, garment_id: ref.garmentId, name: ref.name, category: ref.category,
+        label_size: ref.labelSize, measurements: ref.measurementsCm, wash_notes: ref.washNotes,
+      })),
+      fit_feedback: fitProfile.fitFeedback.map((entry) => ({
+        id: entry.id, garment_or_product_id: entry.garmentOrProductId, size_label: entry.sizeLabel,
+        tags: entry.tags, recorded_at: entry.recordedAt, status: entry.status, category: entry.category,
+        fit_preference: entry.fitPreference, purchased_measurements_cm: entry.purchasedMeasurementsCm,
+        base_target_cm: entry.baseTargetCm, shoe_length_basis: entry.shoeLengthBasis,
+      })),
+    },
+    sizeChart: {
+      rows: sizeMatrix.map((row) => ({
+        size: row.sizeLabel,
+        measurements: Object.fromEntries(Object.entries(fields)
+          .filter(([dimension, key]) => row[key] != null && ((category === 'shoes') === (dimension === 'foot_length')))
+          .map(([dimension, key]) => [dimension, row[key] as number])),
+      })),
+    },
+  });
+  const reference = result.reference_garment ? references.find((ref) => ref.id === result.reference_garment?.id) : undefined;
+  const comparison = result.comparisons.find((row) => row.size === result.recommended_size);
+  const deltas: SizeDimensionDelta[] = (comparison?.deltas ?? []).map((delta) => ({
+    key: delta.key, labelZh: labels[delta.key], referenceCm: delta.reference_cm, candidateCm: delta.candidate_cm,
+    deltaCm: delta.delta_cm, deltaText: delta.label,
+  }));
+  const reviewLimits: Record<SizeDimensionDelta['key'], number> = {
+    chest: 16, waist: 12, shoulder: 6, length: 12, sleeve: 10, hip: 16, inseam: 10, foot_length: 3,
+  };
+  const conflicts = reference ? deltas.filter((delta) => delta.deltaCm != null && Math.abs(delta.deltaCm) > reviewLimits[delta.key]) : [];
+  const recommendedSize = conflicts.length ? null : result.recommended_size;
+  const idx = sizeMatrix.findIndex((row) => row.sizeLabel === recommendedSize);
+  const known = deltas.filter((delta) => delta.deltaCm != null).length;
+  const confidence = !recommendedSize ? 'insufficient_data'
+    : reference && known >= 3 && reference.measurementReview?.sourceKind === 'measured' && merchantChart?.source !== 'ocr_image' ? 'high'
+    : known >= 2 ? 'medium' : 'low';
+  const shoeMissing = [
+    !sizeMatrix.some((row) => row.footLengthCm != null) ? '商家鞋内长或建议脚长' : '',
+    !fitProfile.bodyMeasurements.footLengthCm ? '脚长' : '',
+  ].filter(Boolean);
+  const missingFields = conflicts.length ? conflicts.map((delta) => delta.labelZh + '量法或数值')
+    : category === 'shoes' ? shoeMissing
+    : deltas.length ? deltas.filter((delta) => delta.deltaCm == null).map((delta) => delta.labelZh)
+    : ['可比较的参考衣或身体尺寸'];
   return {
-    productId: product.id,
-    productTitle: product.title,
-    skuLabel: product.skuSummary?.colorLabel || null,
-    recommendedSize: bestRow.sizeLabel,
-    adjacentSizes,
-    sizeMatrix: chart.rows,
-    referenceGarmentName: reference?.name || null,
-    referenceGarmentSize: reference?.labelSize || null,
-    deltas,
-    expectedFitFeel,
-    confidence,
-    confidenceLabel,
-    missingFields,
-    caveat: '基于同品类参考衣成衣尺寸比较；结果仅表示尺寸接近程度，面料弹性、量法和商家测量误差仍需核对。',
-    sourceChartUrl: chart?.sourceImageUrl ?? product.url,
+    ...context, recommendedSize,
+    adjacentSizes: idx < 0 ? [] : [sizeMatrix[idx - 1]?.sizeLabel, sizeMatrix[idx + 1]?.sizeLabel].filter((size): size is string => Boolean(size)),
+    referenceGarmentName: reference?.name ?? null, referenceGarmentSize: reference?.labelSize ?? null,
+    deltas, expectedFitFeel: conflicts.length ? '尺寸差异较大，请先核对' : result.expected_fit_feel ?? '待核对尺寸',
+    confidence, confidenceLabel: confidence === 'high' ? '较高' : confidence === 'medium' ? '中等' : confidence === 'low' ? '较低' : '数据不足',
+    missingFields, caveat: conflicts.length ? '最接近的尺码仍有较大尺寸差异，请核对参考衣和商家量法。'
+      : category === 'shoes' && shoeMissing.length ? '请补充' + shoeMissing.join('、') + '。'
+      : result.explanation,
+    baseTargetCm: result.base_target_cm, feedbackAdjustmentsCm: result.feedback_adjustments_cm,
   };
 }
 
@@ -2883,38 +2751,20 @@ export function buildFriendShareSummary(
   };
 }
 
-export function applyFitFeedbackToProfile(
-  profile: FitProfile,
-  entry: {
-    garmentOrProductId: string;
-    itemName: string;
-    sizeLabel: string | null;
-    tags: FitFeedbackTag[];
-    notes?: string;
-  },
-): FitProfile {
-  const nextPref = entry.tags.includes('too_tight')
-    ? 'relaxed'
-    : entry.tags.includes('too_loose')
-      ? 'regular'
-      : profile.fitPreference;
+export function applyFitFeedbackToProfile(profile: FitProfile, input: FitFeedbackInput): FitProfile {
+  const { feedbackId, revoke, ...entry } = input;
+  const existing = feedbackId ? profile.fitFeedback.find((record) => record.id === feedbackId)
+    : entry.category ? profile.fitFeedback.find((record) => record.garmentOrProductId === entry.garmentOrProductId &&
+        record.sizeLabel === entry.sizeLabel && record.category === entry.category && record.status !== 'revoked') : undefined;
+  if ((feedbackId || revoke) && !existing) throw new Error('找不到这条反馈');
+  const now = new Date().toISOString();
+  const saved = revoke && existing ? { ...existing, status: 'revoked' as const, updatedAt: now } : {
+    ...entry, id: existing?.id ?? `fitfb-${Date.now()}-${profile.revision}`, recordedAt: existing?.recordedAt ?? now, updatedAt: now, status: 'active' as const,
+  };
   return {
-    ...profile,
-    revision: profile.revision + 1,
-    fitPreference: nextPref,
-    fitFeedback: [
-      {
-        id: `fitfb-${Date.now()}`,
-        garmentOrProductId: entry.garmentOrProductId,
-        itemName: entry.itemName,
-        sizeLabel: entry.sizeLabel,
-        tags: entry.tags,
-        notes: entry.notes,
-        recordedAt: new Date().toISOString(),
-      },
-      ...profile.fitFeedback,
-    ],
-    updatedAt: new Date().toISOString(),
+    ...profile, revision: profile.revision + 1,
+    fitFeedback: [saved, ...profile.fitFeedback.filter((record) => record.id !== saved.id)],
+    updatedAt: now,
   };
 }
 

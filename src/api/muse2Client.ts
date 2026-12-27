@@ -6,7 +6,7 @@ import type {
   CalendarCardData,
   DiscoverFeedItem,
   DiscoverSubTab,
-  FitFeedbackTag,
+  FitFeedbackInput,
   FitProfile,
   GarmentCategory,
   GarmentLifecycleState,
@@ -232,7 +232,7 @@ export interface Muse2Client {
   recommendSize(fitProfile: FitProfile, product: MuseProduct, customChart?: ProductSizeChart | null): Promise<Muse2Result<SizeRecommendation>>;
   submitFitFeedback(
     fitProfile: FitProfile,
-    entry: { garmentOrProductId: string; itemName: string; sizeLabel: string | null; tags: FitFeedbackTag[]; notes?: string },
+    entry: FitFeedbackInput,
   ): Promise<Muse2Result<FitProfile>>;
   getSchedules(): Promise<Muse2Result<ProactiveSchedule[]>>;
   createSchedule(input: {
@@ -944,6 +944,14 @@ export function createMuse2Client(options: {
         item_name: entry.itemName,
         size_label: entry.sizeLabel,
         tags: entry.tags,
+        ...(entry.feedbackId ? { feedback_id: entry.feedbackId } : {}),
+        ...(entry.revoke ? { revoke: true } : {}),
+        ...(entry.category ? { category: entry.category } : {}),
+        ...(entry.fitPreference ? { fit_preference: entry.fitPreference } : {}),
+        ...(entry.purchasedMeasurementsCm ? { purchased_measurements_cm: entry.purchasedMeasurementsCm } : {}),
+        ...(entry.baseTargetCm ? { base_target_cm: entry.baseTargetCm } : {}),
+        ...(entry.chartRevision ? { chart_revision: entry.chartRevision } : {}),
+        ...(entry.shoeLengthBasis ? { shoe_length_basis: entry.shoeLengthBasis } : {}),
         ...(entry.notes ? { notes: entry.notes } : {}),
       });
       const saved = normalizeSnakeToCamel<FitProfile>(raw);

@@ -29,7 +29,7 @@ import {
 import { createMuse2Client } from '../api/muse2Client.ts';
 import type {
   DiscoverFeedItem,
-  FitFeedbackTag,
+  FitFeedbackInput,
   FitProfile,
   FittingRoomMode,
   GarmentLifecycleState,
@@ -423,13 +423,7 @@ export function Muse2DemoShell({
     notify(`已添加最合身参考衣：${ref.name}`);
   };
 
-  const handleSubmitFitFeedback = async (entry: {
-    garmentOrProductId: string;
-    itemName: string;
-    sizeLabel: string | null;
-    tags: FitFeedbackTag[];
-    notes?: string;
-  }) => {
+  const handleSubmitFitFeedback = async (entry: FitFeedbackInput) => {
     const res = await muse2Client.submitFitFeedback(fitProfile, entry);
     setFitProfile(res.data);
     notify('合身反馈已回写 FitProfile，未来尺码推荐将自动校准');
@@ -702,7 +696,6 @@ export function Muse2DemoShell({
                 onTriggerDream={() => void handleTriggerDream()}
                 onToggleSchedule={(s) => void handleToggleSchedule(s)}
                 onRunScheduleNow={(s) => void handleRunScheduleNow(s)}
-                onSubmitFitFeedback={(e) => void handleSubmitFitFeedback(e)}
                 onNotify={notify}
               />
             )}

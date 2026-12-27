@@ -1,6 +1,7 @@
 import type { ReferenceGarment } from './types/muse2';
 export type MeasurementReview = {
   sourceUrl?: string;
+  merchantOriginal?: { sizeLabel: string; values: Record<string, number>; units: Record<string, string>; methods: Record<string, string> };
   sourceKind?: 'merchant' | 'measured';
   rawValues?: Record<string, number>;
   girthMethod?: 'full' | 'flat' | 'unknown';

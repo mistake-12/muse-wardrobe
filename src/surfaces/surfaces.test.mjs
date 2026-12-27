@@ -137,6 +137,43 @@ test('Shoe charts compare merchant inner length against foot length and preserve
   assert.match(failed.caveat, /更大尺码/);
 });
 
+test('Merchant measurement review blocks ambiguous values and applies verified conversions', () => {
+  const fit = createInitialFitProfile();
+  const product = createInitialProducts().find((p) => p.id === 'prod-brown-leather');
+  const chart = {
+    productId: product.id, source: 'ocr_image', unit: 'mm', measurementMethod: 'mixed',
+    rows: [{sizeLabel:'L',chestCm:570,shoulderCm:440,reviewFields:['chestCm']}],
+    fieldMethods: { chestCm: 'unknown', shoulderCm: 'total' },
+  };
+  const pending = computeSizeRecommendation(fit, product, chart);
+  assert.equal(pending.recommendedSize, null);
+  assert.ok(pending.pendingReview.includes('胸围量法'));
+  const verified = { ...chart, fieldMethods: {...chart.fieldMethods,chestCm:'flat'}, rows: chart.rows.map(row => ({...row,reviewFields:[]})) };
+  const result = computeSizeRecommendation(fit, product, verified);
+  assert.equal(result.recommendedSize,'L');
+  assert.equal(result.sizeMatrix[0].chestCm,114);
+  assert.equal(result.merchantChart.rows[0].chestCm,570);
+  assert.equal(result.sizeMatrix[0].shoulderCm,44);
+  const onlyLength = {...fit,referenceGarments:[{name:'partial',category:'coat',measurementsCm:{length:70}}]};
+  assert.equal(computeSizeRecommendation(onlyLength,product,verified).recommendedSize,'L');
+});
+
+test('Confirmed purchase feedback changes the next webpage recommendation and revocation restores it', () => {
+  const product = createInitialProducts().find((p) => p.id === 'prod-brown-leather');
+  const fit = {...createInitialFitProfile(), fitPreference:'fitted'};
+  const chart = { source:'user_upload', unit:'cm', measurementMethod:'garment_circumference',
+    rows:[{sizeLabel:'M',chestCm:112},{sizeLabel:'L',chestCm:114}] };
+  const first = computeSizeRecommendation(fit,product,chart);
+  assert.equal(first.recommendedSize,'M');
+  const input = {category:'coat',fitPreference:'fitted',tags:['too_tight'],sizeLabel:'L',
+    purchasedMeasurementsCm:{chestCm:114},baseTargetCm:first.baseTargetCm,itemName:'已购外套'};
+  const one = applyFitFeedbackToProfile(fit,{...input,garmentOrProductId:'p1'});
+  const two = applyFitFeedbackToProfile(one,{...input,garmentOrProductId:'p2'});
+  assert.equal(computeSizeRecommendation(two,product,chart).recommendedSize,'L');
+  const revoked = applyFitFeedbackToProfile(two,{...input,garmentOrProductId:'p2',feedbackId:two.fitFeedback[0].id,revoke:true,tags:[]});
+  assert.equal(computeSizeRecommendation(revoked,product,chart).recommendedSize,'M');
+});
+
 test('Body archive keeps live write failures visible to the editor', async () => {
   const fit = createInitialFitProfile();
   const client = createMuse2Client({
@@ -632,6 +669,10 @@ test('Muse2Client live request bodies and query params pass strict OpenAPI Ajv20
     itemName: '深棕皮夹克',
     sizeLabel: 'L',
     tags: ['just_right'],
+    category: 'coat',
+    fitPreference: 'fitted',
+    purchasedMeasurementsCm: { chestCm: 114 },
+    baseTargetCm: { chestCm: 112 },
   });
   validateBody('post', '/fit-feedback', calls.at(-1).body);
 

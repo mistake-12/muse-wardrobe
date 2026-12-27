@@ -1019,10 +1019,6 @@ function registerProfiles(register, config) {
   register('POST', '/fit-feedback', async ({ db, owner, b }) => {
     const p = await profile(db, owner, 'fit_profiles', true);
     const next = applyFitFeedback(p, { ...b, id: randomUUID() });
-    next.fit_feedback = [
-      ...p.fit_feedback,
-      { ...next.fit_feedback.at(-1), item_name: b.item_name },
-    ];
     return saveFit(db, owner, next);
   });
   register(
@@ -1058,6 +1054,8 @@ function registerProfiles(register, config) {
         sku_label: b.sku_id ?? null,
         recommended_size: r.recommended_size,
         ...sizeRecommendationDetails(r),
+        ...(r.base_target_cm ? { base_target_cm: r.base_target_cm } : {}),
+        ...(r.feedback_adjustments_cm ? { feedback_adjustments_cm: r.feedback_adjustments_cm } : {}),
         expected_fit_feel: r.expected_fit_feel ?? r.explanation,
         confidence: r.confidence,
         missing_fields: r.missing_chart_fallback
