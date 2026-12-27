@@ -57,6 +57,8 @@ import {
   sizeRecommendationDetails,
   toSizeCardBlock,
   applyFitFeedback,
+  completeFeedbackTargets,
+  syncFeedbackReferences,
 } from '../../packages/size/index.mjs';
 import {
   runDailyOutfitBriefing,
@@ -932,6 +934,7 @@ async function profile(db, owner, table, lock = false) {
   return data;
 }
 async function saveFit(db, owner, p) {
+  const synchronized = syncFeedbackReferences(completeFeedbackTargets(p));
   const { id, owner_id, ...result } = await one(
     db,
     `UPDATE fit_profiles SET revision=revision+1,body_measurements=$2,fit_preference=$3,
@@ -940,8 +943,8 @@ async function saveFit(db, owner, p) {
       owner,
       p.body_measurements,
       p.fit_preference,
-      JSON.stringify(p.reference_garments),
-      JSON.stringify(p.fit_feedback),
+      JSON.stringify(synchronized.reference_garments),
+      JSON.stringify(synchronized.fit_feedback),
     ],
   );
   return result;
@@ -988,8 +991,8 @@ async function addMemory(db, owner, input) {
   return m;
 }
 function registerProfiles(register, config) {
-  register('GET', '/fit-profile', ({ db, owner }) =>
-    profile(db, owner, 'fit_profiles'),
+  register('GET', '/fit-profile', async ({ db, owner }) =>
+    syncFeedbackReferences(await profile(db, owner, 'fit_profiles')),
   );
   register('PUT', '/fit-profile', async ({ db, owner, b }) => {
     const p = await profile(db, owner, 'fit_profiles', true);
@@ -1060,7 +1063,7 @@ function registerProfiles(register, config) {
         confidence: r.confidence,
         missing_fields: r.missing_chart_fallback
           ? ['size_chart']
-          : r.missing_dimensions,
+          : [...new Set([...(r.missing_primary_dimensions ?? []), ...(r.missing_dimensions ?? [])])],
         caveat: r.explanation ? r.explanation + ' ' + r.disclaimer : r.disclaimer,
       };
       // SizeRecommendation is closed. Offer the card as a separate representation.

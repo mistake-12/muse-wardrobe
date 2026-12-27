@@ -16,33 +16,86 @@ const unitOf = (value) => /毫米|mm/i.test(value) ? 'mm' : /英寸|英吋|^in/i
 export function inferMerchantChart(text, rows) {
   const raw = text.normalize('NFKC');
   const units = [...new Set((raw.match(lengthUnits) ?? []).map(unitOf))];
-  const unit = units.length === 1 ? units[0] : 'unknown';
-  const fieldUnits = {}, fieldMethods = {};
-  // Only explicit labels establish a measurement method; values are never evidence by themselves.
+  const declaredUnits = [...new Set([...raw.matchAll(/(?:单位|UNIT)\s*[:：]?\s*(毫米|厘米|公分|英寸|英吋|mm|cm|inch(?:es)?|in)/gi)].map(match => unitOf(match[1])))];
+  const unit = declaredUnits.length === 1 ? declaredUnits[0] : units.length === 1 ? units[0] : 'unknown';
+  const fieldUnits = {}, fieldMethods = {}, ambiguousFields = [];
+  const clauses = raw.split(/[\r\n。；;，,]+/).map(line => line.trim()).filter(Boolean);
   for (const [key, aliases] of Object.entries(garmentHeaders)) {
     if (!rows.some((row) => row[key] != null)) continue;
-    const unitMatch = raw.match(new RegExp('(?:' + aliases + ')\\s*\\(?(毫米|厘米|公分|英寸|英吋|mm|cm|inch(?:es)?|in)\\)?', 'i'));
-    if (unitMatch) fieldUnits[key] = unitOf(unitMatch[1]);
+    const unitMatches = [...raw.matchAll(new RegExp('(?:' + aliases + ')\\s*\\(?(毫米|厘米|公分|英寸|英吋|mm|cm|inch(?:es)?|in)\\)?', 'gi'))];
+    const localUnits = [...new Set(unitMatches.map(match => unitOf(match[1])))];
+    if (localUnits.length === 1) fieldUnits[key] = localUnits[0];
+    else if (localUnits.length > 1 || (unit === 'unknown' && units.length > 1)) fieldUnits[key] = 'unknown';
+
     if (['chestCm', 'waistCm', 'hipCm'].includes(key)) {
       const name = key === 'chestCm' ? '胸' : key === 'waistCm' ? '腰' : '臀';
-      const flat = new RegExp('半' + name + '围|' + name + '宽|' + name + '围\\s*[(（]?(?:半围|平铺单面|单面宽|对折)').test(raw) ||
-        /全表.{0,8}(?:半围|单面宽)|围度.{0,6}(?:单面|半围)/.test(raw);
-      const full = new RegExp(name + '围\\s*[(（]?(?:整圈|全围|整围)|(?:整圈|全围|整围)' + name + '围').test(raw) ||
-        /围度.{0,6}(?:整圈|全围|整围)/.test(raw);
-      const body = new RegExp('(?:建议|适合|人体|净)' + name + '围|' + name + '围\\s*[(（](?:人体|净围)').test(raw);
-      fieldMethods[key] = body && !flat && !full ? 'body' : flat && !full && !body ? 'flat' :
-        full && !flat && !body ? 'full' : 'unknown';
+      const scoped = clauses.filter(line => line.includes(name + '围') || line.includes(name + '宽'));
+      const measurements = new Set();
+      for (const line of scoped) {
+        const body = new RegExp('(?:建议|适合|人体|净)' + name + '围|' + name + '围\\s*[(]?(?:人体|净围)').test(line);
+        const full = new RegExp(name + '围\\s*[(]?(?:整圈|全围|整围)|(?:整圈|全围|整围)' + name + '围').test(line) ||
+          /平铺.{0,16}(?:乘以?\s*2|[×xX*]\s*2|两倍|加倍)|绕.{0,8}(?:一圈|整圈)|测量.{0,8}(?:整圈|全围)/.test(line);
+        const flat = new RegExp('半' + name + '围|' + name + '宽|' + name + '围\\s*[(]?(?:半围|平铺单面|单面宽|对折)').test(line) ||
+          /平铺.{0,12}(?:单面|横向|横量|两端|宽度)|(?:腋下|腰头).{0,12}(?:直线|横量|平量)/.test(line);
+        // A description that explicitly doubles a flat width defines a full circumference.
+        if (body) measurements.add('body');
+        if (full) measurements.add('full');
+        else if (flat && !body) measurements.add('flat');
+      }
+      if (!measurements.size) {
+        if (/全表.{0,8}(?:半围|单面宽)|围度.{0,6}(?:单面|半围)/.test(raw)) measurements.add('flat');
+        if (/围度.{0,6}(?:整圈|全围|整围)/.test(raw)) measurements.add('full');
+      }
+      fieldMethods[key] = measurements.size === 1 ? [...measurements][0] : 'unknown';
+      if (measurements.size > 1) ambiguousFields.push(key);
     } else if (key === 'shoulderCm') {
-      const single = /单肩(?:长|宽)|肩宽\s*[(（]?单肩/.test(raw);
-      const total = /总肩宽|肩宽\s*[(（]?(?:总|两肩|左右肩)|左右肩点|两肩点/.test(raw);
+      const scoped = clauses.filter(line => /肩宽|单肩|肩长|肩点/.test(line)).join('\n');
+      const single = /单肩(?:长|宽)|肩宽\s*[(]?单肩|领口.{0,12}(?:肩点|肩端)|颈点.{0,12}肩点/.test(scoped);
+      const total = /总肩宽|肩宽\s*[(]?(?:总|两肩|左右肩)|左右肩点|两肩点|左肩.{0,12}右肩|两侧肩线/.test(scoped);
       fieldMethods[key] = single && !total ? 'single' : total && !single ? 'total' : 'unknown';
+      if (single && total) ambiguousFields.push(key);
     } else fieldMethods[key] = 'length';
   }
-  const measurementNotes = raw.split(/\r?\n/).map(line => line.trim()).filter(line =>
+  const measurementNotes = clauses.filter(line =>
     /肩宽|胸围|腰围|臀围|袖长|衣长|裤长/.test(line) && /测量|平铺|肩点|整圈|单肩|误差|量法/.test(line)
   ).slice(0, 4).map(line => line.slice(0, 160));
-  return { unit, fieldUnits, fieldMethods, ...(measurementNotes.length ? { measurementNotes } : {}) };
+  return { unit, fieldUnits, fieldMethods, ...(ambiguousFields.length ? { ambiguousFields } : {}), ...(measurementNotes.length ? { measurementNotes } : {}) };
 }
+export function parseBodyGuidance(text) {
+  const lines = text.normalize('NFKC').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const header = lines.find(line => /尺码|SIZE/i.test(line) && /身高/.test(line) && /体重/.test(line));
+  if (!header) return null;
+  const fields = [...header.matchAll(/身高|体重|衣长/g)].map(match => match[0]);
+  if (new Set(fields).size !== fields.length) return null;
+  const weightScale = /体重\s*[(（]?\s*斤/.test(header) ? 0.5 : 1;
+  const rows = [];
+  for (const line of lines.slice(lines.indexOf(header) + 1)) {
+    const match = /^(XS|S|M|L|XL|XXL|XXXL|[2-6]XL)\s+(.+)$/i.exec(line);
+    if (!match) continue;
+    const tokens = [...match[2].matchAll(/(\d+(?:\.\d+)?)(?:\s*[-~～—至]\s*(\d+(?:\.\d+)?))?/g)];
+    if (tokens.length !== fields.length) continue;
+    const row = { sizeLabel: match[1].toUpperCase(), suggestedBody: {} };
+    fields.forEach((field, i) => {
+      const [, first, last] = tokens[i];
+      const min = Number(first), max = Number(last ?? first);
+      if (field === '身高' && last && min >= 80 && max <= 250 && min <= max) row.suggestedBody.heightCm = [min, max];
+      if (field === '体重' && last && min * weightScale >= 25 && max * weightScale <= 250 && min <= max) row.suggestedBody.weightKg = [min * weightScale, max * weightScale];
+      if (field === '衣长' && !last && min > 0 && min < 200) row.lengthCm = min;
+    });
+    if (row.suggestedBody.heightCm || row.suggestedBody.weightKg) rows.push(row);
+  }
+  return rows.length >= 2 && new Set(rows.map(row => row.sizeLabel)).size === rows.length ? rows : null;
+}
+
+export function mergeBodyGuidance(garmentRows, guidanceRows) {
+  if (!garmentRows) return guidanceRows;
+  if (!guidanceRows) return garmentRows;
+  return garmentRows.map(row => {
+    const guidance = guidanceRows.find(item => item.sizeLabel === row.sizeLabel);
+    return guidance ? { ...row, suggestedBody: guidance.suggestedBody } : row;
+  });
+}
+
 export function parseChartText(text) {
   const lines = text.split('\n').map(s=>s.trim()).filter(Boolean);
   const compact = s => s.replace(/\s+/g,'');
@@ -112,7 +165,7 @@ export function parseShoeChartText(text, { preserveRaw = false, guidance = false
 
 export function parseRowChart(header, text) {
  const names = header.replace(/\s+/g, '');
- const map = { 下摆宽: null };
+ const map = { 下摆宽: null, 下摆: null };
  for (const [key, aliases] of Object.entries(garmentHeaders)) {
    for (const alias of aliases.split('|')) map[alias] = key;
  }
@@ -120,7 +173,7 @@ export function parseRowChart(header, text) {
  if(columns.length < 2 || new Set(columns.filter(Boolean)).size !== columns.filter(Boolean).length) return null;
  const rows=[];
  for(const line of text.split('\n')) {
-  const match=line.trim().match(/^(XS|S|M|L|XL|[2-6]XL)\s+(.+)$/); if(!match)continue;
+  const match=line.trim().match(/^(XS|S|M|L|XL|XXL|XXXL|[2-6]XL)\s+(.+)$/); if(!match)continue;
   const tail=match[2].replace(/^\d{3}\s*\/\s*\d{2,3}[A-C]?\s*/i,'').split(/建议/)[0];
   const numbers=tail.match(/\d+(?:\.\d+)?/g)?.map(Number);
   if(!numbers || numbers.length!==columns.length)continue;
@@ -174,11 +227,11 @@ export function registerAutoSizeChart({route,pool,config}){
   const permitted=await one(pool,"SELECT 1 FROM tool_calls WHERE owner_id=$1 AND name='search_products' AND result->'data' @> $2::jsonb LIMIT 1",[owner,JSON.stringify([{id}])]);
   const snapshot=permitted?true:await one(pool,"SELECT 1 FROM product_snapshots WHERE owner_id=$1 AND external_id=$2 LIMIT 1",[owner,id]);
   if(!snapshot && !importing)fail(404,'product_missing','请先搜索或选择该商品');
-  const key=digest(['auto-size-ocr-v2',owner,id]);
+  const key=digest(['auto-size-ocr-v3',owner,id]);
   const cached=await one(pool,'SELECT data FROM inspiration_cache WHERE cache_key=$1 AND expires_at>now()',[key]);
   if(cached?.data) {
     const data = cached.data;
-    if (data.raw_text && !data.chart.measurementNotes && !data.chart.rows.some(row => row.footLengthCm != null)) {
+    if (data.raw_text && !data.chart.rows.some(row => row.footLengthCm != null)) {
       const metadata = inferMerchantChart(data.raw_text, data.chart.rows);
       return { ...data, chart: { ...data.chart, ...metadata }, cached: true };
     }
@@ -195,7 +248,9 @@ export function registerAutoSizeChart({route,pool,config}){
    const worker=await createWorker(['eng','chi_sim'],1,{cachePath:'.local/ocr'});
    try{
     await worker.setParameters({tessedit_pageseg_mode:'3'});
-    for(const source of urls){
+    let garment = null, guidance = null, firstResultIndex = -1;
+    for(const [index, source] of urls.entries()){
+     if (firstResultIndex >= 0 && index > firstResultIndex + 8) break;
      try{
       const url=new URL(source);if(/^g\.search\d*\.alicdn\.com$/.test(url.hostname))url.hostname='img.alicdn.com';
       const bytes=await readImage(url);const meta=await sharp(bytes,{limitInputPixels:30000000}).metadata();
@@ -204,29 +259,39 @@ export function registerAutoSizeChart({route,pool,config}){
       await worker.setParameters({tessedit_pageseg_mode:'3'});
       const {data}=await worker.recognize(image);
       let shoe = parseShoeChartText(data.text,{preserveRaw:true}) ?? parseShoeChartText(data.text,{preserveRaw:true,guidance:true});
-      let rows=shoe?.rows ?? parseChartText(data.text);
-      if(!rows && /(?:cm|厘米|mm|毫米|inch|英寸)/i.test(data.text)) {
+      let bodyRows = parseBodyGuidance(data.text);
+      let rows=shoe?.rows ?? parseChartText(data.text) ?? parseRowChart(data.text.split('\n').find(line => /尺码|SIZE/i.test(line)) ?? '', data.text);
+      if(!rows && !bodyRows && /(?:cm|厘米|mm|毫米|inch|英寸)/i.test(data.text)) {
         const table=await readDarkHeader(image,worker);
         if(table?.rows){rows=table.rows;data.text=table.text;}
       }
-      if(!rows && /(?:cm|厘米|毫米|鞋\s*内\s*长|尺码|SIZE|^(?:XS|S|M|L|XL|[2-6]XL)\s+\d)/im.test(data.text)) {
+      if(!rows && !bodyRows && /(?:cm|厘米|毫米|鞋\s*内\s*长|尺码|SIZE|^(?:XS|S|M|L|XL|XXL|XXXL|[2-6]XL)\s+\d)/im.test(data.text)) {
         await worker.setParameters({tessedit_pageseg_mode:'6'});
         const enlarged=await sharp(bytes).resize({width:1800,height:5000,fit:'inside'}).png().toBuffer();
         const body=await worker.recognize(enlarged);
         shoe=parseShoeChartText(body.data.text,{preserveRaw:true}) ?? parseShoeChartText(body.data.text,{preserveRaw:true,guidance:true});
-        rows=shoe?.rows ?? parseChartText(body.data.text);
-        if(rows) data.text=body.data.text;
+        bodyRows = parseBodyGuidance(body.data.text);
+        rows=shoe?.rows ?? parseChartText(body.data.text) ?? parseRowChart(body.data.text.split('\n').find(line => /尺码|SIZE/i.test(line)) ?? '', body.data.text);
+        if(rows || bodyRows) data.text=body.data.text;
         else try { const table=await recognizeTableCells(bytes,body.data.text); if(table?.rows) { rows=table.rows;data.text=table.text+'\n'+body.data.text; } } catch (error) { console.warn('Supplementary size OCR unavailable:',error.code??'ocr_error'); }
       }
-      if(!rows)continue;
-      const metadata = shoe ? { unit: shoe.unit, fieldMethods: shoe.fieldMethods } : inferMerchantChart(data.text, rows);
-      const result={chart:{productId:req.params.id,chartRev:1,measurementMethod:'mixed',source:'ocr_image',sourceImageUrl:source,rows,parsedAt:new Date().toISOString(),...metadata},
-       note:rows.some(row=>row.footLengthCm!=null)
-        ?'鞋履尺寸来自商家详情图识别，请对照原图核对。'
-        :'已获取商家尺码表。',raw_text:data.text,cached:false};
+      if (!rows && !bodyRows) continue;
+      if (firstResultIndex < 0) firstResultIndex = index;
+      if (bodyRows && !guidance) guidance = { rows: bodyRows, text: data.text, source };
+      if (rows && !garment && (!bodyRows || rows.some(row => row.chestCm != null || row.waistCm != null || row.hipCm != null || row.footLengthCm != null))) {
+        garment = { rows, text: data.text, source, shoe };
+      }
+      if (shoe || (garment && guidance)) break;
+     } catch {}
+    }
+    const selected = garment ?? guidance;
+    if (selected) {
+      const rows = garment?.shoe ? garment.rows : mergeBodyGuidance(garment?.rows, guidance?.rows);
+      const metadata = garment?.shoe ? { unit: garment.shoe.unit, fieldMethods: garment.shoe.fieldMethods } : inferMerchantChart(selected.text, rows);
+      const result = { chart: { productId: req.params.id, chartRev: 1, measurementMethod: 'mixed', source: 'ocr_image', sourceImageUrl: selected.source, rows, parsedAt: new Date().toISOString(), ...metadata },
+        note: garment?.shoe ? '鞋履尺寸来自商家详情图识别，请对照原图核对。' : '已获取商家尺码表。', raw_text: selected.text, cached: false };
       await pool.query("INSERT INTO inspiration_cache(cache_key,data,expires_at) VALUES($1,$2,now()+interval '7 days') ON CONFLICT(cache_key) DO UPDATE SET data=excluded.data,expires_at=excluded.expires_at",[key,result]);
       return result;
-     }catch{}
     }
     fail(422,'size_chart_unreadable','详情图片中未识别到可靠尺码表，请查看商家原图');
    }finally{await worker.terminate();}

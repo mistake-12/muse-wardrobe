@@ -7,11 +7,14 @@ import {
 } from '../domain/muse2.mjs';
 import {
   calibrationFromHistory,
+  syncFeedbackReferences,
+  isFeedbackReference,
+  referenceFeedbackId,
   normalizeBodyArchive,
   normalizeReferenceGarment,
   selectBestReferenceGarment,
 } from './archive.mjs';
-import { coreDimensions, fallbackPrompt, girths, parseSizeChart } from './parser.mjs';
+import { coreDimensions, primaryDimensions, fallbackPrompt, girths, parseSizeChart } from './parser.mjs';
 
 const ease = { slim: -1, fitted: 0, regular: 1.5, relaxed: 3.5, oversized: 6, unspecified: 1.5 };
 const confidenceLabels = { high: '高', medium: '中', low: '低', insufficient_data: '资料不足' };
@@ -118,7 +121,7 @@ export function compareSizesAgainstReference({
       totalWeight = 0;
     for (const { key, delta_cm } of known) {
       // Girth determines ease. Length, shoulder and sleeve track the reference unless calibrated.
-      const weight = girths.includes(key) ? 3 : 1;
+      const weight = girths.includes(key) ? 3 : key === 'shoulder' ? 2 : 1;
       loss += weight * Math.abs(delta_cm - offsets[key]);
       totalWeight += weight;
     }
@@ -167,6 +170,36 @@ function bodyTarget(body, category, shoeLengthBasis) {
   return { category, measurements, ease_cm };
 }
 
+// Only fill previously missing targets using newly available measured evidence.
+export function completeFeedbackTargets(profile, now = new Date().toISOString()) {
+  const fit_feedback = (profile.fit_feedback ?? []).map(entry => {
+    if (entry.status === 'revoked' || !entry.category || !entry.purchased_measurements_cm ||
+      (entry.category === 'shoes' && entry.shoe_length_basis !== 'inner_length')) return entry;
+    const dimensions = coreDimensions(entry.category);
+    const measurements = {};
+    const before = entry.base_target_cm ?? {};
+    for (const key of dimensions) {
+      const field = key === 'foot_length' ? 'footLengthCm' : key + 'Cm';
+      const value = entry.purchased_measurements_cm[field];
+      if (Number.isFinite(value) && value > 0) measurements[key] = value;
+    }
+    if (!Object.keys(measurements).some(key => before[key === 'foot_length' ? 'footLengthCm' : key + 'Cm'] == null)) return entry;
+    const result = recommendSize({
+      fitProfile: { ...profile, reference_garments: (profile.reference_garments ?? []).filter(reference => !isFeedbackReference(reference)), fit_feedback: [], fit_preference: entry.fit_preference ?? profile.fit_preference },
+      category: entry.category,
+      shoeLengthBasis: entry.shoe_length_basis ?? 'inner_length',
+      sizeChart: { rows: [{ size: entry.size_label ?? 'actual', measurements }] },
+    });
+    const targets = { ...before };
+    for (const [key, value] of Object.entries(result.base_target_cm ?? {})) {
+      if (targets[key] == null && entry.purchased_measurements_cm[key] != null) targets[key] = value;
+    }
+    if (Object.keys(targets).length === Object.keys(before).length) return entry;
+    return { ...entry, base_target_cm: targets, updated_at: now };
+  });
+  return { ...profile, fit_feedback };
+}
+
 export function recommendSize({
   fitProfile = {},
   sizeChart,
@@ -176,7 +209,7 @@ export function recommendSize({
   shoeLengthBasis = 'inner_length',
   fitPreference = fitProfile.fit_preference,
 } = {}) {
-  const profile = validateFitProfile({ ...fitProfile, fit_preference: fitPreference });
+  const profile = syncFeedbackReferences(validateFitProfile({ ...fitProfile, fit_preference: fitPreference }));
   const preference = profile.fit_preference === 'unspecified' ? 'regular' : profile.fit_preference;
   const chart = chartOf(sizeChart ?? product.size_chart, category);
   const result = {
@@ -205,11 +238,13 @@ export function recommendSize({
   const comparableDimensions = [...new Set(chart.rows.flatMap((row) =>
     Object.entries(row.measurements).filter(([, value]) => value.measurement_type !== 'body_circumference').map(([key]) => key),
   ))];
-  const ref = selectBestReferenceGarment(profile, {
+  const primary = primaryDimensions(category, Object.keys(chart.measurement_type_by_key ?? {}));
+  let ref = selectBestReferenceGarment(profile, {
     category,
     referenceGarmentId,
     preferredFit: preference,
     comparableDimensions,
+    requiredAny: primary,
   });
   const keys = Object.keys(chart.measurement_type_by_key ?? {});
   const inferred =
@@ -218,14 +253,17 @@ export function recommendSize({
       : keys.includes('foot_length')
         ? 'shoes'
         : 'top';
-  const baseline =
-    ref ?? bodyTarget(normalizeBodyArchive(profile.body_measurements), category ?? inferred, shoeLengthBasis);
+  const body = bodyTarget(normalizeBodyArchive(profile.body_measurements), category ?? inferred, shoeLengthBasis);
+  if (ref && isFeedbackReference(ref) && !referenceGarmentId &&
+    primary.some(key => body.measurements[key] && comparableDimensions.includes(key))) ref = null;
+  const baseline = ref ?? body;
   if (ref) {
     const { id, garment_id, name, category, brand, label_size } = ref;
     result.reference_garment = { id, garment_id, name, category, brand, label_size };
     result.basis = 'reference_garment';
-    result.explanation =
-      '与参考衣物「' + (name || label_size || '已拥有的衣物') + '」的实测尺寸逐项对比。';
+    result.explanation = isFeedbackReference(ref)
+      ? '与实穿刚刚好的参考衣「' + (name || label_size || '已拥有的衣物') + '」的确认尺寸逐项对比。'
+      : '与参考衣物「' + (name || label_size || '已拥有的衣物') + '」的实测尺寸逐项对比。';
   } else {
     result.basis = 'body_plus_ease';
     result.ease_allowance_cm = baseline.ease_cm;
@@ -241,7 +279,7 @@ export function recommendSize({
   });
   result.wash_notes = target.wash_notes;
   result.shrinkage_cm = target.shrinkage_cm;
-  const calibration = calibrationFromHistory(profile.fit_feedback, {
+  const calibration = calibrationFromHistory(completeFeedbackTargets(profile).fit_feedback.filter(entry => entry.id !== referenceFeedbackId(ref)), {
     category: category ?? inferred, fitPreference: preference, shoeLengthBasis,
   });
   const dimensions = coreDimensions(category ?? baseline.category, Object.keys(baseline.measurements));
@@ -260,7 +298,12 @@ export function recommendSize({
     .filter((delta) => delta.reference_cm != null)
     .map(({ key, reference_cm }) => [fieldName(key), round(reference_cm + (baseOffsets[key] ?? 0))]));
   // Body baselines already include the minimum girth or shoe-length allowance.
-  const candidates = result.comparisons.filter((row) => row.score != null);
+  const primaryCount = row => row.deltas.filter(delta => primary.includes(delta.key) && delta.delta_cm != null).length;
+  const candidates = result.comparisons.filter(row => row.score != null && primaryCount(row) > 0);
+  const primaryLabels = { chest: '胸围', waist: '腰围', hip: '臀围', foot_length: '脚长与商家鞋内长或建议脚长' };
+  if (!candidates.length) {
+    return { ...result, missing_primary_dimensions: primary, explanation: '关键尺寸不足，请补充' + primary.map(key => primaryLabels[key] ?? key).join('、') + '后再选码。' };
+  }
   const eligible = ref
     ? candidates
     : candidates.filter(
@@ -279,7 +322,7 @@ export function recommendSize({
   }
   // Prefer complete evidence. Within equal coverage lower mean error wins, then merchant order.
   const best = eligible.sort(
-    (a, b) => b.matched_dimensions - a.matched_dimensions || a.score - b.score,
+    (a, b) => primaryCount(b) - primaryCount(a) || b.matched_dimensions - a.matched_dimensions || a.score - b.score,
   )[0];
   if (!best) {
     return {
@@ -289,11 +332,12 @@ export function recommendSize({
         : '缺少可比较的成衣尺寸，请补充同类参考衣物实测值、身体尺寸或商家成衣尺码表。',
     };
   }
+  result.missing_primary_dimensions = primary.filter(key => !best.deltas.some(delta => delta.key === key && delta.delta_cm != null));
   result.recommended_size = best.size;
   result.expected_fit_feel = !ref && baseline.category === 'shoes'
     ? shoeLengthBasis === 'recommended_foot' ? '达到商家建议脚长' : '鞋内长达到估算留量'
     : best.expected_fit_feel;
-  result.confidence = ref
+  result.confidence = result.missing_primary_dimensions.length || best.matched_dimensions === 1 ? 'low' : ref
     ? best.matched_dimensions >= 3
       ? 'high'
       : 'medium'

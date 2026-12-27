@@ -32,6 +32,13 @@ export function coreDimensions(category, keys = []) {
   return ['chest', 'length', 'shoulder', 'sleeve'];
 }
 
+export function primaryDimensions(category, keys = []) {
+  const dimensions = coreDimensions(category, keys);
+  if (dimensions.includes('foot_length')) return ['foot_length'];
+  if (dimensions.includes('chest')) return category === 'dress' ? ['chest', 'waist', 'hip'] : ['chest'];
+  return dimensions.filter(key => key === 'waist' || key === 'hip');
+}
+
 function unitIn(text) {
   if (/毫米|\bmm\b/i.test(text)) return 'mm';
   if (/英寸|英吋|inch(?:es)?\b|\bin\b|["″]/i.test(text)) return 'inch';

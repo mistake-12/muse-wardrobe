@@ -13,6 +13,7 @@ import {
   normalizeReferenceGarment,
   selectBestReferenceGarment,
   applyFitFeedback,
+  completeFeedbackTargets,
   compareSizesAgainstReference,
   recommendSize,
   toSizeCardBlock,
@@ -250,8 +251,8 @@ test('preference changes targets without rewriting deltas and wash allowance cha
   }
   assert.equal(recommend({ fitPreference: 'oversized' }).recommended_size, 'XL');
   const rows = [
-    { size: 'M', length: 67 },
-    { size: 'L', length: 69 },
+    { size: 'M', chest: 112, length: 67 },
+    { size: 'L', chest: 112, length: 69 },
   ];
   assert.equal(recommend({ sizeChart: rows }).recommended_size, 'M');
   const wash = recommend({ sizeChart: rows, product: { ...product, wash_notes: '洗后缩水约2cm' } });
@@ -354,22 +355,43 @@ test('fit feedback updates like-category targets gradually and is reversible', (
   const once = applyFitFeedback(profile, { ...base, id: 'fb-1', garment_or_product_id: 'p1' });
   assert.equal(once.revision, profile.revision + 1);
   assert.deepEqual(once.fit_feedback[0].tags, ['too_tight']);
-  assert.equal(recommend({...options,fitProfile:once}).feedback_adjustments_cm.chestCm, 1);
+  assert.equal(recommend({...options,fitProfile:once}).feedback_adjustments_cm.chestCm, 0.1);
   const twice = applyFitFeedback(once, { ...base, id: 'fb-2', garment_or_product_id: 'p2' });
   const updated = recommend({...options,fitProfile:twice});
-  assert.equal(updated.recommended_size,'L');
-  assert.equal(updated.feedback_adjustments_cm.chestCm,1.6);
+  assert.equal(updated.recommended_size,'M');
+  assert.equal(updated.feedback_adjustments_cm.chestCm,0.3);
   const otherCategory = applyFitFeedback(twice, { ...base, id:'fb-3', garment_or_product_id:'p3', category:'bottom' });
-  assert.equal(recommend({...options,fitProfile:otherCategory}).feedback_adjustments_cm.chestCm,1.6);
+  assert.equal(recommend({...options,fitProfile:otherCategory}).feedback_adjustments_cm.chestCm,0.3);
   const edited = applyFitFeedback(otherCategory, { ...base, feedback_id:'fb-2', garment_or_product_id:'p2', tags:['just_right'], purchased_measurements_cm:{chestCm:112} });
   assert.equal(edited.fit_feedback.length,3);
   assert.equal(recommend({...options,fitProfile:edited}).recommended_size,'M');
   const revoked=applyFitFeedback(edited,{feedback_id:'fb-1',garment_or_product_id:'p1',revoke:true,tags:[]});
   assert.equal(recommend({...options,fitProfile:revoked}).feedback_adjustments_cm.chestCm,undefined);
   assert.equal(revoked.fit_feedback.find(entry=>entry.id==='fb-1').status,'revoked');
-  assert.equal(recommend({...options,fitProfile:validateFitProfile(twice)}).recommended_size,'L');
+  assert.equal(recommend({...options,fitProfile:validateFitProfile(twice)}).recommended_size,'M');
   assert.throws(() => applyFitFeedback(once, {tags:['bad']}), {code:'invalid_fit_feedback_tag'});
   for (const tag of FIT_FEEDBACK_TAGS) assert.equal(applyFitFeedback({}, { tags:[tag] }).revision,1);
+});
+
+test('Delayed feedback completion preserves prior values and excludes revoked records', () => {
+  const original = applyFitFeedback({}, {
+    id:'actual-xl',garment_or_product_id:'834599731618',size_label:'XL',category:'top',
+    fit_preference:'fitted',tags:['just_right'],recorded_at:'2026-12-01T00:00:00Z',
+  });
+  const dimensions = applyFitFeedback(original, {
+    feedback_id:'actual-xl',garment_or_product_id:'834599731618',size_label:'XL',category:'top',
+    tags:['too_loose'],complete_missing:true,purchased_measurements_cm:{chestCm:86,lengthCm:66},
+  });
+  assert.deepEqual(dimensions.fit_feedback[0].tags,['just_right']);
+  assert.equal(dimensions.fit_feedback[0].recorded_at,original.fit_feedback[0].recorded_at);
+  const supplemented = completeFeedbackTargets({...dimensions,reference_garments:[
+    {id:'sim-ref',name:'模拟参考衣',category:'top',measurements:{chest:84,length:66}},
+  ]});
+  assert.equal(supplemented.fit_feedback[0].base_target_cm.chestCm,84);
+  const revoked = applyFitFeedback(supplemented,{feedback_id:'actual-xl',garment_or_product_id:'834599731618',revoke:true,tags:[]});
+  const stale = applyFitFeedback(revoked,{feedback_id:'actual-xl',garment_or_product_id:'834599731618',size_label:'XL',category:'top',tags:['just_right'],complete_missing:true,purchased_measurements_cm:{chestCm:90}});
+  assert.equal(stale.fit_feedback[0].status,'revoked');
+  assert.equal(stale.fit_feedback[0].purchased_measurements_cm.chestCm,86);
 });
 
 test('SizeCard validates, cites the owned garment, and keeps structured rows and actionable feedback', () => {

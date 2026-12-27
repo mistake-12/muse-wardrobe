@@ -1,9 +1,6 @@
 import {
   AlertTriangle,
-  ArrowUpRight,
   Ruler,
-  ShoppingBag,
-  Upload,
 } from 'lucide-react';
 import {
   type GenerativeCardAction,
@@ -11,7 +8,7 @@ import {
 } from '../../types/muse2';
 import { CardChrome } from '../CardChrome';
 import { sizeColumns } from '../../size-measurements.ts';
-import { formatMeasureCm, safeExternalUrl, sanitizePlainText } from '../utils';
+import { formatMeasureCm, sanitizePlainText } from '../utils';
 
 export type SizeCardProps = {
   card: SizeCardType;
@@ -29,7 +26,6 @@ export function SizeCard({
   const rec = card.data?.recommendation;
   const emit = (action: GenerativeCardAction) => onAction?.(action, card);
 
-  const safeChartUrl = safeExternalUrl(rec?.sourceChartUrl);
   const rows = Array.isArray(rec?.sizeMatrix) ? rec.sizeMatrix : [];
   const deltas = Array.isArray(rec?.deltas) ? rec.deltas.filter((delta) => delta.key !== 'inseam') : [];
   const columns = sizeColumns(undefined, rows);
@@ -88,68 +84,14 @@ export function SizeCard({
       footer={
         rec ? (
           <>
-            <button
-              type="button"
-              className="gen-btn gen-btn--primary"
-              onClick={() =>
-                emit({
-                  id: 'add_to_fitting_room',
-                  label: '加入试衣间',
-                  variant: 'primary',
-                  targetRef: rec.productId,
-                  payload: {
-                    productId: rec.productId,
-                    itemName: rec.productTitle,
-                    selectedSize: rec.recommendedSize,
-                  },
-                })
-              }
-            >
-              <ShoppingBag size={13} />
-              加入试衣间
-            </button>
-
-            {safeChartUrl ? (
-              <a
-                href={safeChartUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                referrerPolicy="no-referrer"
-                className="gen-btn"
-                onClick={() =>
-                  emit({
-                    id: 'open_source',
-                    label: '查看商家尺码表',
-                    variant: 'secondary',
-                    targetRef: rec.productId,
-                    payload: { url: safeChartUrl, productId: rec.productId },
-                  })
-                }
-              >
-                查看商家尺码表
-                <ArrowUpRight size={12} />
-              </a>
-            ) : (
-              <button
-                type="button"
-                className="gen-btn"
-                onClick={() =>
-                  emit({
-                    id: 'ask_lumi',
-                    label: '补传尺码表截图',
-                    variant: 'secondary',
-                    targetRef: rec.productId,
-                    payload: {
-                      productId: rec.productId,
-                      prompt: `我想补充上传「${rec.productTitle}」的商家尺码表截图来重新计算尺码。`,
-                    },
-                  })
-                }
-              >
-                <Upload size={13} />
-                补传尺码表
-              </button>
-            )}
+            <button type="button" className="gen-btn gen-btn--primary" onClick={() => emit({
+              id: 'check_size', label: '查看尺码', targetRef: rec.productId,
+              payload: { productId: rec.productId },
+            })}><Ruler size={13} /> 查看尺码</button>
+            <button type="button" className="gen-btn" onClick={() => emit({
+              id: 'submit_fit_feedback', label: '记录实穿反馈', targetRef: rec.productId,
+              payload: { productId: rec.productId },
+            })}>记录实穿反馈</button>
           </>
         ) : undefined
       }
@@ -277,10 +219,7 @@ export function SizeCard({
             </div>
           )}
 
-          <button type="button" className="gen-btn" onClick={() => emit({
-            id: 'check_size', label: '记录实穿反馈', targetRef: rec.productId,
-            payload: { productId: rec.productId },
-          })}>记录实穿反馈</button>
+
         </>
       )}
     </CardChrome>

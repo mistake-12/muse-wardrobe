@@ -33,6 +33,7 @@ import {
   applyFitFeedbackToProfile,
   applyStyleQuizResults,
   computeSizeRecommendation,
+  completeLocalFeedbackTargets,
   computeWardrobeDiagnosis,
   createInitialDiscoverFeed,
   createInitialFitProfile,
@@ -299,7 +300,7 @@ function cleanDisplayProductTitle(raw: string): string {
   return (cleaned || raw).slice(0, 22);
 }
 
-function adaptBackendProduct(raw: Record<string, unknown>): MuseProduct {
+export function adaptBackendProduct(raw: Record<string, unknown>): MuseProduct {
   const shop = (raw.shop as Record<string, unknown> | undefined) ?? {};
   const gain = (raw.wardrobeGain as Record<string, unknown> | undefined) ?? {};
   const combos = Array.isArray(gain.combinations) ? gain.combinations : [];
@@ -861,7 +862,7 @@ export function createMuse2Client(options: {
         fitPreference,
         updatedAt: new Date().toISOString(),
       };
-      if (!isLive || !api) return { data: next, provenance: 'demo_sample' };
+      if (!isLive || !api) return { data: completeLocalFeedbackTargets(next), provenance: 'demo_sample' };
       const raw = await api.put<unknown>('/fit-profile', {
         expected_revision: current.revision,
         body_measurements: bodyMeasurementsPayload(measurements),
@@ -901,7 +902,7 @@ export function createMuse2Client(options: {
           return saved;
       };
       if (isLive && api) return { data: await persist(), provenance: 'live' as const };
-      return { data: next, provenance: 'demo_sample' as const };
+      return { data: completeLocalFeedbackTargets(next), provenance: 'demo_sample' as const };
     },
 
     async recommendSize(fitProfile, product, customChart) {
@@ -945,6 +946,7 @@ export function createMuse2Client(options: {
         size_label: entry.sizeLabel,
         tags: entry.tags,
         ...(entry.feedbackId ? { feedback_id: entry.feedbackId } : {}),
+        ...(entry.completeMissing ? { complete_missing: true } : {}),
         ...(entry.revoke ? { revoke: true } : {}),
         ...(entry.category ? { category: entry.category } : {}),
         ...(entry.fitPreference ? { fit_preference: entry.fitPreference } : {}),

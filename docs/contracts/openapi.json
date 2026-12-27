@@ -12749,7 +12749,8 @@
                   "sizeLabel": { "type": "string" },
                   "values": { "type": "object", "additionalProperties": { "type": "number" } },
                   "units": { "type": "object", "additionalProperties": { "type": "string" } },
-                  "methods": { "type": "object", "additionalProperties": { "type": "string" } }
+                  "methods": { "type": "object", "additionalProperties": { "type": "string" } },
+                  "reviewChoice": { "enum": ["standard", "merchant"] }
                 },
                 "required": ["sizeLabel", "values", "units", "methods"],
                 "additionalProperties": false
@@ -13001,6 +13002,7 @@
             "maxLength": 32
           },
           "feedback_id": { "type": "string", "maxLength": 128 },
+          "complete_missing": { "type": "boolean" },
           "revoke": { "type": "boolean" },
           "category": { "$ref": "#/components/schemas/Category" },
           "fit_preference": { "enum": ["slim", "fitted", "regular", "relaxed", "oversized", "unspecified"] },

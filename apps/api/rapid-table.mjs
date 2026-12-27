@@ -17,16 +17,16 @@ export function mergeTableCells(cells,text){
  const bands=[];
  for(const c of numeric.sort((a,b)=>a.y-b.y)){let g=bands.find(g=>Math.abs(g[0].y-c.y)<height*.7);if(!g)bands.push(g=[]);g.push(c);}
  const dataBands=bands.filter(g=>g.filter(c=>header.some(h=>Math.abs(h.x-c.x)<height*1.6)).length>=2);
- const bodyLines=text.split('\n').map(l=>l.trim()).filter(l=>/^(?:XS|S|M|L|XL|[2-6]XL)\s+\d/.test(l));
- const labels=bodyLines.map(l=>l.match(/^(XS|S|M|L|XL|[2-6]XL)\b/)[1]);
+ const bodyLines=text.split('\n').map(l=>l.trim()).filter(l=>/^(?:XS|S|M|L|XL|XXL|XXXL|[2-6]XL)\s+\d/.test(l));
+ const labels=bodyLines.map(l=>l.match(/^(XS|S|M|L|XL|XXL|XXXL|[2-6]XL)\b/)[1]);
  if(labels.length!==dataBands.length||labels.length<2||new Set(labels).size!==labels.length)return null;
  const rows=[];
  for(let i=0;i<dataBands.length;i++){
   const band=dataBands[i],y=band[0].y;
-  const visible=cells.find(c=>Math.abs(c.y-y)<height*.7&&/^(?:XS|S|M|L|XL|[2-6]XL)$/.test(clean(c.text)));
+  const visible=cells.find(c=>Math.abs(c.y-y)<height*.7&&/^(?:XS|S|M|L|XL|XXL|XXXL|[2-6]XL)$/.test(clean(c.text)));
   if(visible && clean(visible.text)!==labels[i])return null;
   const row={sizeLabel:labels[i]}, reviewFields=[];
-  const corroboration=(bodyLines[i].replace(/^(?:XS|S|M|L|XL|[2-6]XL)\s+/,'').replace(/^\d{3}\s*\/\s*\d{2,3}[A-C]?\s*/,'').match(/\d+(?:\.\d+)?/g)??[]).map(Number);
+  const corroboration=(bodyLines[i].replace(/^(?:XS|S|M|L|XL|XXL|XXXL|[2-6]XL)\s+/,'').replace(/^\d{3}\s*\/\s*\d{2,3}[A-C]?\s*/,'').match(/\d+(?:\.\d+)?/g)??[]).map(Number);
   for(const h of header){
     const matches=band.filter(c=>Math.abs(c.x-h.x)<height*1.6).sort((a,b)=>Math.abs(a.x-h.x)-Math.abs(b.x-h.x));
     const cell=matches[0];if(!cell)continue;const value=Number(clean(cell.text)),key=fields[clean(h.text)];

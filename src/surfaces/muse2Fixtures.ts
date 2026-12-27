@@ -1,6 +1,8 @@
+import { sameSizeProduct } from './size-entry.ts';
 import { reviewedReference } from '../reference-measurements.ts';
 import { bodyMeasurementsPayload, normalizeMerchantChart } from '../size-measurements.ts';
-import { recommendSize } from '../../packages/size/recommender.mjs';
+import { isFeedbackReference, syncFeedbackReferences } from '../../packages/size/archive.mjs';
+import { recommendSize, completeFeedbackTargets } from '../../packages/size/recommender.mjs';
 import {
   computeDiscoverWeights,
   formatFenYuan,
@@ -21,6 +23,8 @@ import {
   type MuseProduct,
   type ProactiveSchedule,
   type ProductSizeChart,
+  type ProductSizeRow,
+  type FitFeedbackEntry,
   type ReportCardData,
   type SeasonalStyleReport,
   type SizeDimensionDelta,
@@ -2018,6 +2022,74 @@ export function getDefaultSizeChartForProduct(product: MuseProduct): ProductSize
   };
 }
 
+// Compare merchant advice only when centimeter-based fitting has no usable baseline.
+function recommendByBodyGuidance(rows: ProductSizeRow[], body: FitProfile['bodyMeasurements']) {
+  const candidates = rows.flatMap((row) => {
+    const distances = (['heightCm', 'weightKg'] as const).flatMap(key => {
+      const range = row.suggestedBody?.[key];
+      const value = body[key];
+      if (!range || !value || range.length !== 2 || !range.every(Number.isFinite) || range[0] > range[1]) return [];
+      const [min, max] = range;
+      return [Math.max(min - value, value - max, 0) / Math.max(max - min, 1)];
+    });
+    if (!distances.length || distances.every(distance => distance > 0)) return [];
+    return [{ row, coverage: distances.length, distance: distances.reduce((sum, value) => sum + value, 0) }];
+  });
+  candidates.sort((a, b) => b.coverage - a.coverage || a.distance - b.distance);
+  if (candidates.length > 1 && candidates[0].coverage === candidates[1].coverage && candidates[0].distance === candidates[1].distance) return undefined;
+  return candidates[0]?.row;
+}
+
+function sizeDomainProfile(fitProfile: FitProfile, references = fitProfile.referenceGarments.map(reviewedReference)) {
+  return {
+    revision: fitProfile.revision,
+    body_measurements: bodyMeasurementsPayload(fitProfile.bodyMeasurements),
+    fit_preference: fitProfile.fitPreference,
+    reference_garments: references.map(ref => ({
+      id: ref.id, garment_id: ref.garmentId, name: ref.name, category: ref.category,
+      label_size: ref.labelSize, measurements: ref.measurementsCm, wash_notes: ref.washNotes, measurement_review: ref.measurementReview ? { sourceUrl: ref.measurementReview.sourceUrl, sourceKind: ref.measurementReview.sourceKind } : undefined,
+    })),
+    fit_feedback: fitProfile.fitFeedback.map(entry => ({
+      id: entry.id, garment_or_product_id: entry.garmentOrProductId, item_name: entry.itemName, size_label: entry.sizeLabel,
+      tags: entry.tags, recorded_at: entry.recordedAt, status: entry.status, category: entry.category,
+      fit_preference: entry.fitPreference, purchased_measurements_cm: entry.purchasedMeasurementsCm,
+      base_target_cm: entry.baseTargetCm, shoe_length_basis: entry.shoeLengthBasis, updated_at: entry.updatedAt,
+    })),
+  };
+}
+
+export function completeLocalFeedbackTargets(profile: FitProfile): FitProfile {
+  const completedProfile = syncFeedbackReferences(completeFeedbackTargets(sizeDomainProfile(profile)));
+  const completed = completedProfile.fit_feedback;
+  const derived = completedProfile.reference_garments.filter(isFeedbackReference).map(ref => ({
+    id: ref.id, name: ref.name, category: ref.category, labelSize: ref.label_size, measurementsCm: ref.measurements_cm,
+    wearImpression: ref.wear_impression, measuredAt: ref.measured_at, measurementReview: ref.measurement_review,
+  }));
+  return { ...profile, referenceGarments: [...profile.referenceGarments.filter(ref => !isFeedbackReference(ref)), ...derived],
+    fitFeedback: profile.fitFeedback.map(entry => {
+    const target = completed.find(item => item.id === entry.id);
+    return target ? { ...entry, baseTargetCm: target.base_target_cm, updatedAt: target.updated_at } : entry;
+  }) };
+}
+
+export function completeFeedbackFromChart(entry: FitFeedbackEntry, recommendation: SizeRecommendation): FitFeedbackInput | undefined {
+  if (entry.status === 'revoked' || !sameSizeProduct(entry.garmentOrProductId, recommendation.productId) ||
+    recommendation.pendingReview?.length || !recommendation.merchantChart) return;
+  const row = recommendation.sizeMatrix.find(item => item.sizeLabel.toUpperCase() === entry.sizeLabel?.toUpperCase());
+  if (!row) return;
+  const chart = recommendation.merchantChart;
+  const guidance = normalizeMerchantChart(chart, entry.category).footGuidance;
+  const shoeLengthBasis = guidance ? 'recommended_foot' : 'inner_length';
+  if (entry.category === 'shoes' && entry.shoeLengthBasis && entry.shoeLengthBasis !== shoeLengthBasis) return;
+  const purchased = { ...entry.purchasedMeasurementsCm };
+  for (const key of ['chestCm', 'waistCm', 'hipCm', 'shoulderCm', 'lengthCm', 'sleeveCm', 'footLengthCm'] as const) {
+    if (purchased[key] == null && row[key] != null) purchased[key] = row[key]!;
+  }
+  if (Object.keys(purchased).length === Object.keys(entry.purchasedMeasurementsCm ?? {}).length) return;
+  return { ...entry, feedbackId: entry.id, completeMissing: true, purchasedMeasurementsCm: purchased,
+    chartRevision: chart.productId + ':' + chart.chartRev + ':' + (chart.parsedAt ?? ''), shoeLengthBasis };
+}
+
 export function computeSizeRecommendation(
   fitProfile: FitProfile,
   product: MuseProduct,
@@ -2052,26 +2124,12 @@ export function computeSizeRecommendation(
     chest: '胸围', waist: '腰围', hip: '臀围', length: category === 'bottom' ? '裤长' : '衣长',
     shoulder: '肩宽', sleeve: '袖长', inseam: '内长', foot_length: normalized?.footGuidance ? '商家建议脚长' : '鞋内长',
   };
-  const references = category === 'shoes' ? [] : fitProfile.referenceGarments
+  const references = category === 'shoes' ? [] : completeLocalFeedbackTargets(fitProfile).referenceGarments
     .map(reviewedReference).filter((ref) => ref.category === category)
     .sort((a,b) => (b.measuredAt ?? '').localeCompare(a.measuredAt ?? ''));
   const result = recommendSize({
     category, shoeLengthBasis: normalized?.footGuidance ? 'recommended_foot' : 'inner_length',
-    fitProfile: {
-      revision: fitProfile.revision,
-      body_measurements: bodyMeasurementsPayload(fitProfile.bodyMeasurements),
-      fit_preference: fitProfile.fitPreference,
-      reference_garments: references.map((ref) => ({
-        id: ref.id, garment_id: ref.garmentId, name: ref.name, category: ref.category,
-        label_size: ref.labelSize, measurements: ref.measurementsCm, wash_notes: ref.washNotes,
-      })),
-      fit_feedback: fitProfile.fitFeedback.map((entry) => ({
-        id: entry.id, garment_or_product_id: entry.garmentOrProductId, size_label: entry.sizeLabel,
-        tags: entry.tags, recorded_at: entry.recordedAt, status: entry.status, category: entry.category,
-        fit_preference: entry.fitPreference, purchased_measurements_cm: entry.purchasedMeasurementsCm,
-        base_target_cm: entry.baseTargetCm, shoe_length_basis: entry.shoeLengthBasis,
-      })),
-    },
+    fitProfile: sizeDomainProfile(fitProfile, references),
     sizeChart: {
       rows: sizeMatrix.map((row) => ({
         size: row.sizeLabel,
@@ -2091,27 +2149,32 @@ export function computeSizeRecommendation(
     chest: 16, waist: 12, shoulder: 6, length: 12, sleeve: 10, hip: 16, inseam: 10, foot_length: 3,
   };
   const conflicts = reference ? deltas.filter((delta) => delta.deltaCm != null && Math.abs(delta.deltaCm) > reviewLimits[delta.key]) : [];
-  const recommendedSize = conflicts.length ? null : result.recommended_size;
+  const guidanceMatch = !result.recommended_size &&
+    (result.missing_primary_dimensions?.length || !Object.keys(result.base_target_cm ?? {}).length) &&
+    category !== 'shoes' ? recommendByBodyGuidance(sizeMatrix, fitProfile.bodyMeasurements) : undefined;
+  const recommendedSize = conflicts.length ? null : result.recommended_size ?? guidanceMatch?.sizeLabel ?? null;
   const idx = sizeMatrix.findIndex((row) => row.sizeLabel === recommendedSize);
   const known = deltas.filter((delta) => delta.deltaCm != null).length;
   const confidence = !recommendedSize ? 'insufficient_data'
+    : guidanceMatch || result.confidence === 'low' ? 'low'
     : reference && known >= 3 && reference.measurementReview?.sourceKind === 'measured' && merchantChart?.source !== 'ocr_image' ? 'high'
-    : known >= 2 ? 'medium' : 'low';
+    : 'medium';
   const shoeMissing = [
     !sizeMatrix.some((row) => row.footLengthCm != null) ? '商家鞋内长或建议脚长' : '',
     !fitProfile.bodyMeasurements.footLengthCm ? '脚长' : '',
   ].filter(Boolean);
   const missingFields = conflicts.length ? conflicts.map((delta) => delta.labelZh + '量法或数值')
     : category === 'shoes' ? shoeMissing
+    : result.missing_primary_dimensions?.length ? result.missing_primary_dimensions.map(key => labels[key])
     : deltas.length ? deltas.filter((delta) => delta.deltaCm == null).map((delta) => delta.labelZh)
     : ['可比较的参考衣或身体尺寸'];
   return {
     ...context, recommendedSize,
     adjacentSizes: idx < 0 ? [] : [sizeMatrix[idx - 1]?.sizeLabel, sizeMatrix[idx + 1]?.sizeLabel].filter((size): size is string => Boolean(size)),
     referenceGarmentName: reference?.name ?? null, referenceGarmentSize: reference?.labelSize ?? null,
-    deltas, expectedFitFeel: conflicts.length ? '尺寸差异较大，请先核对' : result.expected_fit_feel ?? '待核对尺寸',
+    deltas, expectedFitFeel: conflicts.length ? '尺寸差异较大，请先核对' : guidanceMatch ? '商家身高体重参考' : result.expected_fit_feel ?? '待核对尺寸',
     confidence, confidenceLabel: confidence === 'high' ? '较高' : confidence === 'medium' ? '中等' : confidence === 'low' ? '较低' : '数据不足',
-    missingFields, caveat: conflicts.length ? '最接近的尺码仍有较大尺寸差异，请核对参考衣和商家量法。'
+    missingFields, caveat: guidanceMatch ? '按商家建议身高体重区间初步匹配，优先选择区间至少有一项匹配且综合偏差最小的尺码；补充可比尺寸后可进一步核对。' : conflicts.length ? '最接近的尺码仍有较大尺寸差异，请核对参考衣和商家量法。'
       : category === 'shoes' && shoeMissing.length ? '请补充' + shoeMissing.join('、') + '。'
       : result.explanation,
     baseTargetCm: result.base_target_cm, feedbackAdjustmentsCm: result.feedback_adjustments_cm,
@@ -2752,20 +2815,27 @@ export function buildFriendShareSummary(
 }
 
 export function applyFitFeedbackToProfile(profile: FitProfile, input: FitFeedbackInput): FitProfile {
-  const { feedbackId, revoke, ...entry } = input;
+  const { feedbackId, revoke, completeMissing, ...entry } = input;
   const existing = feedbackId ? profile.fitFeedback.find((record) => record.id === feedbackId)
     : entry.category ? profile.fitFeedback.find((record) => record.garmentOrProductId === entry.garmentOrProductId &&
         record.sizeLabel === entry.sizeLabel && record.category === entry.category && record.status !== 'revoked') : undefined;
   if ((feedbackId || revoke) && !existing) throw new Error('找不到这条反馈');
   const now = new Date().toISOString();
-  const saved = revoke && existing ? { ...existing, status: 'revoked' as const, updatedAt: now } : {
+  if (completeMissing && (!existing || existing.status === 'revoked' || existing.sizeLabel !== entry.sizeLabel ||
+    existing.category !== entry.category || existing.garmentOrProductId !== entry.garmentOrProductId ||
+    (existing.shoeLengthBasis && entry.shoeLengthBasis && existing.shoeLengthBasis !== entry.shoeLengthBasis))) return profile;
+  const saved = completeMissing && existing ? { ...existing,
+    purchasedMeasurementsCm: { ...entry.purchasedMeasurementsCm, ...existing.purchasedMeasurementsCm },
+    baseTargetCm: { ...entry.baseTargetCm, ...existing.baseTargetCm },
+    chartRevision: existing.chartRevision ?? entry.chartRevision, shoeLengthBasis: existing.shoeLengthBasis ?? entry.shoeLengthBasis, updatedAt: now,
+  } : revoke && existing ? { ...existing, status: 'revoked' as const, updatedAt: now } : {
     ...entry, id: existing?.id ?? `fitfb-${Date.now()}-${profile.revision}`, recordedAt: existing?.recordedAt ?? now, updatedAt: now, status: 'active' as const,
   };
-  return {
+  return completeLocalFeedbackTargets({
     ...profile, revision: profile.revision + 1,
     fitFeedback: [saved, ...profile.fitFeedback.filter((record) => record.id !== saved.id)],
     updatedAt: now,
-  };
+  });
 }
 
 export const BATCH_INTAKE_PRESETS: Array<Omit<MuseGarment, 'id' | 'revision'>> = [

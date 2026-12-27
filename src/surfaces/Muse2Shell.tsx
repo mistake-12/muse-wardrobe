@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckCheck,
-  Ruler,
   Sparkles,
   Video,
 } from 'lucide-react';
@@ -66,6 +65,7 @@ import { WardrobeHub } from './WardrobeHub.tsx';
 import { ProfileHub } from './ProfileHub.tsx';
 import { FittingRoomOverlay } from './FittingRoomOverlay.tsx';
 import { SizeConsultantModal } from './SizeConsultantModal.tsx';
+import { openSizeConsultantState, type SizeConsultantOpenOptions, type SizeConsultantState } from './size-entry.ts';
 import { ProductAfterBuyingSheet } from './ProductAfterBuyingSheet.tsx';
 import './surfaces.css';
 
@@ -158,11 +158,7 @@ export function Muse2DemoShell({
     outfit?: MuseOutfit | null;
   }>({ open: false, mode: 'photo' });
 
-  const [sizeModal, setSizeModal] = useState<{
-    open: boolean;
-    archiveOnly?: boolean;
-    product?: MuseProduct | null;
-  }>({ open: false });
+  const [sizeModal, setSizeModal] = useState<SizeConsultantState>({ open: false });
 
   const [afterBuyingSheet, setAfterBuyingSheet] = useState<{
     open: boolean;
@@ -215,8 +211,8 @@ export function Muse2DemoShell({
     });
   };
 
-  const openSizeConsultant = (product?: MuseProduct) => {
-    setSizeModal({ open: true, product: product || products[0] });
+  const openSizeConsultant = (product?: MuseProduct, options?: SizeConsultantOpenOptions) => {
+    setSizeModal(openSizeConsultantState(product, options));
   };
 
   const openProductGain = (product: MuseProduct) => {
@@ -514,15 +510,6 @@ export function Muse2DemoShell({
             <Video size={13} />
             试衣间
           </button>
-          <button
-            type="button"
-            className="m2-btn sm secondary"
-            style={{ flex: 1 }}
-            onClick={() => openSizeConsultant()}
-          >
-            <Ruler size={13} />
-            尺码顾问
-          </button>
         </div>
 
         <p className="desktop-footnote" style={{ marginTop: 14 }}>
@@ -587,7 +574,6 @@ export function Muse2DemoShell({
                 }}
                 onInspiration={() => navigateTab('discover')}
                 onAskLumi={askLumi}
-                onOpenSizeConsultant={() => openSizeConsultant()}
                 onAdoptBriefingOutfit={adoptMuseOutfit}
                 onSubmitWearFeedback={(id, label) => {
                   setRecordedWearFeedback((prev) => (prev.includes(id) ? prev : [...prev, id]));
@@ -666,7 +652,6 @@ export function Muse2DemoShell({
                 }}
                 onOpenProductGain={openProductGain}
                 onOpenFittingRoom={(product) => openFittingRoom({ mode: 'realtime', product })}
-                onOpenSizeConsultant={(product) => openSizeConsultant(product)}
                 onAskLumi={askLumi}
                 onReplicateWardrobe={(item) => {
                   askLumi(
@@ -875,6 +860,8 @@ export function Muse2DemoShell({
             fitProfile={fitProfile}
             products={products}
             initialProduct={sizeModal.product}
+            initialFeedback={sizeModal.options?.feedback}
+            initialSuggestedSize={sizeModal.options?.suggestedSize}
             onClose={() => setSizeModal({ open: false })}
             onSaveBody={handleSaveBody}
             onAddReference={handleAddReference}

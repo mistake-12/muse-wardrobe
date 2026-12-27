@@ -9,6 +9,8 @@ import {
   buildDemoLumiReply,
   buildFriendShareSummary,
   computeSizeRecommendation,
+  completeFeedbackFromChart,
+  completeLocalFeedbackTargets,
   computeWardrobeDiagnosis,
   createInitialDiscoverFeed,
   createInitialFitProfile,
@@ -19,6 +21,9 @@ import {
   createTodayBriefing,
   rankDiscoverFeed,
 } from './muse2Fixtures.ts';
+import { canonicalSizeProductId, findSizeProduct, openSizeConsultantState, sizeActionOptions } from './size-entry.ts';
+import { reviewMerchantChart, normalizeMerchantChart, displayedChartValue } from '../size-measurements.ts';
+import { parseBodyGuidance, parseRowChart, mergeBodyGuidance } from '../../apps/api/auto-size-chart.mjs';
 import {
   createMuse2Client,
   normalizeRealtimeSession,
@@ -147,15 +152,83 @@ test('Merchant measurement review blocks ambiguous values and applies verified c
   };
   const pending = computeSizeRecommendation(fit, product, chart);
   assert.equal(pending.recommendedSize, null);
-  assert.ok(pending.pendingReview.includes('胸围量法'));
+  assert.ok(pending.pendingReview.some(item => item.includes('胸围')));
   const verified = { ...chart, fieldMethods: {...chart.fieldMethods,chestCm:'flat'}, rows: chart.rows.map(row => ({...row,reviewFields:[]})) };
   const result = computeSizeRecommendation(fit, product, verified);
   assert.equal(result.recommendedSize,'L');
   assert.equal(result.sizeMatrix[0].chestCm,114);
   assert.equal(result.merchantChart.rows[0].chestCm,570);
   assert.equal(result.sizeMatrix[0].shoulderCm,44);
-  const onlyLength = {...fit,referenceGarments:[{name:'partial',category:'coat',measurementsCm:{length:70}}]};
-  assert.equal(computeSizeRecommendation(onlyLength,product,verified).recommendedSize,'L');
+  const onlyLength = {...fit,bodyMeasurements:{},referenceGarments:[{name:'partial',category:'coat',measurementsCm:{length:70}}]};
+  assert.equal(computeSizeRecommendation(onlyLength,product,verified).recommendedSize,null);
+});
+
+test('Merchant height and weight guidance, confirmed half-width and delayed feedback form one flow', () => {
+  const guide = parseBodyGuidance('尺码 身高 体重 衣长\nS 165-175 50-60 63\nM 175-180 60-75 64\nL 180-185 75-80 65\nXL 185-190 80-90 66\nXXL 190-195 85-95 67');
+  const garment = parseRowChart('尺码 下摆 胸围 衣长', 'S 37 37 63\nM 39 39 64\nL 41 41 65\nXL 43 43 66\nXXL 45 45 67');
+  const rows = mergeBodyGuidance(garment, guide);
+  assert.equal(rows.length, 5);
+  assert.deepEqual(rows[3].suggestedBody.weightKg, [80,90]);
+  const product = { id: '834599731618', title: '商品示例', category: 'top' };
+  const fit = { revision: 1, bodyMeasurements:{heightCm:182,weightKg:90}, fitPreference:'fitted', referenceGarments:[], fitFeedback:[] };
+  const chart = {productId:product.id,chartRev:1,source:'ocr_image',unit:'cm',measurementMethod:'mixed',rows};
+  const preliminary = computeSizeRecommendation(fit,product,chart);
+  assert.equal(preliminary.recommendedSize,'XL');
+  assert.equal(preliminary.confidence,'low');
+  assert.ok(preliminary.pendingReview.some(value => value.includes('胸围')));
+  const original = reviewMerchantChart(chart,'merchant');
+  const originalRow = normalizeMerchantChart(original,'top').rows[3];
+  assert.equal(displayedChartValue(original,originalRow,'chestCm').value,'43 cm');
+  assert.equal(originalRow.chestCm,undefined);
+  const standard = reviewMerchantChart(chart,'standard');
+  const verified = computeSizeRecommendation(fit,product,standard);
+  assert.equal(verified.sizeMatrix[3].chestCm,86);
+  assert.equal(verified.sizeMatrix[3].lengthCm,66);
+  assert.equal(verified.recommendedSize,'XL');
+  const input = {garmentOrProductId:product.id,itemName:product.title,sizeLabel:'XL',category:'top',fitPreference:'fitted',tags:['just_right']};
+  const saved = applyFitFeedbackToProfile(fit,input);
+  const update = completeFeedbackFromChart(saved.fitFeedback[0],verified);
+  assert.ok(update);
+  const filled = applyFitFeedbackToProfile(saved,update);
+  assert.equal(filled.fitFeedback.length,1);
+  assert.equal(filled.fitFeedback[0].recordedAt,saved.fitFeedback[0].recordedAt);
+  assert.equal(filled.fitFeedback[0].purchasedMeasurementsCm.chestCm,86);
+  assert.equal(filled.referenceGarments.length,1);
+  assert.equal(filled.referenceGarments[0].measurementsCm.chest,86);
+  const next = computeSizeRecommendation(filled,{...product,id:'different-product'},standard);
+  assert.equal(next.referenceGarmentName,product.title);
+  assert.equal(next.recommendedSize,'XL');
+  assert.equal(completeLocalFeedbackTargets(filled).referenceGarments.length,1);
+  assert.equal(completeFeedbackFromChart(filled.fitFeedback[0],verified),undefined);
+  assert.deepEqual(computeSizeRecommendation(filled,product,standard).feedbackAdjustmentsCm,{});
+  const ref = {id:'simulated-ref',name:'模拟参考衣',category:'top',labelSize:'L',measurementsCm:{chest:84,length:66}};
+  const completed = completeLocalFeedbackTargets({...filled,referenceGarments:[ref]});
+  assert.equal(completed.fitFeedback[0].baseTargetCm.chestCm,84);
+  assert.equal(computeSizeRecommendation(completed,product,standard).feedbackAdjustmentsCm.chestCm,0.1);
+  const revoked = applyFitFeedbackToProfile(completed,{...input,feedbackId:completed.fitFeedback[0].id,revoke:true,tags:[]});
+  assert.equal(completeFeedbackFromChart(revoked.fitFeedback[0],verified),undefined);
+  assert.equal(revoked.referenceGarments.filter(ref => ref.id.startsWith('fit-feedback-ref:')).length,0);
+  const edited = applyFitFeedbackToProfile(filled,{...input,purchasedMeasurementsCm:{chestCm:86,lengthCm:66},feedbackId:filled.fitFeedback[0].id,tags:['too_tight']});
+  assert.equal(edited.referenceGarments.length,0);
+  assert.deepEqual(computeSizeRecommendation(revoked,product,standard).feedbackAdjustmentsCm,{});
+});
+
+test('Size card actions use the precise product identity and open the correct entry', () => {
+  const sample = { id: 'taobao:834599731618', externalId: '834599731618', title: '商品834599731618' };
+  const other = { id: 'prod-other', externalId: '12345678900' };
+  assert.equal(canonicalSizeProductId('834599731618'),sample.id);
+  assert.equal(findSizeProduct([other,sample],'834599731618'),sample);
+  assert.equal(findSizeProduct([other,sample],'missing'),undefined);
+  assert.equal(findSizeProduct([{...other,externalId:sample.externalId},sample],sample.id),sample);
+  const card = {type:'SizeCard',data:{recommendation:{productId:sample.id,recommendedSize:'XL'}}};
+  const action = {id:'submit_fit_feedback',label:'记录实穿反馈',targetRef:sample.id};
+  const feedbackOptions = sizeActionOptions(action,card);
+  assert.deepEqual(feedbackOptions,{feedback:true,suggestedSize:'XL'});
+  assert.deepEqual(openSizeConsultantState(sample,feedbackOptions),{open:true,product:sample,options:feedbackOptions});
+  const recommendOptions = sizeActionOptions({id:'check_size',label:'查看尺码',targetRef:sample.id},card);
+  assert.equal(recommendOptions,undefined);
+  assert.equal(openSizeConsultantState(sample,recommendOptions).product,sample);
+  assert.equal(openSizeConsultantState().product,null);
 });
 
 test('Confirmed purchase feedback changes the next webpage recommendation and revocation restores it', () => {
@@ -169,7 +242,12 @@ test('Confirmed purchase feedback changes the next webpage recommendation and re
     purchasedMeasurementsCm:{chestCm:114},baseTargetCm:first.baseTargetCm,itemName:'已购外套'};
   const one = applyFitFeedbackToProfile(fit,{...input,garmentOrProductId:'p1'});
   const two = applyFitFeedbackToProfile(one,{...input,garmentOrProductId:'p2'});
-  assert.equal(computeSizeRecommendation(two,product,chart).recommendedSize,'L');
+  assert.equal(computeSizeRecommendation(two,product,chart).recommendedSize,'M');
+  let accumulated = two;
+  for (let index = 3; index <= 20; index++) {
+    accumulated = applyFitFeedbackToProfile(accumulated,{...input,garmentOrProductId:'p'+index});
+  }
+  assert.equal(computeSizeRecommendation(accumulated,product,chart).recommendedSize,'L');
   const revoked = applyFitFeedbackToProfile(two,{...input,garmentOrProductId:'p2',feedbackId:two.fitFeedback[0].id,revoke:true,tags:[]});
   assert.equal(computeSizeRecommendation(revoked,product,chart).recommendedSize,'M');
 });

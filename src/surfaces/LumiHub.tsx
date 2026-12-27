@@ -17,6 +17,8 @@ import {
   X,
 } from 'lucide-react';
 import { MuseSheet } from './MuseSheet.tsx';
+import { canonicalSizeProductId, findSizeProduct, sizeActionOptions, sameSizeProduct, type SizeConsultantOpenOptions } from './size-entry.ts';
+import { adaptBackendProduct, normalizeSnakeToCamel } from '../api/muse2Client.ts';
 import {
   DEFAULT_DEEP_RESEARCH_STAGES,
   DEFAULT_SCENARIO_CHIPS,
@@ -91,7 +93,7 @@ export interface LumiHubProps {
   initialPrompt?: string;
   onPromptConsumed?: () => void;
   onOpenFittingRoom: (opts?: { mode?: 'photo' | 'realtime' | 'compare'; product?: MuseProduct; outfit?: MuseOutfit }) => void;
-  onOpenSizeConsultant: (product?: MuseProduct) => void;
+  onOpenSizeConsultant: (product?: MuseProduct, options?: SizeConsultantOpenOptions) => void;
   onOpenProductGain: (product: MuseProduct) => void;
   onAdoptOutfit: (outfit?: MuseOutfit) => void;
   onMemoryAction: (memoryId: string, action: 'confirm' | 'dismiss' | 'correct', statement?: string) => void;
@@ -324,6 +326,7 @@ export function LumiHub(props: LumiHubProps) {
 
 function LumiHubView({
   mode,
+  api,
   draft,
   aiEnabled,
   navCollapsed = false,
@@ -497,6 +500,27 @@ function LumiHubView({
     return products[0];
   };
 
+  const openCardSize = async (action: GenerativeCardAction, card?: GenerativeCard) => {
+    const options = sizeActionOptions(action, card);
+    const target = (typeof action.payload?.productId === 'string' && action.payload.productId) ||
+      (card?.type === 'SizeCard' ? card.data.recommendation?.productId : undefined) || action.targetRef;
+    const cardProduct = card?.type === 'ProductCard' ? card.data.product : undefined;
+    let product = cardProduct && (!target || sameSizeProduct(cardProduct.id, target) || sameSizeProduct(cardProduct.externalId, target))
+      ? cardProduct : findSizeProduct(products, target);
+    if (!product && target && api) {
+      try {
+        const raw = await api.get<unknown>('/products/' + encodeURIComponent(canonicalSizeProductId(target)));
+        const loaded = adaptBackendProduct(normalizeSnakeToCamel<Record<string, unknown>>(raw));
+        if (sameSizeProduct(loaded.id, target) || sameSizeProduct(loaded.externalId, target)) product = loaded;
+      } catch { /* Keep the targeted action bound to its original product. */ }
+    }
+    if (!product) {
+      onNotify('暂时找不到该商品，请从商品页面重新打开尺码顾问');
+      return;
+    }
+    onOpenSizeConsultant(product, options);
+  };
+
   const handleCardAction = (action: GenerativeCardAction, card?: GenerativeCard) => {
     const productFromCard =
       card?.type === 'ProductCard'
@@ -526,7 +550,7 @@ function LumiHubView({
         onOpenProductGain(productFromCard);
         return;
       case 'check_size':
-        onOpenSizeConsultant(productFromCard);
+        void openCardSize(action, card);
         return;
       case 'wear_outfit':
       case 'adopt_draft': {
@@ -567,8 +591,7 @@ function LumiHubView({
         return;
       }
       case 'submit_fit_feedback': {
-        onOpenSizeConsultant(productFromCard);
-        onNotify('请填写实际购买尺码与实穿反馈');
+        void openCardSize(action, card);
         return;
       }
       case 'save_look':

@@ -3,7 +3,7 @@ import type { ChartMeasureKey, FitConfidence } from '../../src/types/muse2.ts';
 type Dimension = 'chest' | 'length' | 'shoulder' | 'sleeve' | 'waist' | 'hip' | 'inseam' | 'foot_length';
 type Feedback = {
   id: string; garment_or_product_id: string; size_label: string | null; tags: string[]; recorded_at: string;
-  status?: string; category?: string; fit_preference?: string;
+  status?: string; category?: string; fit_preference?: string; updated_at?: string;
   purchased_measurements_cm?: Partial<Record<ChartMeasureKey, number>>;
   base_target_cm?: Partial<Record<ChartMeasureKey, number>>;
   shoe_length_basis?: string;
@@ -36,6 +36,9 @@ export function recommendSize(options: {
   feedback_adjustments_cm?: Partial<Record<ChartMeasureKey, number>>;
   expected_fit_feel: string | null;
   confidence: FitConfidence;
+  missing_primary_dimensions?: Dimension[];
   explanation: string;
   basis: 'reference_garment' | 'body_plus_ease' | null;
 };
+
+export function completeFeedbackTargets<T extends { fit_feedback?: Feedback[] }>(profile: T): T & { fit_feedback: Feedback[] };

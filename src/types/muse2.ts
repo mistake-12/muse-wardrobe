@@ -470,6 +470,7 @@ export interface ReferenceGarment {
 
 export interface ProductSizeRow {
   reviewFields?: string[];
+  suggestedBody?: { heightCm?: [number, number]; weightKg?: [number, number] };
   sizeLabel: string; // e.g. 'S' | 'M' | 'L' | 'XL'
   chestCm?: number | null;
   lengthCm?: number | null;
@@ -481,7 +482,7 @@ export interface ProductSizeRow {
   footLengthCm?: number | null; // Merchant shoe inner length
 }
 
-export type ChartMeasureKey = Exclude<keyof ProductSizeRow, 'sizeLabel' | 'reviewFields'>;
+export type ChartMeasureKey = Exclude<keyof ProductSizeRow, 'sizeLabel' | 'reviewFields' | 'suggestedBody'>;
 export type ChartUnit = 'cm' | 'mm' | 'inch' | 'unknown';
 export type ChartMeasureMethod = 'full' | 'flat' | 'body' | 'total' | 'single' | 'length' | 'recommended_foot' | 'unknown' | 'omit';
 
@@ -502,6 +503,7 @@ export interface ProductSizeChart {
   original?: ChartOriginal;
   reviewChoice?: 'standard' | 'merchant';
   measurementNotes?: string[];
+  ambiguousFields?: ChartMeasureKey[];
   measurementMethod: 'garment_circumference' | 'garment_half_width' | 'mixed';
   source: 'merchant_detail' | 'ocr_image' | 'user_upload';
   sourceImageUrl?: string | null;
@@ -543,6 +545,7 @@ export interface SizeRecommendation {
 export interface FitFeedbackInput {
   feedbackId?: string;
   revoke?: boolean;
+  completeMissing?: boolean;
   garmentOrProductId: string;
   itemName: string;
   sizeLabel: string | null;
@@ -556,7 +559,7 @@ export interface FitFeedbackInput {
   shoeLengthBasis?: 'inner_length' | 'recommended_foot';
 }
 
-export interface FitFeedbackEntry extends Omit<FitFeedbackInput, 'feedbackId' | 'revoke'> {
+export interface FitFeedbackEntry extends Omit<FitFeedbackInput, 'feedbackId' | 'revoke' | 'completeMissing'> {
   id: string;
   status?: 'active' | 'revoked';
   recordedAt: string;

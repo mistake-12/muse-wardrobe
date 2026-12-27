@@ -4,5 +4,6 @@ export {
   normalizeReferenceGarment,
   selectBestReferenceGarment,
   applyFitFeedback,
+  syncFeedbackReferences,
 } from './archive.mjs';
-export { compareSizesAgainstReference, recommendSize, sizeRecommendationDetails, toSizeCardBlock } from './recommender.mjs';
+export { compareSizesAgainstReference, recommendSize, completeFeedbackTargets, sizeRecommendationDetails, toSizeCardBlock } from './recommender.mjs';

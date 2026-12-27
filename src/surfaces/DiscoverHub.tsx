@@ -50,7 +50,6 @@ export interface DiscoverHubProps {
   onToggleSaved: (itemId: string) => void;
   onOpenProductGain: (product: MuseProduct) => void;
   onOpenFittingRoom: (product?: MuseProduct) => void;
-  onOpenSizeConsultant: (product: MuseProduct) => void;
   onAskLumi: (prompt: string) => void;
   onReplicateWardrobe: (item: DiscoverFeedItem) => void;
 }

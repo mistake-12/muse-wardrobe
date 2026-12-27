@@ -1,6 +1,6 @@
 import { fail } from '../domain/primitives.mjs';
 import { normalizeGarmentMeasurement, validateFitProfile } from '../domain/muse2.mjs';
-import { coreDimensions, girths } from './parser.mjs';
+import { coreDimensions, primaryDimensions, girths } from './parser.mjs';
 
 export function normalizeBodyArchive(body = {}) {
   const result = { measurement_type_by_key: {}, measurements: {} };
@@ -94,9 +94,62 @@ export function normalizeReferenceGarment(garment) {
   };
 }
 
+const feedbackReferencePrefix = 'fit-feedback-ref:';
+export const isFeedbackReference = reference => String(reference?.id ?? '').startsWith(feedbackReferencePrefix);
+export const referenceFeedbackId = reference => isFeedbackReference(reference)
+  ? reference.id.slice(feedbackReferencePrefix.length) : undefined;
+
+function productKey(id) {
+  return String(id ?? '').replace(/^taobao:/, '');
+}
+
+function matchesManualReference(reference, entry) {
+  if (reference.category !== entry.category || reference.label_size?.toUpperCase() !== entry.size_label?.toUpperCase()) return false;
+  if (reference.garment_id && productKey(reference.garment_id) === productKey(entry.garment_or_product_id)) return true;
+  if (!reference.measurement_review?.sourceUrl) return false;
+  try {
+    return productKey(new URL(reference.measurement_review.sourceUrl).searchParams.get('id')) === productKey(entry.garment_or_product_id);
+  } catch {
+    return false;
+  }
+}
+
+// Derived references are rebuilt from active, confirmed purchases on every profile write.
+export function syncFeedbackReferences(profile) {
+  const manual = (profile.reference_garments ?? []).filter(reference => !isFeedbackReference(reference));
+  const references = [];
+  const seen = new Set();
+  const history = [...(profile.fit_feedback ?? [])].sort((a, b) =>
+    String(b.recorded_at ?? '').localeCompare(String(a.recorded_at ?? '')));
+  for (const entry of history) {
+    if (entry.status === 'revoked' || !['top', 'coat', 'bottom'].includes(entry.category) ||
+      !entry.id || !entry.garment_or_product_id || !entry.size_label) continue;
+    const key = entry.category + ':' + productKey(entry.garment_or_product_id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (entry.tags?.length !== 1 || entry.tags[0] !== 'just_right' ||
+      manual.some(reference => matchesManualReference(reference, entry))) continue;
+    const measurements = {};
+    for (const dimension of coreDimensions(entry.category)) {
+      const value = entry.purchased_measurements_cm?.[dimension + 'Cm'];
+      if (Number.isFinite(value) && value > 0 && value <= 300 &&
+        (dimension !== 'shoulder' || (value >= 20 && value <= 90))) measurements[dimension] = value;
+    }
+    if (!primaryDimensions(entry.category).some(dimension => measurements[dimension] != null)) continue;
+    references.push({
+      id: feedbackReferencePrefix + entry.id,
+      name: (entry.item_name || entry.garment_or_product_id).slice(0, 120),
+      category: entry.category, label_size: entry.size_label,
+      measurements_cm: measurements, measurement_review: { sourceKind: 'merchant', girthMethod: 'full', shoulderMethod: 'total' },
+      wear_impression: '实穿刚刚好，来自已确认的商品尺寸', measured_at: entry.recorded_at,
+    });
+  }
+  return { ...profile, reference_garments: [...manual, ...references] };
+}
+
 export function selectBestReferenceGarment(
   fitProfile,
-  { category, referenceGarmentId, preferredFit, comparableDimensions } = {},
+  { category, referenceGarmentId, preferredFit, comparableDimensions, requiredAny } = {},
 ) {
   let best = null,
     bestScore = -1;
@@ -104,11 +157,14 @@ export function selectBestReferenceGarment(
     if (!garment || (category && garment.category !== category)) continue;
     const ref = normalizeReferenceGarment(garment);
     const dimensions = coreDimensions(category ?? ref.category, Object.keys(ref.measurements));
-    const coverage = dimensions.filter((key) => ref.measurements[key] && (!comparableDimensions || comparableDimensions.includes(key))).length;
+    const covered = dimensions.filter((key) => ref.measurements[key] && (!comparableDimensions || comparableDimensions.includes(key)));
+    const primaryCoverage = requiredAny ? covered.filter(key => requiredAny.includes(key)).length : 0;
+    if (requiredAny?.length && !primaryCoverage) continue;
+    const coverage = covered.length;
     if (!coverage) continue;
     if (referenceGarmentId != null && [ref.id, ref.garment_id].includes(referenceGarmentId))
       return ref;
-    const score = coverage * 2 + Number(Boolean(preferredFit) && ref.fit_feel === preferredFit);
+    const score = (isFeedbackReference(garment) ? 0 : 1000) + primaryCoverage * 20 + coverage * 2 + Number(Boolean(preferredFit) && ref.fit_feel === preferredFit);
     if (score > bestScore) {
       bestScore = score;
       best = ref;
@@ -118,16 +174,16 @@ export function selectBestReferenceGarment(
 }
 
 const corrections = {
-  shoulder_tight: ['shoulderCm', 1],
-  shoulder_wide: ['shoulderCm', -1],
-  sleeve_long: ['sleeveCm', -1],
-  sleeve_short: ['sleeveCm', 1],
-  length_long: ['lengthCm', -1],
-  length_short: ['lengthCm', 1],
-  waist_tight: ['waistCm', 2],
-  waist_loose: ['waistCm', -2],
-  hip_tight: ['hipCm', 2],
-  hip_loose: ['hipCm', -2],
+  shoulder_tight: ['shoulderCm', 0.5],
+  shoulder_wide: ['shoulderCm', -0.5],
+  sleeve_long: ['sleeveCm', -0.5],
+  sleeve_short: ['sleeveCm', 0.5],
+  length_long: ['lengthCm', -0.5],
+  length_short: ['lengthCm', 0.5],
+  waist_tight: ['waistCm', 1],
+  waist_loose: ['waistCm', -1],
+  hip_tight: ['hipCm', 1],
+  hip_loose: ['hipCm', -1],
 };
 
 const dimensionKeys = {
@@ -135,10 +191,16 @@ const dimensionKeys = {
   lengthCm: 'length', sleeveCm: 'sleeve', footLengthCm: 'foot_length',
 };
 
-// Dampen isolated feedback with three baseline observations and age old observations.
+const feedbackWindow = 20;
+const maxFeedbackInfluence = 0.5;
+const calibrationLimit = (dimension) => dimension === 'foot_length' ? 0.3 : girths.includes(dimension) ? 2 : 1;
+
+// Use the latest valid observations independently for each dimension.
 export function calibrationFromHistory(history = [], { category, fitPreference, shoeLengthBasis = 'inner_length', now = Date.now() } = {}) {
-  const sum = {}, weights = {};
-  for (const entry of history) {
+  const sum = {}, weights = {}, counts = {};
+  const recentHistory = history.filter((entry) => Number.isFinite(Date.parse(entry.recorded_at)))
+    .sort((a, b) => Date.parse(b.recorded_at) - Date.parse(a.recorded_at));
+  for (const entry of recentHistory) {
     if (entry.status === 'revoked' || !category || entry.category !== category) continue;
     if (category === 'shoes' && (shoeLengthBasis !== 'inner_length' || entry.shoe_length_basis !== 'inner_length')) continue;
     const before = entry.base_target_cm ?? {}, worn = entry.purchased_measurements_cm ?? {};
@@ -150,9 +212,9 @@ export function calibrationFromHistory(history = [], { category, fitPreference, 
         continue;
       }
       const main = category === 'bottom' ? 'waistCm' : category === 'shoes' ? null : 'chestCm';
-      const pair = tag === 'too_tight' || tag === 'too_loose' ? [main, tag === 'too_tight' ? 2 : -2]
+      const pair = tag === 'too_tight' || tag === 'too_loose' ? [main, tag === 'too_tight' ? 1 : -1]
         : category === 'shoes' && ['length_short','length_long'].includes(tag)
-          ? ['footLengthCm', tag === 'length_short' ? 0.3 : -0.3] : corrections[tag];
+          ? ['footLengthCm', tag === 'length_short' ? 0.2 : -0.2] : corrections[tag];
       if (!pair?.[0]) continue;
       const [key, change] = pair;
       if (correctionsByKey[key] !== undefined && correctionsByKey[key] !== 0 && correctionsByKey[key] !== change) correctionsByKey[key] = null;
@@ -164,14 +226,22 @@ export function calibrationFromHistory(history = [], { category, fitPreference, 
     const weight = contextWeight * 2 ** (-elapsed / (180 * 86400000));
     for (const [key, change] of Object.entries(correctionsByKey)) {
       const dimension = dimensionKeys[key];
-      if (change == null || !validDimensions.includes(dimension) || !Number.isFinite(before[key]) || !Number.isFinite(worn[key])) continue;
-      sum[dimension] = (sum[dimension] ?? 0) + weight * (worn[key] + change - before[key]);
+      if (change == null || !validDimensions.includes(dimension) ||
+        !Number.isFinite(before[key]) || before[key] <= 0 ||
+        !Number.isFinite(worn[key]) || worn[key] <= 0 ||
+        (counts[dimension] ?? 0) >= feedbackWindow || weight <= 0) continue;
+      const residualLimit = 2 * calibrationLimit(dimension);
+      const residual = Math.max(-residualLimit, Math.min(residualLimit, worn[key] + change - before[key]));
+      sum[dimension] = (sum[dimension] ?? 0) + weight * residual;
       weights[dimension] = (weights[dimension] ?? 0) + weight;
+      counts[dimension] = (counts[dimension] ?? 0) + 1;
     }
   }
   return Object.fromEntries(Object.entries(sum).map(([key, value]) => {
-    const limit = key === 'foot_length' ? 0.5 : girths.includes(key) ? 4 : 2;
-    return [key, Math.round(Math.max(-limit, Math.min(limit, value / (3 + weights[key]))) * 10) / 10];
+    const limit = calibrationLimit(key);
+    const influence = Math.min(maxFeedbackInfluence, weights[key] / (feedbackWindow + weights[key]));
+    const adjustment = influence * value / weights[key];
+    return [key, Math.round(Math.max(-limit, Math.min(limit, adjustment)) * 10) / 10];
   }));
 }
 
@@ -189,6 +259,21 @@ export function applyFitFeedback(fitProfile, feedback) {
         item.category === feedback.category && item.status !== 'revoked') : undefined;
   if ((feedback.feedback_id || feedback.revoke) && !existing)
     fail(404, 'feedback_not_found', '找不到这条反馈');
+  if (feedback.complete_missing) {
+    if (!existing || existing.status === 'revoked' || existing.size_label !== feedback.size_label ||
+      existing.category !== feedback.category ||
+      (existing.shoe_length_basis && feedback.shoe_length_basis && existing.shoe_length_basis !== feedback.shoe_length_basis)) return profile;
+    const entry = {
+      ...existing,
+      purchased_measurements_cm: { ...feedback.purchased_measurements_cm, ...existing.purchased_measurements_cm },
+      base_target_cm: { ...feedback.base_target_cm, ...existing.base_target_cm },
+      chart_revision: existing.chart_revision ?? feedback.chart_revision,
+      shoe_length_basis: existing.shoe_length_basis ?? feedback.shoe_length_basis,
+      updated_at: recorded_at,
+    };
+    return validateFitProfile({ ...profile, revision: profile.revision + 1, updated_at: recorded_at,
+      fit_feedback: profile.fit_feedback.map(item => item.id === existing.id ? entry : item) });
+  }
   const tags = [...new Set(feedback.tags)];
   if (tags.includes('just_right') && tags.length > 1) fail(400, 'conflicting_feedback', '刚刚好请单独选择');
   const entry = feedback.revoke

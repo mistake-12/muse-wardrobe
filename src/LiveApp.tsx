@@ -6,7 +6,6 @@ import {
   ImagePlus,
   LoaderCircle,
   Plus,
-  Ruler,
   Video,
 } from 'lucide-react';
 import WardrobePicker from './components/WardrobePicker';
@@ -92,6 +91,7 @@ import { WardrobeHub } from './surfaces/WardrobeHub';
 import { ProfileHub } from './surfaces/ProfileHub';
 import { FittingRoomOverlay } from './surfaces/FittingRoomOverlay';
 import { SizeConsultantModal } from './surfaces/SizeConsultantModal';
+import { openSizeConsultantState, type SizeConsultantOpenOptions, type SizeConsultantState } from './surfaces/size-entry.ts';
 import { ProductAfterBuyingSheet } from './surfaces/ProductAfterBuyingSheet';
 import './live.css';
 import './surfaces/surfaces.css';
@@ -239,11 +239,9 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
     product?: MuseProduct | null;
     outfit?: MuseOutfit | null;
   }>({ open: false, mode: 'photo' });
-  const [sizeModal, setSizeModal] = useState<{
-    open: boolean;
-    archiveOnly?: boolean;
-    product?: MuseProduct | null;
-  }>({ open: false });
+  const [sizeModal, setSizeModal] = useState<SizeConsultantState>({ open: false });
+  const openSizeConsultant = (product?: MuseProduct, options?: SizeConsultantOpenOptions) =>
+    setSizeModal(openSizeConsultantState(product, options));
   const [afterBuyingSheet, setAfterBuyingSheet] = useState<{
     open: boolean;
     product: MuseProduct | null;
@@ -1323,7 +1321,6 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           }}
           onOpenProductGain={(product) => setAfterBuyingSheet({ open: true, product })}
           onOpenFittingRoom={(product) => openFittingRoom({ mode: 'realtime', product })}
-          onOpenSizeConsultant={(product) => setSizeModal({ open: true, product })}
           onAskLumi={askLumi}
           onReplicateWardrobe={(item) =>
             askLumi(`请用我云端衣橱里已有的单品复刻《${item.inspiration?.title || '穿搭参考'}》`)
@@ -1354,7 +1351,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           initialPrompt={initialPrompt}
           onPromptConsumed={() => setInitialPrompt('')}
           onOpenFittingRoom={openFittingRoom}
-          onOpenSizeConsultant={(product) => setSizeModal({ open: true, product: product || products[0] })}
+          onOpenSizeConsultant={openSizeConsultant}
           onOpenProductGain={(product) => setAfterBuyingSheet({ open: true, product })}
           onAdoptOutfit={() => void confirm()}
           onMemoryAction={(id, action, st) => void handleLiveMemoryAction(id, action, st)}
@@ -1582,7 +1579,6 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
         onRestoreScene={restore}
         onInspiration={() => navigate('discover')}
         onAskLumi={askLumi}
-        onOpenSizeConsultant={() => setSizeModal({ open: true, product: products[0] })}
         onAdoptBriefingOutfit={() => void confirm()}
         onSubmitWearFeedback={(id, label) => {
           setRecordedWearFeedback((prev) => (prev.includes(id) ? prev : [...prev, id]));
@@ -1668,15 +1664,6 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           >
             <Video size={13} />
             试衣间
-          </button>
-          <button
-            type="button"
-            className="m2-btn sm secondary"
-            style={{ flex: 1 }}
-            onClick={() => setSizeModal({ open: true, product: products[0] })}
-          >
-            <Ruler size={13} />
-            尺码顾问
           </button>
         </div>
       </aside>
@@ -1937,7 +1924,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             }}
             onOpenSizeConsultant={(product) => {
               setFittingRoom((prev) => ({ ...prev, open: false }));
-              setSizeModal({ open: true, product: product || products[0] });
+              openSizeConsultant(product);
             }}
             onAskLumi={(prompt) => {
               setFittingRoom((prev) => ({ ...prev, open: false }));
@@ -1959,6 +1946,8 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             fitProfile={fitProfile}
             products={products}
             initialProduct={sizeModal.product}
+            initialFeedback={sizeModal.options?.feedback}
+            initialSuggestedSize={sizeModal.options?.suggestedSize}
             onRecommend={recommendSizeForModal}
             onImportReference={(url) => muse2Client.importReferenceSizeChart(url)}
             onClose={() => setSizeModal({ open: false })}
@@ -1994,7 +1983,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             }}
             onCheckSize={(product) => {
               setAfterBuyingSheet({ open: false, product: null });
-              setSizeModal({ open: true, product });
+              openSizeConsultant(product);
             }}
             onAddToVirtualCart={(product) => {
               setVirtualCart((prev) =>
