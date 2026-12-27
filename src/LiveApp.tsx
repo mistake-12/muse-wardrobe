@@ -1971,7 +1971,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
                 enabled={capabilities.image_tryon}
                 flush={() => flush(scene)}
                 onBack={() => setFittingRoom((previous) => ({ ...previous, open: false }))}
-                onSaveOutfit={saveOutfit}
+                onSaveOutfit={async () => { await saveOutfit(); }}
                 onChooseGarment={(slot, id) => {
                   updateOutfit({ ...outfit, [slot]: id || undefined });
                 }}
