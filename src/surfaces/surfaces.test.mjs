@@ -28,6 +28,7 @@ import {
 import {
   isAllowedIkawnSdkUrl,
   startIkawnMirrorSession,
+  resolveReferenceImage,
 } from './ikawnAdapter.ts';
 import {
   extractCorrectedMemoryStatement,
@@ -180,6 +181,7 @@ test('iKawn Mirror adapter stays strictly zero-call in Safe Preview and cleanly 
     cameraConsent: true,
     sdkUrl: 'https://api.ikawn.com/sdk/mirror.js',
     sessionToken: 'ephemeral_mock_token',
+    sdkSession: { session_id: 'mock', session_token: 'ephemeral_mock_token', connection: { transport: 'livekit' } },
     initialPayload: { referenceImageUrl: '/assets/garments/oat.png' },
     fetchImageBlob: async () => new Blob(['mock'], { type: 'image/png' }),
     captureCamera: async () => fakeStream,
@@ -187,8 +189,13 @@ test('iKawn Mirror adapter stays strictly zero-call in Safe Preview and cleanly 
       prepareMirrorRuntime: () => {
         prepared = true;
       },
-      createMirrorClient: () => ({
-        connect: async () => ({
+      createMirrorClient: ({ sessionProvider }) => ({
+        connect: async () => {
+          const session = await sessionProvider({ capability: 'tryon', queue: true });
+          assert.equal(session.session_id, 'mock');
+          assert.equal(session.session_token, 'ephemeral_mock_token');
+          assert.equal(session.connection.transport, 'livekit');
+          return {
           set: async (payload) => {
             setCalls += 1;
             assert.ok(payload.referenceImage instanceof Blob);
@@ -197,7 +204,7 @@ test('iKawn Mirror adapter stays strictly zero-call in Safe Preview and cleanly 
           disconnect: async () => {
             disconnected = true;
           },
-        }),
+        }; },
       }),
     }),
   });
@@ -618,4 +625,51 @@ test('Muse2Client live request bodies and query params pass strict OpenAPI Ajv20
     'live_inference',
   );
   validateBody('patch', '/realtime-tryon-sessions/{id}', calls.at(-1).body);
+});
+
+
+test('official SDK response keeps original snake_case transport keys', () => {
+  const wire = { session_id: 'scoped', session_token: 'short-lived', connection: { room_name: 'room', server_url: 'wss://example.invalid' } };
+  const session = normalizeRealtimeSession({ session_id: 'scoped', execution_mode: 'live_inference', sdk_session: wire });
+  assert.deepEqual(session.sdkSession, wire);
+});
+
+test('live session errors are reported instead of silently showing sample previews', async () => {
+  const client = createMuse2Client({ capabilities: { mode: 'live', realtime_tryon: true }, api: {
+    post: async () => { throw new Error('upstream unavailable'); },
+  }});
+  await assert.rejects(client.createRealtimeTryonSession({ executionMode: 'live_inference', liveQuotaConfirmed: true, cameraConsent: true, slot: 'coat', itemId: null }), /upstream unavailable/);
+});
+
+
+test('garment references reject HTML fallbacks and accept image blobs', async () => {
+  await assert.rejects(resolveReferenceImage({ referenceImage: new Blob(['html'], { type: 'text/html' }) }), /IKAWN_REFERENCE_INVALID/);
+  await assert.rejects(resolveReferenceImage({}), /IKAWN_REFERENCE_MISSING/);
+  const blob = new Blob(['image'], { type: 'image/png' });
+  assert.equal(await resolveReferenceImage({ referenceImage: blob }), blob);
+});
+
+test('cancel during SDK connect stops camera and disconnects a late-arriving live handle', async () => {
+  const abort = new AbortController();
+  let stopped = false, disconnected = false, stage;
+  let resolveConnect;
+  const pending = new Promise(resolve => { resolveConnect = resolve; });
+  const promise = startIkawnMirrorSession({
+    executionMode: 'live_inference', liveQuotaConfirmed: true, cameraConsent: true,
+    signal: abort.signal, sdkSession: { id: 'scope' },
+    initialPayload: { referenceImage: new Blob(['image'], { type: 'image/png' }) },
+    onStage: next => { stage = next; },
+    captureCamera: async () => ({ getTracks: () => [{ stop: () => { stopped = true; } }] }),
+    loadSdk: async () => ({ createMirrorClient: options => ({ connect: async () => {
+      options.onStage({ stage: 'uploading_reference' });
+      return pending;
+    } }) }),
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(stage, 'uploading_reference');
+  abort.abort();
+  assert.equal(stopped, true);
+  resolveConnect({ set: async () => {}, disconnect: async () => { disconnected = true; } });
+  await assert.rejects(promise, error => error.name === 'AbortError');
+  assert.equal(disconnected, true);
 });

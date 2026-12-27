@@ -244,6 +244,25 @@ test('MUSE 2.0 offline contract and persistence', async (t) => {
       "INSERT INTO media_assets(id,owner_id,kind,object_key,mime,bytes,status) VALUES($1,$2,$3,$1,'image/png',100,'ready')",
       [uid(i), uid(1), kind],
     );
+  await t.test('retained try-on gallery reads existing favorites, paginates and isolates owners', async () => {
+    for (const [id, owner, kind, retained, status] of [
+      [70, 1, 'tryon_result', true, 'ready'], [72, 1, 'tryon_result', true, 'ready'],
+      [73, 2, 'tryon_result', true, 'ready'], [74, 1, 'tryon_result', false, 'ready'],
+      [75, 1, 'tryon_result', true, 'deleted'], [76, 1, 'garment', true, 'ready'],
+    ]) await pool.query(
+      "INSERT INTO media_assets(id,owner_id,kind,object_key,mime,bytes,status,retained) VALUES($1,$2,$3,$1,'image/png',100,$4,$5)",
+      [uid(id), uid(owner), kind, status, retained]);
+    const first = await a('GET', '/tryon-favorites?limit=1');
+    assert.deepEqual(first.data.map((entry) => entry.asset.id), [uid(72)]);
+    assert.match(first.data[0].asset.download_url, /token=/);
+    assert.equal(first.next_cursor, uid(72));
+    const second = await a('GET', '/tryon-favorites?limit=1&cursor=' + first.next_cursor);
+    assert.deepEqual(second.data.map((entry) => entry.asset.id), [uid(70)]);
+    assert.equal(second.next_cursor, null);
+    assert.deepEqual((await other('GET', '/tryon-favorites')).data.map((entry) => entry.asset.id), [uid(73)]);
+    await other('GET', '/tryon-favorites?cursor=' + uid(72), undefined, 404);
+    await a('GET', '/tryon-favorites?limit=0', undefined, 400);
+  });
   let top, bottom, product;
   const search = { keyword: '风衣', category: 'coat' };
   await t.test('capabilities, CSRF, origin and replay conflicts', async () => {
@@ -809,7 +828,7 @@ test('MUSE 2.0 offline contract and persistence', async (t) => {
           .slice(Object.keys(contract.paths).indexOf('/today/briefing'))
           .includes(o.path),
       );
-      assert.equal(required.length, 42);
+      assert.equal(required.length, 43);
       assert.deepEqual(
         required
           .map((o) => o.method.toUpperCase() + ' ' + o.path)

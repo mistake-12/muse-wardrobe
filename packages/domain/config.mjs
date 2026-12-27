@@ -60,7 +60,7 @@ export function configFromEnv(env, { allowTeamDemo = false } = {}) {
     ikawnApiKey: env.IKAWN_API_KEY,
     ikawnBaseUrl,
     ikawnSdkUrl: `${ikawnBaseUrl}/sdk/mirror.js`,
-    ikawnModel: env.IKAWN_MODEL ?? null,
+    ikawnModel: env.IKAWN_MODEL?.trim() || null,
     decartApiKey: env.DECART_API_KEY,
     memoryEnabled: env.MEMORY_ENABLED === "true",
     dreamEnabled: env.DREAM_ENABLED === "true",

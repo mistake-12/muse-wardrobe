@@ -104,3 +104,10 @@ export async function preparePersonAsset({
     throw new Error("示例模特图片未准备好，请稍后重试或上传照片。");
   return api.upload(blob, "person");
 }
+
+
+/** Personal-photo workspace never substitutes a sample model for the user. */
+export function restorePersonalPhotoSelection(saved: unknown, assetId: string | null): PersonSelection {
+  const previous = restorePersonSelection(saved, assetId);
+  return { source: 'upload', pendingUpload: previous.source === 'upload' && previous.pendingUpload };
+}

@@ -742,8 +742,22 @@ function registerMirror(register, config, media) {
       fail(503, 'realtime_unconfigured', '实时试穿未配置');
     try {
       return await client[method](arg);
-    } catch {
-      fail(502, 'realtime_unavailable', '实时试穿服务暂不可用');
+    } catch (error) {
+      // Only known classifications and numeric status codes may leave this boundary.
+      const status = Number.isInteger(error?.status) ? error.status : null;
+      const reason = ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET',
+        'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'CERT_HAS_EXPIRED',
+        'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'SELF_SIGNED_CERT_IN_CHAIN',
+        'TIMEOUT', 'NETWORK'].includes(error?.reason) ? error.reason : null;
+      console.error('[iKawn]', JSON.stringify({ method, status, reason }));
+      const message = status === 401 || status === 403
+        ? 'iKawn 密钥无效、已过期或权限不足，请检查平台密钥'
+        : status === 402 ? 'iKawn 额度或密钥配额不足，请检查平台 Billing 与密钥限额'
+        : status === 400 || status === 422 ? 'iKawn 不接受当前参数，请检查模型配置'
+        : status === 404 ? 'iKawn 接口不存在，请检查 IKAWN_BASE_URL'
+        : reason ? `无法连接 iKawn（${reason}），请检查电脑网络、代理和证书`
+        : status ? `iKawn 服务返回 HTTP ${status}` : '实时试穿服务暂不可用';
+      fail(502, 'realtime_unavailable', message);
     }
   }
   async function session(db, owner, id) {
@@ -820,6 +834,13 @@ function registerMirror(register, config, media) {
         });
         view.status = 'connecting';
         updateRemote(view, result);
+        // Keep the scoped session response intact for the official browser SDK.
+        view.sdk_session = JSON.parse(JSON.stringify(result, (key, value) => {
+          if (/authorization|api[_-]?key|secret|debug|headers|diagnostic/i.test(key)
+            || (config.ikawnApiKey && key.includes(config.ikawnApiKey))) return undefined;
+          if (typeof value === 'string' && config.ikawnApiKey && value.includes(config.ikawnApiKey)) return undefined;
+          return value;
+        }));
         const sid = result?.session_id ?? result?.id;
         if (
           typeof sid !== 'string' ||
@@ -902,6 +923,7 @@ function registerMirror(register, config, media) {
       if (row.execution_mode === 'live_inference')
         await remote('endSession', id);
       const { view } = row.data;
+      delete view.sdk_session;
       delete view.client_token;
       delete view.session_token;
       view.status = 'ended';

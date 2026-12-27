@@ -230,6 +230,7 @@ export interface ProfileHubProps {
   garments?: MuseGarment[];
   garmentCount: number;
   savedLookCount: number;
+  onOpenSavedLooks?: () => void;
   onMemoryAction: (memoryId: string, action: 'confirm' | 'dismiss' | 'correct', statement?: string) => void;
   onAddMemory?: (input: { layer: MemoryEntry['layer']; statement: string }) => void;
   onTriggerDream: () => void;
@@ -263,6 +264,7 @@ export function ProfileHub({
   garments = [],
   garmentCount,
   savedLookCount,
+  onOpenSavedLooks,
   onMemoryAction,
   onAddMemory,
   onTriggerDream,
@@ -507,7 +509,9 @@ export function ProfileHub({
 
       <div className="m2-provenance-strip">
         <span>
-          衣橱 <strong>{garmentCount}</strong> 件 · 收藏 <strong>{savedLookCount}</strong> 套 · 偏好 <strong>{activeMemories.length}</strong> 条
+          衣橱 <strong>{garmentCount}</strong> 件 · {onOpenSavedLooks
+            ? <button type="button" className="m2-saved-link" onClick={onOpenSavedLooks} aria-label="查看试穿图片与搭配收藏">收藏 <strong>{savedLookCount}</strong> 套 · 查看</button>
+            : <>收藏 <strong>{savedLookCount}</strong> 套</>} · 偏好 <strong>{activeMemories.length}</strong> 条
         </span>
         <span className={`m2-badge ${provenance === 'live' ? 'sage' : ''}`}>
           {provenance === 'live' ? '实时同步' : '本地档案'}
