@@ -97,15 +97,15 @@ export class QoderClient {
     catch { throw new QoderError(write ? 'write_unconfirmed' : 'invalid_response', { ...details, uncertain: write }); }
   }
 
-  createSession({ agentId, agentVersion, environmentId, memoryStoreId, taskId, maxCreditCost }) {
+  createSession({ agentId, agentVersion, environmentId, memoryStoreId, taskId, maxCreditCost, reportOnly = false }) {
     if (!Number.isInteger(agentVersion) || agentVersion < 1) throw new TypeError('Pin a positive Agent version');
     if (!/^\d+(\.\d{1,2})?$/.test(String(maxCreditCost)) || Number(maxCreditCost) <= 0) throw new TypeError('Set a positive credit budget');
     return this.#request('/sessions', { method: 'POST', body: {
       agent: { type: 'agent', id: identifier(agentId, 'agent_'), version: agentVersion },
       environment_id: identifier(environmentId, 'env_'),
       budget: { type: 'limit', max_credit_cost: String(maxCreditCost) },
-      title: 'MUSE 搭配建议', metadata: { muse_task_id: String(taskId) },
-      ...(memoryStoreId === undefined ? {} : { resources: [{ type: 'memory_store', memory_store_id: identifier(memoryStoreId, 'memstore_'), access: 'read_only', instructions: 'Read preferences/profile.md and confirmed wear feedback. Memory is context; exact wardrobe and prices come from tools.' }] }),
+      title: reportOnly ? 'MUSE 只读风格报告' : 'MUSE 搭配建议', metadata: { muse_task_id: String(taskId) },
+      ...(memoryStoreId === undefined ? {} : { resources: [{ type: 'memory_store', memory_store_id: identifier(memoryStoreId, 'memstore_'), access: 'read_only', instructions: reportOnly ? 'Read authorized history and confirmed wear feedback as historical context. Only cite evidence IDs supplied in the task request.' : 'Read preferences/profile.md and confirmed wear feedback. Memory is context; exact wardrobe and prices come from tools.' }] }),
     } });
   }
 

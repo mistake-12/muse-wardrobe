@@ -1,3 +1,4 @@
+import { DreamCoverage, EvidenceReports, MemorySubscriptions, RecommendationInbox } from './surfaces/MemoryWorkspace';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@lenso/ui/button';
 import {
@@ -675,28 +676,29 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
   const updateOutfit = (outfit: Outfit) =>
     edit((d) => ({ ...d, slots: draftSlots(outfit, rawItems, d.slots) }));
 
-  const saveOutfit = async () => {
+  const saveOutfit = async (adopted = false) => {
     const d = await flush(scene);
     if (!Object.keys(d.slots).length)
       throw new Error('先选几件衣服，再保存这套搭配。');
-    const saveKey = `${prefix}:save:${d.id}:${d.revision}`;
+    const saveKey = `${prefix}:${adopted ? 'adopt' : 'save'}:${d.id}:${d.revision}`;
     let key = localStorage.getItem(saveKey);
     if (!key) {
       key = newKey();
       localStorage.setItem(saveKey, key);
     }
-    await api.post<ApiOutfit>(
+    const saved = await api.post<ApiOutfit>(
       '/outfits',
-      { draft_id: d.id, draft_revision: d.revision },
+      { draft_id: d.id, draft_revision: d.revision, ...(adopted ? { adopted: true } : {}) },
       key,
     );
     await loadSaved();
-    notify('已保存到我的搭配');
+    return saved;
   };
 
   const confirm = async () => {
     try {
-      await saveOutfit();
+      await saveOutfit(true);
+      notify('已采纳并保存到我的搭配');
       const d = draftsRef.current[scene]!;
       const next = { ...confirmed, [scene]: `${today()}:${draftContent(d)}` };
       setConfirmed(next);
@@ -1103,7 +1105,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
       if (action === 'adopt') {
         await api.post<ApiOutfit>(
           '/outfits',
-          { draft_id: accepted.id, draft_revision: accepted.revision },
+          { draft_id: accepted.id, draft_revision: accepted.revision, adopted: true },
           `look-${me.id}-${selectedLook.id}-${accepted.revision}`,
         );
         await loadSaved();
@@ -1122,7 +1124,11 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
     action: 'confirm' | 'dismiss' | 'correct',
     statement?: string,
   ) => {
-    await muse2Client.updateMemoryStatus(memoryId, action, statement);
+    const result = await muse2Client.updateMemoryStatus(memoryId, action, statement);
+    if (result.provenance !== 'live') {
+      notify('记忆未更新，请稍后重试。');
+      return;
+    }
     setStyleProfile((prev) => ({
       ...prev,
       revision: prev.revision + 1,
@@ -1151,11 +1157,29 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
 
   const handleLiveDream = async () => {
     setDreamBusy(true);
-    const res = await muse2Client.triggerDreamConsolidation(styleProfile);
-    setStyleProfile(res.data.profile);
-    setDreamNotice(res.data.summary);
-    setDreamBusy(false);
-    notify(res.data.summary);
+    setDreamNotice('正在提交历史整理任务。');
+    try {
+      const queued = await api.post<{ task_id: string }>('/style-profile/dream-reviews', {
+        scope: 'full_history', confirmed_by_user: true,
+      });
+      setDreamNotice('历史整理已排队，可在覆盖进度里查看。');
+      const refresh = async (attempt = 0) => {
+        if (attempt >= 120) return;
+        const task = await api.get<{ status: string }>('/tasks/' + queued.task_id).catch(() => null);
+        if (task?.status === 'succeeded') {
+          const result = await muse2Client.getStyleProfile();
+          if (result.provenance === 'live') setStyleProfile(result.data);
+          setDreamNotice('复盘结果已更新。');
+        } else if (['failed','unconfirmed','cancelled'].includes(task?.status ?? '')) {
+          setDreamNotice('历史整理未完成，请查看覆盖进度。');
+        } else setTimeout(() => void refresh(attempt + 1), 5000);
+      };
+      void refresh();
+    } catch {
+      setDreamNotice('暂时无法提交历史整理。');
+    } finally {
+      setDreamBusy(false);
+    }
   };
 
   const renderPage = () => {
@@ -1243,6 +1267,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           onSave={async () => {
             try {
               await saveOutfit();
+              notify('已保存到我的搭配');
               navigate('today');
             } catch (e) {
               notify(errorMessage(e));
@@ -1265,7 +1290,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           enabled={capabilities.image_tryon}
           flush={() => flush(scene)}
           onBack={() => navigate('today')}
-          onSaveOutfit={saveOutfit}
+          onSaveOutfit={async () => { await saveOutfit(); }}
           sourceTaskId={
             proposalSource && sameLook(proposalSource.slots, d.slots)
               ? proposalSource.taskId
@@ -1422,6 +1447,11 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
       return (
         <ProfileHub
           displayName={me.display_name}
+          memoryCoverageSlot={<DreamCoverage api={api} busy={dreamBusy} />}
+          evidenceReportsSlot={<EvidenceReports api={api} revision={styleProfile.revision} onConfirmed={() => {
+            void muse2Client.getStyleProfile().then((result) => { if (result.provenance === 'live') setStyleProfile(result.data); });
+          }} />}
+          memorySubscriptionsSlot={capabilities.scheduler && <MemorySubscriptions api={api} timezone={me.timezone} />}
           provenance={profileProv}
           styleProfile={styleProfile}
           schedules={schedules}
@@ -1558,6 +1588,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
     return (
       <TodayHub
         live
+        recommendations={<RecommendationInbox api={api} today />}
         provenance={briefingProv}
         briefing={briefingData.weather}
         alternatives={briefingData.alternatives}
@@ -1582,9 +1613,18 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
         onAskLumi={askLumi}
         onOpenSizeConsultant={() => setSizeModal({ open: true, product: products[0] })}
         onAdoptBriefingOutfit={() => void confirm()}
-        onSubmitWearFeedback={(id, label) => {
-          setRecordedWearFeedback((prev) => (prev.includes(id) ? prev : [...prev, id]));
-          notify(`已记录实穿反馈：「${label}」`);
+        onSubmitWearFeedback={async (id, label) => {
+          if (recordedWearFeedback.includes(id)) return;
+          try {
+            const saved = await saveOutfit();
+            await api.post('/wear-feedback', {
+              outfit_version_id: saved.id, actually_worn: true, consent_to_memory: true, comment: label,
+            }, `wear-${saved.id}-${today()}-${id}`);
+            setRecordedWearFeedback((prev) => (prev.includes(id) ? prev : [...prev, id]));
+            notify(`已记录实穿反馈：「${label}」`);
+          } catch (error) {
+            notify(errorMessage(error));
+          }
         }}
         recordedFeedbackIds={recordedWearFeedback}
         aiStatus="和 Lumi 聊聊今天的安排，帮你搭好"

@@ -1,3 +1,4 @@
+import { enqueueDueRecommendations } from '../../packages/scheduler/member-five.mjs';
 import { setDefaultAutoSelectFamily } from 'node:net';
 import { setDefaultResultOrder } from 'node:dns';
 import { createPool } from '../../packages/db/index.mjs';
@@ -44,6 +45,7 @@ if (config.sourceProvider === 'justoneapi' && config.justOneApiEnabled) {
 } else if (config.everyinfraKey) {
   config.sourceProvider = 'everyinfra';
 }
+const everyinfra = config.everyinfraKey ? new EveryInfra({ apiKey: config.everyinfraKey }) : null;
 const worker = new Worker({
   pool,
   config,
@@ -53,11 +55,10 @@ const worker = new Worker({
   }),
   qoder,
   justoneapi,
+  everyinfra,
   inspiration: justoneapi
     ? createJustOneInspirationProvider(justoneapi)
-    : config.everyinfraKey
-      ? new EveryInfra({ apiKey: config.everyinfraKey })
-      : null,
+    : everyinfra,
   seedream: config.tryonEnabled
     ? new SeedreamAdapter({ apiKey: config.arkKey, model: config.arkModel })
     : null,
@@ -69,11 +70,12 @@ process.on('SIGTERM', () => {
   worker.stopping = true;
 });
 console.log('MUSE worker started');
-let lastMaintenance = Date.now();
+let lastMaintenance = 0;
 try {
   while (!worker.stopping) {
     const ran = await worker.runOnce();
     if (Date.now() - lastMaintenance > 30000) {
+      if (config.schedulerEnabled) await enqueueDueRecommendations(pool);
       await worker.cleanupMedia();
       if (qoder) await syncMemoryJobs({ pool, client: qoder });
       lastMaintenance = Date.now();

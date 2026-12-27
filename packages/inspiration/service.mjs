@@ -50,8 +50,9 @@ const delay = (worker, task, stage, seconds = 5) =>
   });
 export async function runInspirationTask(worker, task) {
   const { pool, config } = worker;
-  let provider = sourceProvider(worker);
-  const justOne = Boolean(
+  const weeklyRecommendation = task.input_snapshot.everyinfra_weekly === true;
+  let provider = weeklyRecommendation ? worker.everyinfra : sourceProvider(worker);
+  const justOne = !weeklyRecommendation && Boolean(
     worker.justoneapi || provider?.providerName === 'justoneapi',
   );
   const providerName = justOne ? 'justoneapi' : 'everyinfra';
@@ -96,6 +97,12 @@ export async function runInspirationTask(worker, task) {
       parent?.status === 'cancelled'
     )
       return worker.update(task, { status: 'cancelled', stage: null });
+    if (weeklyRecommendation && !(await one(
+      pool, `SELECT s.id FROM schedules s JOIN tasks p ON p.schedule_id=s.id AND s.owner_id=p.owner_id
+        WHERE p.id=$1 AND p.owner_id=$2 AND NOT s.paused AND s.revision=(p.input_snapshot->>'schedule_revision')::integer
+        AND (s.ends_at IS NULL OR s.ends_at>now())`,
+      [input.parent_task_id,task.owner_id],
+    ))) return worker.update(task,{status:'cancelled',stage:null});
     if (cache?.data && new Date(cache.expires_at) > new Date())
       return worker.update(
         task,

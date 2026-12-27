@@ -164,3 +164,29 @@ CREATE TABLE IF NOT EXISTS justoneapi_cache (
  key text PRIMARY KEY, payload jsonb NOT NULL, expires_at timestamptz NOT NULL
 );
 CREATE TABLE IF NOT EXISTS justoneapi_usage (bucket text PRIMARY KEY, used bigint NOT NULL);
+
+ALTER TABLE schedules ADD COLUMN IF NOT EXISTS confirmed_at timestamptz;
+ALTER TABLE schedules ADD COLUMN IF NOT EXISTS ends_at timestamptz;
+ALTER TABLE schedule_runs ADD COLUMN IF NOT EXISTS scheduled_for timestamptz;
+CREATE UNIQUE INDEX IF NOT EXISTS schedule_runs_due_once ON schedule_runs(schedule_id,scheduled_for);
+
+CREATE TABLE IF NOT EXISTS style_adoptions (
+ id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ look_id uuid NOT NULL, look_revision integer NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS style_adoptions_window ON style_adoptions(owner_id,created_at);
+
+ALTER TABLE dream_reviews ADD COLUMN IF NOT EXISTS history_state jsonb;
+ALTER TABLE dream_jobs ADD COLUMN IF NOT EXISTS review_id uuid REFERENCES dream_reviews(id) ON DELETE SET NULL;
+CREATE TABLE IF NOT EXISTS dream_history_coverage (
+ owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ session_id text NOT NULL, event_watermark text, status text NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(owner_id,session_id)
+);
+CREATE TABLE IF NOT EXISTS dream_review_sessions (
+ review_id uuid NOT NULL REFERENCES dream_reviews(id) ON DELETE CASCADE,
+ session_id text NOT NULL, status text NOT NULL, event_watermark text,
+ PRIMARY KEY(review_id,session_id)
+);
+CREATE INDEX IF NOT EXISTS agent_sessions_owner_task ON agent_sessions(owner_id,task_id);
