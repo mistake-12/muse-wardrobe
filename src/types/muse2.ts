@@ -364,11 +364,23 @@ export interface StyleQuizCard {
   silhouette: string;
 }
 
+export type BodyFocus = 'petite' | 'tall' | 'shoulders' | 'waist' | 'hips';
+
+export interface StylingPreferences {
+  defaultScene?: Exclude<ExtendedScene, 'formal' | 'casual'>;
+  bodyFocus?: BodyFocus[];
+  city?: string;
+  climate?: 'humid' | 'rainy' | 'dry' | 'windy';
+  usualTempC?: number;
+  thermalPreference?: 'cold_sensitive' | 'neutral' | 'heat_sensitive';
+  budgetMaxFen?: number;
+}
+
 export interface StyleProfile {
   ownerId?: string;
   revision: number;
-  baseProfile: {
-    city?: string;
+  baseProfile: StylingPreferences & {
+    budgetMinFen?: number;
     primaryScenes?: string[];
     commuteStyle?: string;
     budgetBandFen?: { minFen: number; maxFen: number };

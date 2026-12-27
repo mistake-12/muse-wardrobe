@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { Api } from '../api/client';
+import type { MuseGarment, MuseOutfit } from '../types/muse2';
+import { ownedPieces } from '../personalStyling';
+import { StylingLook } from './PersonalStyling';
 import { ReplyEnvelopeView } from '../generative/ReplyEnvelopeView';
 import { parseLumiReplyEnvelope } from '../generative/utils';
 
@@ -280,9 +283,11 @@ const subscriptions = [
 export function MemorySubscriptions({
   api,
   timezone,
+  capFen,
 }: {
   api: Api;
   timezone?: string;
+  capFen?: number;
 }) {
   const [rows, setRows] = useState<Subscription[]>([]);
   const [busy, setBusy] = useState(false);
@@ -294,7 +299,7 @@ export function MemorySubscriptions({
       date,
     );
   });
-  const [budget, setBudget] = useState('500');
+  const [budget, setBudget] = useState(String((capFen ?? 50000) / 100));
   const timeZone = timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
   const active = (kind: string) =>
     rows.find(
@@ -373,7 +378,10 @@ export function MemorySubscriptions({
           onChange={(event) => setEnd(event.target.value)}
         />
       </label>
-      {!active('weekly_buyer') && (
+      {capFen != null && <p className="m2-subtitle">{capFen === 0
+        ? '穿搭模型设为只用衣橱，暂不推荐购买。'
+        : '每周好物同时受个人添购上限 ¥' + capFen / 100 + ' 限制。'}</p>}
+      {!active('weekly_buyer') && capFen !== 0 && (
         <label className="m2-field">
           每周好物预算（元）
           <input
@@ -407,7 +415,7 @@ export function MemorySubscriptions({
             <button
               type="button"
               className="m2-btn sm wine"
-              disabled={busy}
+              disabled={busy || (spec.kind === 'weekly_buyer' && capFen === 0 && (!row || row.paused))}
               onClick={() => void change(spec)}
             >
               {row ? (row.paused ? '恢复' : '暂停') : '确认订阅'}
@@ -431,9 +439,13 @@ type Recommendation = {
 export function RecommendationInbox({
   api,
   today,
+  garments,
+  onAdopt,
 }: {
   api: Api;
   today?: boolean;
+  garments: MuseGarment[];
+  onAdopt: (look: MuseOutfit) => void;
 }) {
   const [entries, setEntries] = useState<Recommendation[]>([]);
   useEffect(() => {
@@ -464,13 +476,20 @@ export function RecommendationInbox({
       {!visible.length && <p>暂无定时推荐。</p>}
       {visible.map((row) => {
         const envelope = parseLumiReplyEnvelope(row.reply_envelope);
+        const card = envelope?.blocks.find((b) => b.kind === 'card' && b.type === 'OutfitCard');
+        const main = card?.kind === 'card' && card.type === 'OutfitCard' ? card.data.outfits[0] : undefined;
+        const pieces = ownedPieces(main, garments);
         return (
           <details key={row.id} open={today}>
             <summary>
               {row.title} ·{' '}
               {new Date(row.scheduled_for).toLocaleString('zh-CN')}
             </summary>
-            {envelope && <ReplyEnvelopeView envelope={envelope} compact />}
+            {row.kind === 'daily_outfit'
+              ? main && pieces.length
+                ? <StylingLook pieces={pieces} reason={main.rationale} onApply={() => onAdopt(main)} />
+                : <p>这套搭配暂无可用单品，请查看衣橱。</p>
+              : envelope && <ReplyEnvelopeView envelope={envelope} compact />}
           </details>
         );
       })}

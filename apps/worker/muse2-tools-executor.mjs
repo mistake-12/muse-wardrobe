@@ -17,6 +17,7 @@ import {
   MUSE2_TOOL_NAMES,
   muse2Tools,
 } from '../../packages/qoder/muse2-tools.mjs';
+import { personalBudget } from '../../packages/domain/personal-style.mjs';
 import {
   generateThreeTierOutfits,
   reviseOutfitLook,
@@ -692,7 +693,7 @@ export async function executeMuse2Tool({
         swapSlot: a.replacement.slot,
         replacementItem,
         lockedSlots,
-        maxAddedBudgetFen: a.max_added_budget_fen,
+        maxAddedBudgetFen: personalBudget(await profile(), a.max_added_budget_fen),
       });
       return { outfit: revised, card: buildOutfitCard(revised) };
     }
@@ -700,7 +701,7 @@ export async function executeMuse2Tool({
       return diagnoseWardrobe({
         wardrobe: await wardrobe(),
         wearFeedback: await feedbackFor(db, ownerId),
-        budgetFen: a.max_added_budget_fen,
+        budgetFen: personalBudget(await profile(), a.max_added_budget_fen),
       });
     case 'compare_outfits': {
       const owned = await wardrobe(),
@@ -775,8 +776,12 @@ export async function executeMuse2Tool({
         action: name === 'read_inspiration' ? 'note' : 'search',
       });
     }
-    case 'search_products':
-      return productSearch(services, ownerId, a, await wardrobe(), db);
+    case 'search_products': {
+      const max = personalBudget(await profile(), a.max_price_fen);
+      if (max === 0 || (max != null && a.min_price_fen > max))
+        return { kind: 'product_search_result', data: [], blocks: [], reason: '超出添购预算' };
+      return productSearch(services, ownerId, { ...a, max_price_fen: max }, await wardrobe(), db);
+    }
     case 'get_product_detail':
       return productDetail(db, services, ownerId, a.product_id);
     case 'get_trends': {

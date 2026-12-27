@@ -226,7 +226,7 @@ export interface ProfileHubProps {
   provenance: DataProvenance;
   styleProfile: StyleProfile;
   schedules: ProactiveSchedule[];
-  currentOutfitForShare: MuseOutfit;
+  currentOutfitForShare: MuseOutfit | null;
   garments?: MuseGarment[];
   garmentCount: number;
   savedLookCount: number;
@@ -253,6 +253,7 @@ export interface ProfileHubProps {
   onOpenProductGain: (product: MuseProduct) => void;
   onAskLumi: (prompt: string) => void;
   accountSlot?: ReactNode;
+  stylingSlot?: ReactNode;
   memoryCoverageSlot?: ReactNode;
   evidenceReportsSlot?: ReactNode;
   memorySubscriptionsSlot?: ReactNode;
@@ -283,6 +284,7 @@ export function ProfileHub({
   onOpenProductGain,
   onAskLumi,
   accountSlot,
+  stylingSlot,
   memoryCoverageSlot,
   evidenceReportsSlot,
   memorySubscriptionsSlot,
@@ -426,7 +428,7 @@ export function ProfileHub({
     }));
   }, [confirmedMemories, wardrobeStats]);
 
-  const shareCard = buildFriendShareSummary(currentOutfitForShare, styleProfile);
+  const shareCard = currentOutfitForShare && buildFriendShareSummary(currentOutfitForShare, styleProfile);
 
   const handleQuizReaction = (reaction: StyleQuizReaction) => {
     const card = quizCards[quizIndex];
@@ -444,6 +446,7 @@ export function ProfileHub({
   };
 
   const copyFriendShare = async () => {
+    if (!shareCard) return;
     try {
       await navigator.clipboard?.writeText(shareCard.summaryText);
     } catch {
@@ -550,12 +553,13 @@ export function ProfileHub({
       {/* SECTION 1: Style DNA + Real Wardrobe Palette + Friend Share */}
       {section === 'dna' && (
         <>
+          {stylingSlot}
           <section className="m2-card featured" aria-label="个人风格画像">
             <div className="m2-card-head">
               <div>
                 <span className="m2-eyebrow">你的核心风格</span>
                 <h2 style={{ fontFamily: 'var(--m2-serif)', fontSize: 19, marginTop: 3 }}>
-                  {styleProfile.baseProfile.commuteStyle || '极简松弛通勤'}
+                  {styleProfile.baseProfile.commuteStyle || [...styleProfile.styleDna].sort((a, b) => b.score - a.score)[0]?.label || '探索你的风格'}
                 </h2>
               </div>
               <button
@@ -572,7 +576,7 @@ export function ProfileHub({
               </button>
             </div>
 
-            <div className="m2-dna-layout">
+            {styleProfile.styleDna.length > 0 && <div className="m2-dna-layout">
               <StyleDnaRadar axes={styleProfile.styleDna} />
               <div className="m2-dna-bars m2-tabular">
                 {styleProfile.styleDna.map((axis, idx) => (
@@ -588,12 +592,12 @@ export function ProfileHub({
                   </div>
                 ))}
               </div>
-            </div>
+            </div>}
 
-            <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--m2-line)' }}>
+            {(wardrobeStats.palette.length > 0 || styleProfile.representativePalette.length > 0) && <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--m2-line)' }}>
               <span className="m2-eyebrow">衣橱代表色盘</span>
               <div className="m2-swatches">
-                {(wardrobeStats.palette.length >= 3
+                {(wardrobeStats.palette.length >= 3 || !styleProfile.representativePalette.length
                   ? wardrobeStats.palette.slice(0, 5)
                   : styleProfile.representativePalette
                 ).map((sw) => (
@@ -603,9 +607,9 @@ export function ProfileHub({
                   </div>
                 ))}
               </div>
-            </div>
+            </div>}
 
-            <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--m2-line)' }}>
+            {Boolean(styleProfile.commonFormulas.length || wardrobeStats.topTags.length) && <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--m2-line)' }}>
               <span className="m2-eyebrow">高频穿搭公式</span>
               {styleProfile.commonFormulas.map((formula) => (
                 <p key={formula} style={{ fontSize: 12.5, fontWeight: 600, margin: '6px 0 0', color: 'var(--m2-ink)' }}>
@@ -619,10 +623,10 @@ export function ProfileHub({
                   ))}
                 </div>
               )}
-            </div>
+            </div>}
           </section>
 
-          <section className="m2-card paper" aria-label="好友帮选穿搭分享卡">
+          {shareCard && <section className="m2-card paper" aria-label="好友帮选穿搭分享卡">
             <div className="m2-card-head">
               <div>
                 <span className="m2-eyebrow">好友帮选</span>
@@ -631,7 +635,7 @@ export function ProfileHub({
               <span className="m2-badge m2-tabular">{shareCard.shareCode}</span>
             </div>
             <p className="m2-subtitle" style={{ color: 'var(--m2-ink-soft)', marginTop: 0 }}>
-              {shareCard.summaryText?.replace('「」', '「燕麦色西装通勤套」')}
+              {shareCard.summaryText}
             </p>
             <div className="m2-btn-row stretch">
               <button
@@ -640,7 +644,7 @@ export function ProfileHub({
                 onClick={() => setFriendVote('a')}
               >
                 {friendVote === 'a' && <Check size={12} />}
-                赞同这套 ({friendVote === 'a' ? 4 : 3})
+                赞同这套 {provenance === 'live' ? '' : (friendVote === 'a' ? '(4)' : '(3)')}
               </button>
               <button
                 type="button"
@@ -648,7 +652,7 @@ export function ProfileHub({
                 onClick={() => setFriendVote('b')}
               >
                 {friendVote === 'b' && <Check size={12} />}
-                换亮色内搭 ({friendVote === 'b' ? 2 : 1})
+                换亮色内搭 {provenance === 'live' ? '' : (friendVote === 'b' ? '(2)' : '(1)')}
               </button>
             </div>
             <div className="m2-btn-row stretch" style={{ marginTop: 8 }}>
@@ -661,7 +665,7 @@ export function ProfileHub({
                 附试穿图
               </button>
             </div>
-          </section>
+          </section>}
         </>
       )}
 

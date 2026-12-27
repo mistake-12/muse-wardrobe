@@ -1,3 +1,4 @@
+import { personalBudget } from '../../packages/domain/personal-style.mjs';
 import { advanceDreamHistory } from '../../packages/qoder/dream-history.mjs';
 import { compatible, wardrobeGaps } from '../../packages/scheduler/shared.mjs';
 import { randomUUID } from "node:crypto";
@@ -342,6 +343,7 @@ async function taskResult(db, task, services, schedule, history, weeklySource) {
     input.budget_cap_fen,
     input.max_price_fen,
     schedule?.budget_cap_fen,
+    styleProfile.base_profile?.budget_max_fen,
   ].filter((v) => v != null);
   if (caps.some((v) => !Number.isSafeInteger(v) || v < 0))
     fail(400, "invalid_money_fen", "预算须为非负整数分");
@@ -635,6 +637,9 @@ export class Worker {
       const prior = await one(db,`SELECT id,status,result FROM tasks WHERE owner_id=$1
         AND type='product_search' AND input_snapshot->>'parent_task_id'=$2`,[current.owner_id,current.id]);
       if (prior) return prior;
+      const profile = await one(db, "SELECT base_profile FROM style_profiles WHERE owner_id=$1", [current.owner_id]);
+      const cap = personalBudget(profile, schedule.budget_cap_fen) ?? 50000;
+      if (cap === 0) return null;
       const owned = (await wardrobeFor(db,current.owner_id)).filter(isGarmentWearable);
       const gap = wardrobeGaps(owned)[0];
       if (!gap || owned.filter((g) => g.category !== gap.category).length < 2) return null;
@@ -646,7 +651,7 @@ export class Worker {
       const season = ["冬季","春季","夏季","秋季"][Math.floor(((month+1)%12)/3)];
       const args = productInput({
         keyword:[season,labels[gap.category],String(hint).slice(0,20)].filter(Boolean).join(" "),
-        max_price:(schedule.budget_cap_fen ?? 50000)/100,
+        max_price:cap/100,
       },current.owner_id);
       const id = randomUUID();
       await db.query("INSERT INTO tasks(id,owner_id,type,status,input_snapshot) VALUES($1,$2,'product_search','queued',$3)",[
@@ -973,13 +978,14 @@ export class Worker {
         occasion: task.input_snapshot.occasion,
         message: task.input_snapshot.message ?? "",
         scene: task.input_snapshot.draft.scene,
+        styling_preferences: task.input_snapshot.styling_preferences,
         locked_slots: Object.fromEntries(
           Object.entries(task.input_snapshot.draft.slots).filter(
             ([, v]) => v.locked,
           ),
         ),
         instruction:
-          "按用户本次请求选择工具：仅查风格、灵感或商品时直接给参考；需要搭配时才用真实衣橱提出候选，不直接修改草稿，不把商品当成已拥有。",
+          "按用户本次请求选择工具。仅查风格、灵感或商品时直接给参考。搭配优先用真实衣橱，参考 styling_preferences 的穿衣习惯，本次场合和实测气温优先。新增花费不能超过档案与本次预算中的较低值，零预算只用衣橱。不要把个人资料写进搜索词，不直接修改草稿，不把商品当成已拥有。",
       });
       const pendingMessages = await all(
         this.pool,
@@ -1633,6 +1639,7 @@ export class Worker {
       await db.query("DELETE FROM wear_feedback WHERE owner_id=$1", [
         task.owner_id,
       ]);
+      await db.query("DELETE FROM style_profiles WHERE owner_id=$1", [task.owner_id]);
       await db.query("UPDATE preferences SET data='{}' WHERE owner_id=$1", [
         task.owner_id,
       ]);

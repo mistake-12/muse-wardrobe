@@ -15,6 +15,7 @@ import {
   Video,
   X,
 } from 'lucide-react';
+import { StylingLook, type Suggestion } from './PersonalStyling.tsx';
 import { MuseSheet } from './MuseSheet.tsx';
 import {
   DEFAULT_DEEP_RESEARCH_STAGES,
@@ -78,6 +79,7 @@ export interface LumiHubProps {
   owner?: string;
   draft?: Draft | null;
   aiEnabled: boolean;
+  personalSuggestion?: Suggestion;
   navCollapsed?: boolean;
   onToggleNav?: () => void;
   onCollapseNav?: () => void;
@@ -334,6 +336,7 @@ function LumiHubView({
   mode,
   draft,
   aiEnabled,
+  personalSuggestion,
   navCollapsed = false,
   onToggleNav,
   onCollapseNav,
@@ -364,7 +367,7 @@ function LumiHubView({
   const [liveSubmitBusy, setLiveSubmitBusy] = useState(false);
   const [liveSubmitError, setLiveSubmitError] = useState('');
   const [turns, setTurns] = useState<LocalTurn[]>(() => {
-    if (mode === 'live' && aiEnabled) return [];
+    if (mode === 'live') return [];
     const initial = buildDemoLumiReply('明天见客户三套方案', {
       garments,
       products,
@@ -739,6 +742,13 @@ function LumiHubView({
           </div>
         )}
 
+        {personalSuggestion && !hasLiveTasks && !turns.length && (
+          <section className="ps-card" aria-label="档案搭配">
+            <StylingLook {...personalSuggestion} />
+            {!aiEnabled && <p>以上按个人档案与衣橱生成。在线造型师未连接，聊天回复为演示示例。</p>}
+          </section>
+        )}
+
         {/* Live Cloud Qoder Conversation Stream */}
         {liveConv && hasLiveTasks && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -891,7 +901,7 @@ function LumiHubView({
 
       {/* Conversation History Drawer */}
       {api && inboxOpen && <MuseSheet open title="定时推荐" onClose={() => setInboxOpen(false)}>
-        <RecommendationInbox api={api} />
+        <RecommendationInbox api={api} garments={garments} onAdopt={onAdoptOutfit} />
       </MuseSheet>}
       <MuseSheet
         open={historyOpen}

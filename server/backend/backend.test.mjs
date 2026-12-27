@@ -11,6 +11,7 @@ import addFormats from 'ajv-formats';
 import { createApp } from '../../apps/api/app.mjs';
 import { draftBody } from '../../src/api/viewModels.ts';
 import { Worker } from '../../apps/worker/runtime.mjs';
+import { enqueueDueRecommendations } from '../../packages/scheduler/member-five.mjs';
 import {
   migrate,
   one,
@@ -1315,4 +1316,82 @@ check('native SSE envelopes are durable, redacted and deduplicated', async () =>
   assert.equal(rows.length,1);
   assert.equal(rows[0].payload.native_event.type,'agent.message');
   assert.deepEqual(rows[0].payload.native_event.content,[{type:'text',text:'可以搭配这件外套'}]);
+});
+
+check('retained try-ons paginate without losing sub-millisecond timestamps', async () => {
+  const owner = await user(), other = await user();
+  const ids = [randomUUID(), randomUUID(), randomUUID()];
+  for (const [i, id] of ids.entries()) {
+    await pool.query(
+      `INSERT INTO media_assets(id,owner_id,kind,object_key,mime,bytes,status,retained,created_at)
+       VALUES($1,$2,'tryon_result',$3,'image/png',100,'ready',true,$4)`,
+      [id, owner.id, 'result/' + id, '2026-01-01T00:00:00.12300' + (3 - i) + 'Z'],
+    );
+  }
+  const path = '/tryon-favorites?limit=1';
+  let cursor = '';
+  for (const [i, id] of ids.entries()) {
+    const page = await request(owner, 'GET', path + cursor);
+    assert.equal(page.statusCode, 200, page.body);
+    assert.deepEqual(page.json().data.map((r) => r.asset.id), [id]);
+    assert.equal(page.json().next_cursor, i === 2 ? null : id);
+    cursor = '&cursor=' + id;
+  }
+  assert.equal((await request(other, 'GET', path + cursor)).statusCode, 404);
+});
+
+check('one profile drives daily delivery, zero-budget weekly, cloud hints and adoption evidence', async () => {
+  const u = await user(), other = await user();
+  const d = await draft(u, [await garment(u), await garment(u, 'bottom'), await garment(u, 'coat')]);
+  const styling = {
+    default_scene: 'commute', city: '杭州', usual_temp_c: 31,
+    climate: 'humid', body_focus: ['hips'], budget_max_fen: 0,
+  };
+  const update = () => request(u, 'PUT', '/style-profile/styling', { expected_revision: 0, styling });
+  const writes = await Promise.all([update(), update()]);
+  assert.deepEqual(writes.map((r) => r.statusCode).sort(), [200, 409]);
+  const id = await stylingTask(u, d);
+  const hints = (await one(pool, 'SELECT input_snapshot FROM tasks WHERE id=$1', [id]))
+    .input_snapshot.styling_preferences;
+  assert.equal(hints.max_added_budget_fen, 0);
+  assert.ok(hints.prefer.some((s) => s.includes('胯腿')));
+  assert.ok(!JSON.stringify(hints).includes(styling.city));
+  await pool.query("UPDATE tasks SET status='cancelled' WHERE id=$1", [id]);
+  const adopt = { draft_id: d.id, draft_revision: d.revision, adopted: true };
+  const key = randomUUID();
+  for (let i = 0; i < 2; i++)
+    assert.equal((await request(u, 'POST', '/outfits', adopt, key)).statusCode, 201);
+  const report = await request(u, 'GET', '/style-profile/evidence-reports/annual');
+  assert.equal(report.statusCode, 200, report.body);
+  assert.equal(report.json().counts.adopted, 1);
+  assert.equal(report.json().counts.worn, 0);
+  for (const [kind, cron] of [['daily_outfit','07:30'], ['weekly_buyer','SAT 10:00']]) {
+    const res = await request(u, 'POST', '/schedules', {
+      kind, title: '测试提醒', goal: '为我选一套', cron_or_rule: cron,
+      timezone: 'Asia/Shanghai', confirmed_by_user: true, budget_cap_fen: 50000,
+      ends_on: '2099-01-01',
+    }, randomUUID());
+    assert.equal(res.statusCode, 201, res.body);
+  }
+  await pool.query("UPDATE schedules SET next_run_at=now()-interval '1 minute' WHERE owner_id=$1", [u.id]);
+  await Promise.all([enqueueDueRecommendations(pool), enqueueDueRecommendations(pool)]);
+  const runs = await all(pool, 'SELECT task_id FROM schedule_runs WHERE owner_id=$1', [u.id]);
+  assert.equal(runs.length, 2);
+  for (const run of runs) {
+    const task = await one(pool,
+      "UPDATE tasks SET lease_token=$2, lease_until=now()+interval '60 seconds', status='running' WHERE id=$1 RETURNING *",
+      [run.task_id, randomUUID()]);
+    await worker().runMuseTask(task);
+  }
+  const inbox = (await request(u, 'GET', '/recommendations/inbox')).json().data;
+  assert.equal(inbox.length, 2);
+  assert.deepEqual((await request(other, 'GET', '/recommendations/inbox')).json().data, []);
+  const results = await all(pool, 'SELECT result FROM schedule_runs WHERE owner_id=$1', [u.id]);
+  const daily = results.find((r) => r.result?.weather).result;
+  assert.equal(daily.weather.temp_min_c, 31);
+  assert.equal(daily.weather.city, '杭州');
+  assert.equal(daily.outfit.scene, 'commute');
+  assert.ok(!daily.outfit.items.some((i) => i.slot === 'coat'));
+  assert.deepEqual(results.find((r) => r.result?.budget_fen === 0).result.shortlist, []);
+  assert.equal((await all(pool, "SELECT id FROM tasks WHERE owner_id=$1 AND type='product_search'", [u.id])).length, 0);
 });

@@ -19,6 +19,7 @@
     "memory": "node --env-file=.env apps/worker/memory-command.mjs",
     "test:db": "node scripts/test-db.mjs",
     "test:ui": "node scripts/check-style-flow.mjs",
+    "test:styling": "node --env-file-if-exists=.env scripts/check-personal-styling.mjs",
     "demo:seed": "node scripts/seed-demo.mjs",
     "phone:setup": "node scripts/phone-setup.mjs",
     "qoder:package": "node scripts/package-qoder-skills.mjs"

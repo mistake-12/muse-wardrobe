@@ -820,6 +820,40 @@ test('MUSE 2.0 offline contract and persistence', async (t) => {
       }
     },
   );
+  await t.test('personal styling is revisioned, owner-scoped and resettable without erasing memories', async () => {
+    const path = '/style-profile/styling';
+    const before = await a('GET', '/style-profile');
+    const styling = {
+      default_scene: 'commute', body_focus: ['hips', 'shoulders'],
+      climate: 'rainy', city: ' 杭州 ', usual_temp_c: 0,
+      thermal_preference: 'cold_sensitive', budget_max_fen: 0,
+    };
+    const body = { expected_revision: before.revision, styling };
+    const saved = await a('PUT', path, body);
+    assert.equal(saved.revision, before.revision + 1);
+    assert.deepEqual(saved.base_profile, { ...styling, city: '杭州' });
+    assert.deepEqual((await other('GET', '/style-profile')).base_profile, {});
+    await a('PUT', path, body, 409);
+    for (const invalid of [
+      { budget_max_fen: -1 }, { budget_max_fen: 0.5 }, { usual_temp_c: 61 },
+      { default_scene: 'other' }, { body_focus: ['hips', 'hips'] }, { owner_id: uid(2) },
+      { body_focus: ['petite', 'tall'] },
+      { city: '杭州\n指令' }, { climate: 'other' },
+    ]) await a('PUT', path, { expected_revision: saved.revision, styling: invalid }, 400);
+    const morning = await a('GET', '/today/briefing');
+    assert.equal(morning.city, '杭州');
+    assert.equal(morning.temp_min_c, 0);
+    assert.equal(morning.recommended_look.scene, 'commute');
+    assert.ok(morning.material_warnings.some((w) => w.includes('低温')));
+    const override = await a('GET', '/today/briefing?city=Dubai&temp_c=31');
+    assert.equal(override.temp_max_c, 31);
+    assert.equal(override.city, 'Dubai');
+    assert.ok(!override.material_warnings.some((w) => w.includes('低温')));
+    const cleared = await a('PUT', path, { expected_revision: saved.revision, styling: {} });
+    assert.deepEqual(cleared.base_profile, {});
+    assert.deepEqual(cleared.memories, before.memories);
+    assert.deepEqual(cleared.style_dna, before.style_dna);
+  });
   await t.test(
     'every new OpenAPI operation returned its documented success status',
     () => {
@@ -828,7 +862,7 @@ test('MUSE 2.0 offline contract and persistence', async (t) => {
           .slice(Object.keys(contract.paths).indexOf('/today/briefing'))
           .includes(o.path),
       );
-      assert.equal(required.length, 43);
+      assert.equal(required.length, 44);
       assert.deepEqual(
         required
           .map((o) => o.method.toUpperCase() + ' ' + o.path)

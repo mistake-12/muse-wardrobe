@@ -1,3 +1,4 @@
+import { personalBudget, personalWeather, stylingRules } from '../domain/personal-style.mjs';
 import { formatFenYuan } from '../domain/index.mjs';
 import {
   calendarContext,
@@ -9,6 +10,7 @@ import {
   card,
   ownedOutfit,
   rankProducts,
+  requireFen,
   rainRisk,
   slots,
   stylingScore,
@@ -21,18 +23,22 @@ export function runDailyOutfitBriefing({
   weather,
   calendarEvents = [],
   styleProfile = null,
-  scene = 'daily',
+  scene = styleProfile?.base_profile?.default_scene ?? 'daily',
   date = weather?.date ?? new Date(),
 } = {}) {
-  const context = normalizeWeatherContext({ ...weather, date });
+  const base = styleProfile?.base_profile;
+  const context = normalizeWeatherContext({ ...personalWeather(base, weather), date });
   const rules = deriveWeatherGuardrails(context);
   const calendar = calendarContext(calendarEvents, scene);
+  const personal = stylingRules(base, calendar.scene, weather);
+  if (personal.warm) rules.layering_required = true;
   const owned = wearable(wardrobe);
   const warnings = [...rules.warnings];
   if (rules.rain && owned.some((g) => g.category === 'shoes' && suede(g)))
     warnings.push('衣橱里的麂皮鞋怕水，今天请换防水鞋。');
 
-  const score = (g) => stylingScore(g, rules, calendar.formality, styleProfile);
+  const score = (g) =>
+    stylingScore(g, rules, calendar.formality, styleProfile) + personal.score(g);
   const choices = slots.map((slot) =>
     owned
       .filter((g) => g.category === slot)
@@ -46,19 +52,20 @@ export function runDailyOutfitBriefing({
         g.category !== 'coat' ||
         rules.layering_required ||
         rules.rain ||
-        !rules.hot,
+        !(rules.hot || personal.cool),
     );
   const missing = slots
     .slice(0, rules.layering_required ? 4 : 3)
     .filter((slot) => !selected.some((g) => g.category === slot));
   if (rules.rain && selected.some(rainRisk))
     warnings.push('衣橱中缺少合适的防雨替代品，出门前请确认防护。');
+  const personalized = personal.advice.length > 0 && base && Object.keys(base).length > 0;
   const rationale = [
-    calendar.advice,
+    calendar.scene === 'commute' && !calendar.agenda ? '' : calendar.advice,
+    personalized && '优先考虑' + personal.advice.join('、') + '。',
     ...warnings,
-    selected.length
-      ? '从可穿衣物中按天气、场合和常用配色挑选。'
-      : '暂无可穿衣物。',
+    !selected.length ? '暂无可穿衣物。'
+      : !personalized && '从可穿衣物中按天气、场合和常用配色挑选。',
   ]
     .filter(Boolean)
     .join('');
@@ -127,14 +134,16 @@ export function runWeeklyPersonalBuyer({
   wardrobe = [],
   styleProfile = null,
   candidateProducts = [],
-  budgetFen = 50000,
+  budgetFen,
   maxItems = 3,
   now = new Date(),
 } = {}) {
+  if (budgetFen !== undefined) requireFen(budgetFen);
+  budgetFen = personalBudget(styleProfile, budgetFen) ?? 50000;
   const stamp = asDate(now).toISOString();
   const { gaps, ranked } = rankProducts(
     wearable(wardrobe),
-    candidateProducts,
+    budgetFen === 0 ? [] : candidateProducts,
     budgetFen,
     styleProfile,
   );

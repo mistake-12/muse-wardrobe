@@ -62,6 +62,8 @@ import { TodayHub } from './TodayHub.tsx';
 import { DiscoverHub } from './DiscoverHub.tsx';
 import { LumiHub } from './LumiHub.tsx';
 import { WardrobeHub } from './WardrobeHub.tsx';
+import { PersonalStyling, StylingLook } from './PersonalStyling.tsx';
+import { demoStyling, hasStyling, stylingOutfit } from '../personalStyling.ts';
 import { ProfileHub } from './ProfileHub.tsx';
 import { FittingRoomOverlay } from './FittingRoomOverlay.tsx';
 import { SizeConsultantModal } from './SizeConsultantModal.tsx';
@@ -190,6 +192,17 @@ export function Muse2DemoShell({
   const diagnosis = useMemo(() => computeWardrobeDiagnosis(garments), [garments]);
 
   const currentTab: Muse2Tab = screen === 'outfit' ? 'today' : screen;
+
+  const suggestion = hasStyling(styleProfile.baseProfile) ? {
+    pieces: demoStyling(styleProfile.baseProfile, garments),
+    onApply: () => {
+      setSceneState((prev) => rememberCurrentScene({
+        ...prev, outfit: stylingOutfit(demoStyling(styleProfile.baseProfile, garments), prev.outfit, prev.locks),
+      }));
+      setScreen('today');
+      notify('已更新今日搭配，保留锁定单品');
+    },
+  } : undefined;
 
   const navigateTab = (tab: Muse2Tab) => {
     setScreen(tab);
@@ -557,6 +570,9 @@ export function Muse2DemoShell({
           >
             {screen === 'today' && (
               <TodayHub
+                recommendations={suggestion && <section className="ps-card" aria-label="演示穿搭推荐">
+                  <StylingLook {...suggestion} />
+                </section>}
                 live={false}
                 provenance="demo_sample"
                 briefing={briefingBundle.weather}
@@ -729,6 +745,20 @@ export function Muse2DemoShell({
 
             {screen === 'profile' && (
               <ProfileHub
+                stylingSlot={<PersonalStyling
+                  demo profile={styleProfile} suggestion={suggestion} emptyWardrobe={!garments.length}
+                  onSave={async (value) => {
+                    setStyleProfile((prev) => ({
+                      ...prev, revision: prev.revision + 1,
+                      baseProfile: {
+                        commuteStyle: prev.baseProfile.commuteStyle,
+                        primaryScenes: prev.baseProfile.primaryScenes,
+                        ...value,
+                      },
+                    }));
+                    notify('已更新本次演示的穿搭偏好');
+                  }}
+                />}
                 displayName="Vance · 私人风格档案"
                 provenance="demo_sample"
                 styleProfile={styleProfile}

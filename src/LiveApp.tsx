@@ -37,7 +37,9 @@ import {
   type Scene,
   type Task,
 } from './api/client';
-import { createMuse2Client } from './api/muse2Client';
+import { createMuse2Client, normalizeSnakeToCamel } from './api/muse2Client';
+import { hasStyling, ownedPieces, stylingWire, stylingOutfit } from './personalStyling';
+import { PersonalStyling, StylingLook } from './surfaces/PersonalStyling';
 import {
   draftBody,
   draftContent,
@@ -332,16 +334,13 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
   useEffect(() => {
     let active = true;
     void Promise.all([
-      muse2Client.getTodayBriefing(),
       muse2Client.getWeeklyCalendar(),
       muse2Client.getDiscoverFeed({ subTab: 'for_you', explorationRatio: 0.5 }),
       muse2Client.getStyleProfile(),
       muse2Client.getFitProfile(),
       muse2Client.getSchedules(),
-    ]).then(([br, cal, disc, sp, fp, sc]) => {
+    ]).then(([cal, disc, sp, fp, sc]) => {
       if (!active) return;
-      setBriefingData(br.data);
-      setBriefingProv(br.provenance);
       setWeeklyCalendar(cal.data);
       if (disc.data.items.length) {
         setDiscoverFeed(disc.data.items);
@@ -363,6 +362,19 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
       active = false;
     };
   }, [muse2Client]);
+
+  // Refresh after a profile or wardrobe change. Never offer a demo look as
+  // a live suggestion while the next response is still in flight.
+  useEffect(() => {
+    let current = true;
+    setBriefingProv('demo_sample');
+    void muse2Client.getTodayBriefing().then((result) => {
+      if (!current) return;
+      setBriefingData(result.data);
+      setBriefingProv(result.provenance);
+    });
+    return () => { current = false; };
+  }, [muse2Client, styleProfile.revision, rawItems, lifecycleOverrides]);
 
   const saveLocal = (next: Partial<Record<Scene, Draft>>) => {
     try {
@@ -948,6 +960,21 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
     setPage(next);
   };
 
+  const applyRecommendation = (look?: MuseOutfit) => {
+    const selected = ownedPieces(look, museGarments);
+    if (!selected.length) {
+      notify('这套搭配含有不可用的单品，未改动今日草稿。');
+      return;
+    }
+    updateOutfit(stylingOutfit(selected, outfit, locked));
+    navigate('today');
+    notify(locked.length ? '已更新搭配，保留了锁定单品' : '已放入今日草稿，确认后再保存');
+  };
+  const briefingLook = briefingData.weather.recommendedOutfit;
+  const pieces = briefingProv === 'live' ? ownedPieces(briefingLook, museGarments) : [];
+  const suggestion = profileProv === 'live' && hasStyling(styleProfile.baseProfile) && pieces.length
+    ? { pieces, reason: briefingLook.rationale, onApply: () => applyRecommendation(briefingLook) } : undefined;
+
   const askLumi = (prompt?: string) => {
     if (prompt) setInitialPrompt(prompt);
     navigate('lumi');
@@ -1377,7 +1404,8 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           onOpenFittingRoom={openFittingRoom}
           onOpenSizeConsultant={(product) => setSizeModal({ open: true, product: product || products[0] })}
           onOpenProductGain={(product) => setAfterBuyingSheet({ open: true, product })}
-          onAdoptOutfit={() => void confirm()}
+          onAdoptOutfit={applyRecommendation}
+          personalSuggestion={suggestion}
           onMemoryAction={(id, action, st) => void handleLiveMemoryAction(id, action, st)}
           onTriggerDream={() => void handleLiveDream()}
           onToggleSchedule={async (sched) => {
@@ -1449,15 +1477,36 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
       return (
         <ProfileHub
           displayName={me.display_name}
+          stylingSlot={profileProv === 'live' ? <PersonalStyling
+            profile={styleProfile}
+            emptyWardrobe={!museGarments.length}
+            suggestion={suggestion}
+            onSave={async (value, revision) => {
+              try {
+                const updated = await api.put<unknown>('/style-profile/styling', {
+                  expected_revision: revision, styling: stylingWire(value),
+                });
+                setStyleProfile(normalizeSnakeToCamel<StyleProfile>(updated));
+                notify(hasStyling(value) ? '已保存，正在更新搭配' : '已清空个人穿搭模型');
+              } catch (error) {
+                if (error instanceof ApiError && error.status === 409) {
+                  const latest = await muse2Client.getStyleProfile();
+                  if (latest.provenance === 'live') setStyleProfile(latest.data);
+                  throw new Error('档案已在别处更新。请关闭后重新打开，核对最新内容。');
+                }
+                throw new Error(errorMessage(error));
+              }
+            }}
+          /> : <p className="m2-subtitle">暂未连接个人档案，刷新后可编辑穿搭模型。</p>}
           memoryCoverageSlot={<DreamCoverage api={api} busy={dreamBusy} />}
           evidenceReportsSlot={<EvidenceReports api={api} revision={styleProfile.revision} onConfirmed={() => {
             void muse2Client.getStyleProfile().then((result) => { if (result.provenance === 'live') setStyleProfile(result.data); });
           }} />}
-          memorySubscriptionsSlot={capabilities.scheduler && <MemorySubscriptions api={api} timezone={me.timezone} />}
+          memorySubscriptionsSlot={capabilities.scheduler && <MemorySubscriptions api={api} timezone={me.timezone} capFen={styleProfile.baseProfile.budgetMaxFen} />}
           provenance={profileProv}
           styleProfile={styleProfile}
           schedules={schedules}
-          currentOutfitForShare={briefingData.weather.recommendedOutfit}
+          currentOutfitForShare={pieces.length ? briefingLook : null}
           garments={museGarments}
           garmentCount={items.length}
           savedLookCount={savedSnapshots.length}
@@ -1497,27 +1546,8 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
                 ],
               }));
               notify('已记住这条穿搭偏好');
-            } catch {
-              setStyleProfile((prev) => ({
-                ...prev,
-                revision: prev.revision + 1,
-                memories: [
-                  {
-                    id: `mem-manual-${Date.now()}`,
-                    layer,
-                    kind: 'explicit',
-                    scope: 'persistent',
-                    status: 'active',
-                    statement,
-                    confidence: 1,
-                    evidenceRefs: ['user:manual'],
-                    evidenceSummary: '手动补充偏好',
-                    observedAt: new Date().toISOString(),
-                  },
-                  ...prev.memories,
-                ],
-              }));
-              notify('已记录这条穿搭偏好');
+            } catch (error) {
+              notify('偏好未同步，请刷新后核对。' + errorMessage(error));
             }
           }}
           onTriggerDream={() => void handleLiveDream()}
@@ -1525,6 +1555,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           dreamNotice={dreamNotice}
           onSubmitQuiz={async (answers) => {
             const res = await muse2Client.submitStyleQuiz(styleProfile, answers);
+            if (res.provenance !== 'live') return notify('风格测试未保存，请稍后重试。');
             setStyleProfile(res.data);
             notify('风格人格测试已更新 Style DNA');
           }}
@@ -1536,7 +1567,8 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
               ),
             };
             const res = await muse2Client.updateGrowthPlan(nextPlan);
-            setStyleProfile((prev) => ({ ...prev, growthPlan: res.data }));
+            if (res.provenance !== 'live') return notify('成长计划未更新，请稍后重试。');
+            setStyleProfile((prev) => ({ ...prev, revision: prev.revision + 1, growthPlan: res.data }));
             notify('成长里程碑已更新');
           }}
           onToggleSchedule={async (sched) => {
@@ -1594,7 +1626,12 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
     return (
       <TodayHub
         live
-        recommendations={<RecommendationInbox api={api} today />}
+        recommendations={<>
+          {suggestion && <section className="ps-card" aria-label="个人穿搭推荐">
+            <StylingLook {...suggestion} />
+          </section>}
+          <RecommendationInbox api={api} today garments={museGarments} onAdopt={applyRecommendation} />
+        </>}
         provenance={briefingProv}
         briefing={briefingData.weather}
         alternatives={briefingData.alternatives}

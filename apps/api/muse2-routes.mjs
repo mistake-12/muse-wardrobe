@@ -1,3 +1,4 @@
+import { personalWeather, replaceStyling } from '../../packages/domain/personal-style.mjs';
 import { memberFiveCadence, nextMemberFiveRun, recommendationInbox } from '../../packages/scheduler/member-five.mjs';
 import { datedStyleReport } from '../../packages/qoder/style-reports.mjs';
 import { randomUUID } from 'node:crypto';
@@ -255,23 +256,23 @@ export function registerMuse2Routes({
   register('GET', '/recommendations/inbox', async ({ db, owner }) => ({ data: await recommendationInbox(db, owner) }));
   register('GET', '/today/briefing', async ({ db, owner, user, query }) => {
     const date = localDay(user.timezone);
-    const styleProfile = await one(
-      db,
-      'SELECT * FROM style_profiles WHERE owner_id=$1',
-      [owner],
-    );
-    const city = query.city ?? styleProfile?.base_profile.city ?? '';
+    const styleProfile = await style(db, owner);
+    const weather = personalWeather(styleProfile.base_profile, {
+      city: query.city,
+      temp_min_c: query.temp_c,
+      temp_max_c: query.temp_c,
+    });
     const r = runDailyOutfitBriefing({
       wardrobe: await wardrobe(db, owner),
       styleProfile,
       date,
-      weather: { city, temp_min_c: query.temp_c, temp_max_c: query.temp_c },
+      weather,
     });
     return {
       date,
-      city,
-      temp_min_c: query.temp_c,
-      temp_max_c: query.temp_c,
+      city: weather.city ?? '',
+      temp_min_c: weather.temp_min_c,
+      temp_max_c: weather.temp_max_c,
       condition: 'unknown',
       material_warnings: r.warnings,
       recommended_look: r.outfit,
@@ -699,11 +700,7 @@ function registerLooks(register) {
         occasion: b.text,
         lockedSlots: lockedSlots(items, b.locked_garment_ids),
         maxAddedBudgetFen: b.budget_cap_fen,
-        styleProfile: await one(
-          db,
-          'SELECT * FROM style_profiles WHERE owner_id=$1',
-          [owner],
-        ),
+        styleProfile: await style(db, owner),
       });
       for (const look of output.outfits) await saveVersion(db, owner, look);
       const turn = randomUUID(),
@@ -1128,6 +1125,16 @@ function registerProfiles(register, config) {
     },
   );
   register('GET', '/style-profile', ({ db, owner }) => style(db, owner));
+  register('PUT', '/style-profile/styling', async ({ db, owner, b }) => {
+    const current = await profile(db, owner, 'style_profiles', true);
+    revision(current.revision, b.expected_revision);
+    const base = replaceStyling(current.base_profile, b.styling);
+    await db.query(
+      'UPDATE style_profiles SET base_profile=$2,revision=revision+1,updated_at=now() WHERE owner_id=$1',
+      [owner, base],
+    );
+    return style(db, owner);
+  });
   register('POST', '/style-profile/memories', async ({ db, owner, b }) => {
     await profile(db, owner, 'style_profiles', true);
     const m = await addMemory(db, owner, b);

@@ -30,6 +30,7 @@ import { PrivateMedia } from './media.mjs';
 import { PROMPT_VERSION } from '../../packages/seedream/index.mjs';
 import { publicAgentEvent } from '../../packages/qoder/public-events.mjs';
 import { registerInspirationRoutes } from '../../packages/inspiration/routes.mjs';
+import { stylistHints } from '../../packages/domain/personal-style.mjs';
 import { registerMuse2Routes } from './muse2-routes.mjs';
 
 function garmentDetails(b) {
@@ -501,8 +502,10 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
       const cursor = await owned(pool, 'media_assets', requireUUID(req.query.cursor), req.user.id);
       if (!cursor.retained || cursor.kind !== 'tryon_result' || cursor.status !== 'ready')
         fail(404, 'not_found', '收藏记录不存在');
-      params.push(cursor.created_at, cursor.id);
-      after = ' AND (created_at < $2 OR (created_at=$2 AND id<$3))';
+      // Keep PostgreSQL's microseconds. Round-tripping a JS Date can skip
+      // favorites saved earlier in the same millisecond.
+      params.push(cursor.id);
+      after = ' AND (created_at,id) < (SELECT created_at,id FROM media_assets WHERE id=$2 AND owner_id=$1)';
     }
     params.push(limit + 1);
     const rows = await all(pool,
@@ -709,6 +712,11 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
           const d = await draftSnapshot(db, req.user.id, req.body);
           await validateSlots(db, d.slots, req.user.id);
           const snapshot = { ...req.body, draft: publicDraft(d) };
+          if (type === 'styling') {
+            const profile = await one(db,
+              'SELECT base_profile FROM style_profiles WHERE owner_id=$1', [req.user.id]);
+            snapshot.styling_preferences = stylistHints(profile?.base_profile);
+          }
           if (type === 'styling' && config.agentId && config.environmentId)
             snapshot.qoder = {
               agentId: config.agentId,

@@ -2372,7 +2372,9 @@
                     "type": "integer",
                     "minimum": 0
                   },
-                  "adopted": { "type": "boolean" },
+                  "adopted": {
+                    "type": "boolean"
+                  },
                   "worn_date": {
                     "type": "string",
                     "format": "date"
@@ -8263,6 +8265,147 @@
         }
       }
     },
+    "/style-profile/styling": {
+      "put": {
+        "operationId": "updateStylingProfile",
+        "summary": "替换本人的穿搭偏好，空对象清除这些偏好，保留其他风格资料与记忆",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "expected_revision",
+                  "styling"
+                ],
+                "properties": {
+                  "expected_revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "styling": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "default_scene": {
+                        "$ref": "#/components/schemas/StyleProfile/properties/base_profile/properties/default_scene"
+                      },
+                      "body_focus": {
+                        "$ref": "#/components/schemas/StyleProfile/properties/base_profile/properties/body_focus"
+                      },
+                      "city": {
+                        "$ref": "#/components/schemas/StyleProfile/properties/base_profile/properties/city"
+                      },
+                      "climate": {
+                        "$ref": "#/components/schemas/StyleProfile/properties/base_profile/properties/climate"
+                      },
+                      "usual_temp_c": {
+                        "$ref": "#/components/schemas/StyleProfile/properties/base_profile/properties/usual_temp_c"
+                      },
+                      "thermal_preference": {
+                        "$ref": "#/components/schemas/StyleProfile/properties/base_profile/properties/thermal_preference"
+                      },
+                      "budget_max_fen": {
+                        "$ref": "#/components/schemas/StyleProfile/properties/base_profile/properties/budget_max_fen"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StyleProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "需要登录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "不存在或无权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本/幂等冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "内容不满足业务约束",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "限流或额度不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "服务未配置或暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/style-profile/memories": {
       "post": {
         "operationId": "createMemoryEntry",
@@ -9618,8 +9761,17 @@
                     ],
                     "default": "in_app"
                   },
-                  "ends_at": { "type": ["string", "null"], "format": "date-time" },
-                  "ends_on": { "type": "string", "format": "date" },
+                  "ends_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "ends_on": {
+                    "type": "string",
+                    "format": "date"
+                  },
                   "confirmed_by_user": {
                     "type": "boolean",
                     "const": true
@@ -12566,7 +12718,10 @@
             "type": "object",
             "properties": {
               "city": {
-                "type": "string"
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "pattern": "^[^\\p{Cc}]+$"
               },
               "primary_scenes": {
                 "type": "array",
@@ -12583,7 +12738,64 @@
               },
               "budget_max_fen": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "maximum": 100000000,
+                "description": "每套添购上限（人民币分），0 表示只用衣橱。"
+              },
+              "default_scene": {
+                "type": "string",
+                "enum": [
+                  "daily",
+                  "commute",
+                  "meeting",
+                  "weekend",
+                  "date",
+                  "travel"
+                ]
+              },
+              "body_focus": {
+                "type": "array",
+                "uniqueItems": true,
+                "maxItems": 3,
+                "not": {
+                  "allOf": [
+                    { "contains": { "const": "petite" } },
+                    { "contains": { "const": "tall" } }
+                  ]
+                },
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "petite",
+                    "tall",
+                    "shoulders",
+                    "waist",
+                    "hips"
+                  ]
+                }
+              },
+              "climate": {
+                "type": "string",
+                "enum": [
+                  "humid",
+                  "rainy",
+                  "dry",
+                  "windy"
+                ]
+              },
+              "usual_temp_c": {
+                "type": "integer",
+                "minimum": -60,
+                "maximum": 60,
+                "description": "常穿环境温度，摄氏度。仅在本次未提供气温时使用。"
+              },
+              "thermal_preference": {
+                "type": "string",
+                "enum": [
+                  "cold_sensitive",
+                  "neutral",
+                  "heat_sensitive"
+                ]
               }
             },
             "additionalProperties": false
@@ -13413,8 +13625,20 @@
       "ProactiveSchedule": {
         "type": "object",
         "properties": {
-          "confirmed_at": { "type": ["string", "null"], "format": "date-time" },
-          "ends_at": { "type": ["string", "null"], "format": "date-time" },
+          "confirmed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "ends_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
           "id": {
             "type": "string",
             "format": "uuid"
