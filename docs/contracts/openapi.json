@@ -16,6 +16,90 @@
     }
   ],
   "paths": {
+    "/recommendations/inbox": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "成功"
+          }
+        }
+      }
+    },
+    "/style-profile/history-review": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "成功"
+          }
+        }
+      }
+    },
+    "/style-profile/evidence-reports/{kind}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 2000,
+              "maximum": 2099
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          }
+        }
+      }
+    },
+    "/style-profile/evidence-reports/{kind}/confirm": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "version",
+                  "finding_key"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 64
+                  },
+                  "finding_key": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "year": {
+                    "type": "integer",
+                    "minimum": 2000,
+                    "maximum": 2099
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功"
+          }
+        }
+      }
+    },
     "/capabilities": {
       "get": {
         "operationId": "getCapabilities",
@@ -2288,6 +2372,7 @@
                     "type": "integer",
                     "minimum": 0
                   },
+                  "adopted": { "type": "boolean" },
                   "worn_date": {
                     "type": "string",
                     "format": "date"
@@ -9533,6 +9618,8 @@
                     ],
                     "default": "in_app"
                   },
+                  "ends_at": { "type": ["string", "null"], "format": "date-time" },
+                  "ends_on": { "type": "string", "format": "date" },
                   "confirmed_by_user": {
                     "type": "boolean",
                     "const": true
@@ -13254,6 +13341,8 @@
       "ProactiveSchedule": {
         "type": "object",
         "properties": {
+          "confirmed_at": { "type": ["string", "null"], "format": "date-time" },
+          "ends_at": { "type": ["string", "null"], "format": "date-time" },
           "id": {
             "type": "string",
             "format": "uuid"
