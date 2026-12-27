@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Camera,
   Check,
@@ -19,9 +19,11 @@ import type {
   RealtimeTryOnExecutionMode,
   VirtualCartItem,
 } from '../types/muse2.ts';
+import { ApiError } from '../api/client.ts';
 import type { Muse2Client } from '../api/muse2Client.ts';
 import {
   startIkawnMirrorSession,
+  resolveReferenceImage,
   type ActiveMirrorSessionController,
 } from './ikawnAdapter.ts';
 import { GarmentThumb } from './GarmentThumb.tsx';
@@ -76,6 +78,7 @@ export interface FittingRoomOverlayProps {
   onOpenSizeConsultant: (product?: MuseProduct) => void;
   onAskLumi: (prompt: string) => void;
   onOpenLegacyLiveTryon?: () => void;
+  photoTryonContent?: ReactNode;
   onNotify: (msg: string) => void;
 }
 
@@ -93,6 +96,7 @@ export function FittingRoomOverlay({
   onOpenSizeConsultant,
   onAskLumi,
   onOpenLegacyLiveTryon,
+  photoTryonContent,
   onNotify,
 }: FittingRoomOverlayProps) {
   const [mode, setMode] = useState<FittingRoomMode>(initialMode);
@@ -118,6 +122,9 @@ export function FittingRoomOverlay({
   const [activeMirrorItemId, setActiveMirrorItemId] = useState<string>(defaultGarmentId);
   const [mirrorPrompt, setMirrorPrompt] = useState('');
   const [lastMirrorPrompt, setLastMirrorPrompt] = useState('');
+  const [mirrorError, setMirrorError] = useState('');
+  const [mirrorStage, setMirrorStage] = useState('');
+  const mirrorAbortRef = useRef<AbortController | null>(null);
   const [mirrorStatus, setMirrorStatus] = useState<'idle' | 'safe_preview' | 'connecting' | 'live'>('safe_preview');
 
   // Interactive A/B Comparison State
@@ -151,9 +158,11 @@ export function FittingRoomOverlay({
         }
       }
     }
-  }, [open, initialMode, targetProduct, targetOutfit]);
+  }, [open, initialMode, targetProduct?.id, targetOutfit?.id]);
 
   const releaseMirrorSession = async () => {
+    mirrorAbortRef.current?.abort();
+    mirrorAbortRef.current = null;
     const activeCtrl = controllerRef.current;
     controllerRef.current = null;
     if (activeCtrl) {
@@ -284,7 +293,9 @@ export function FittingRoomOverlay({
           );
         }
       } catch {
-        /* fallback silently to preview */
+        const message = '这件衣服未成功发送到 AI 换装服务，请换一张可读取的衣服图片后重试';
+        setMirrorError(message);
+        onNotify(message);
       }
     }
   };
@@ -323,15 +334,24 @@ export function FittingRoomOverlay({
   };
 
   const handleToggleCamera = async () => {
-    if (mirrorStatus === 'live') {
+    if (mirrorStatus === 'live' || mirrorStatus === 'connecting') {
       await releaseMirrorSession();
       setMirrorStatus('safe_preview');
       onNotify('已关闭实时摄像头');
       return;
     }
 
+    setMirrorError('');
     setMirrorStatus('connecting');
+    setMirrorStage('检查衣服图片…');
+    const abort = new AbortController();
+    mirrorAbortRef.current = abort;
+    const timeout = setTimeout(() => abort.abort('timeout'), 90000);
     try {
+      // Validate the actual garment before allocating a paid session.
+      const reference = await resolveReferenceImage({ referenceImageUrl: activeMirrorItem?.imageUrl }, undefined, abort.signal);
+      if (abort.signal.aborted) return;
+      setMirrorStage('创建 iKawn 换装会话…');
       const created = await muse2Client.createRealtimeTryonSession({
         executionMode: 'live_inference',
         liveQuotaConfirmed: true,
@@ -343,6 +363,13 @@ export function FittingRoomOverlay({
         prompt: lastMirrorPrompt || null,
       });
 
+      if (created.data.executionMode !== 'live_inference') {
+        throw new Error('IKAWN_NOT_CONFIGURED');
+      }
+      if (abort.signal.aborted) {
+        await muse2Client.endRealtimeTryonSession(created.data.sessionId, created.data.executionMode).catch(() => {});
+        return;
+      }
       sessionIdRef.current = created.data.sessionId;
       sessionModeRef.current = created.data.executionMode;
 
@@ -353,29 +380,64 @@ export function FittingRoomOverlay({
         capability: created.data.capability,
         sdkUrl: created.data.sdkUrl,
         sessionToken: created.data.sessionToken,
+        sdkSession: created.data.sdkSession,
+        signal: abort.signal,
+        onStage: (stage) => {
+          const labels: Record<string, string> = {
+            creating_session: '正在分配换装服务…', session_created: '换装会话已创建…',
+            connecting_stream: '连接 AI 视频服务…', transport_ready: '视频通道已连接…',
+            input_ready: '摄像头已接通，准备上传衣服…', output_connected: 'AI 视频已连接…',
+            uploading_reference: '上传所选衣服图片…', applying_prompt: '应用换装指令…',
+            reference_accepted: '衣服图片已接收…', prompt_accepted: '换装指令已接收…',
+            waiting_for_frames: '等待 AI 换装画面…',
+          };
+          if (!abort.signal.aborted) setMirrorStage(labels[stage] || '等待 AI 视频服务…');
+        },
+        onQueue: (position) => { if (!abort.signal.aborted) setMirrorStage(position == null ? '等待服务空位…' : `正在排队，位置 ${position}`); },
+        onError: () => { if (!abort.signal.aborted) setMirrorError('AI 视频服务报告连接异常，请取消本次连接后重试'); },
         initialPayload: {
+          referenceImage: reference,
           referenceImageUrl: activeMirrorItem?.imageUrl,
           prompt: lastMirrorPrompt || undefined,
           slot: mirrorSlot,
           itemId: activeMirrorItem?.id,
         },
         onRemoteStream: (stream) => {
-          if (videoRef.current) {
+          if (!abort.signal.aborted && videoRef.current) {
             videoRef.current.srcObject = stream;
             void videoRef.current.play().catch(() => {});
           }
         },
       });
+      if (abort.signal.aborted) { await controller.release(); return; }
       controllerRef.current = controller;
       setMirrorStatus(controller.mode === 'live_inference' ? 'live' : 'safe_preview');
+      setMirrorStage('AI 视频已连接，可点击下方单品切换衣服');
       onNotify(
         controller.mode === 'live_inference'
           ? '实时试衣镜已开启，点击下方单品即可换装'
           : '当前为预览模式，切换下方单品即可查看搭配',
       );
-    } catch {
+    } catch (error) {
+      if (mirrorAbortRef.current !== abort) return;
+      await releaseMirrorSession();
       setMirrorStatus('safe_preview');
-      onNotify('未检测到可用摄像头，已保持模特预览模式');
+      const message = abort.signal.reason === 'timeout'
+        ? 'AI 换装连接超过 90 秒，已停止。请记录上方最后的连接阶段'
+        : error instanceof Error && error.message.startsWith('IKAWN_REFERENCE_')
+        ? '所选衣服图片无法读取或不是有效图片，请换一件有图片的上衣再试'
+        : error instanceof ApiError ? error.message
+        : error instanceof Error && error.name === 'NotAllowedError'
+          ? '摄像头权限被拒绝，请在浏览器地址栏允许相机访问'
+        : error instanceof Error && error.name === 'NotFoundError'
+          ? '未找到摄像头，请检查设备连接'
+        : error instanceof Error && error.message === 'IKAWN_NOT_CONFIGURED'
+          ? '实时试衣未启用，请检查后端 iKawn 配置'
+        : 'iKawn 实时连接失败，请检查浏览器网络与 SDK 连接';
+      setMirrorError(message);
+      onNotify(message);
+    } finally {
+      clearTimeout(timeout);
     }
   };
 
@@ -503,7 +565,8 @@ export function FittingRoomOverlay({
       </div>
 
       {/* MODE 1: Clean Photo Try-On */}
-      {mode === 'photo' && (
+      {mode === 'photo' && photoTryonContent}
+      {mode === 'photo' && !photoTryonContent && (
         <div className="m2-fit-panel">
           <div className="m2-fitting-stage">
             {photoPreviewGenerated && photoView === 'split' ? (
@@ -739,9 +802,7 @@ export function FittingRoomOverlay({
                   onOpenLegacyLiveTryon();
                   return;
                 }
-                setPhotoPreviewGenerated(true);
-                setPhotoView('after');
-                onNotify('已生成上身预览，可点击「滑屏对比」查看变化');
+                onNotify('当前为演示模式，请连接照片试穿服务后生成真实结果');
               }}
             >
               <Sparkles size={14} />
@@ -765,10 +826,12 @@ export function FittingRoomOverlay({
       {/* MODE 2: Streamlined Realtime Garment Switcher */}
       {mode === 'realtime' && (
         <div className="m2-fit-panel">
+          {mirrorStage && <p role="status" aria-live="polite">{mirrorStage}</p>}
+          {mirrorError && <p role="alert">{mirrorError}</p>}
           <div className="m2-fitting-stage">
-            {mirrorStatus === 'live' ? (
-              <video ref={videoRef} autoPlay playsInline muted />
-            ) : (
+            <video ref={videoRef} autoPlay playsInline muted
+              style={{ display: mirrorStatus === 'live' ? undefined : 'none' }} />
+            {mirrorStatus !== 'live' && (
               <img className="m2-fit-stage-img" src={personImage} alt="试穿预览" />
             )}
 
@@ -776,14 +839,14 @@ export function FittingRoomOverlay({
               <button
                 type="button"
                 className={`m2-fit-cam-pill${mirrorStatus === 'live' ? ' live' : ''}`}
-                disabled={mirrorStatus === 'connecting'}
+                aria-busy={mirrorStatus === 'connecting'}
                 onClick={() => void handleToggleCamera()}
               >
                 {mirrorStatus === 'live' ? <Power size={12} /> : <Video size={12} />}
                 {mirrorStatus === 'live'
                   ? '关闭摄像头'
                   : mirrorStatus === 'connecting'
-                    ? '连接中…'
+                    ? '取消连接'
                     : '开启摄像头'}
               </button>
 

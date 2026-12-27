@@ -225,3 +225,26 @@ test("result provenance distinguishes new input from the old task and supports p
     false,
   );
 });
+
+
+test("personal-photo workspace starts with upload even after a saved example selection", async () => {
+  const { restorePersonalPhotoSelection } = await import('./tryonInput.ts');
+  assert.deepEqual(restorePersonalPhotoSelection(null, null), selection('upload'));
+  assert.deepEqual(restorePersonalPhotoSelection(selection('male'), 'cached-photo'), selection('upload'));
+  assert.deepEqual(restorePersonalPhotoSelection(selection('upload', true), 'old-photo'), selection('upload', true));
+});
+
+test("personal-photo generation uploads the selected user photo rather than a sample", async () => {
+  const { restorePersonalPhotoSelection } = await import('./tryonInput.ts');
+  const file = new Blob(['user-photo'], { type: 'image/jpeg' });
+  let seen;
+  const asset = await preparePersonAsset({
+    selection: restorePersonalPhotoSelection(selection('female'), null), file,
+    personalAsset: null,
+    api: { upload: async (body, kind) => { seen = { body, kind }; return person('uploaded-user'); } },
+    fetcher: async () => { throw new Error('Must not fetch example model'); },
+  });
+  assert.equal(seen.body, file);
+  assert.equal(seen.kind, 'person');
+  assert.equal(asset.id, 'uploaded-user');
+});

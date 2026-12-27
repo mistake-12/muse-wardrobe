@@ -21,6 +21,7 @@ import {
   type LookCard,
 } from './components/StyleContent';
 import LiveTryOn from './components/LiveTryOn';
+import { SavedTryonGallery } from './surfaces/SavedTryonGallery';
 import LiveGarmentImage from './components/LiveGarmentImage';
 import {
   ApiError,
@@ -229,6 +230,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
   const [dreamNotice, setDreamNotice] = useState('');
 
   // Global Shared Overlays
+  const [savedLooksOpen, setSavedLooksOpen] = useState(false);
   const [fittingRoom, setFittingRoom] = useState<{
     open: boolean;
     mode: FittingRoomMode;
@@ -1459,6 +1461,10 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           garments={museGarments}
           garmentCount={items.length}
           savedLookCount={savedSnapshots.length}
+          onOpenSavedLooks={() => {
+            setSavedLooksOpen(true);
+            void loadSaved().catch(() => {});
+          }}
           onMemoryAction={(id, action, st) => void handleLiveMemoryAction(id, action, st)}
           onAddMemory={async ({ layer, statement }) => {
             try {
@@ -1897,6 +1903,16 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             )}
           </WardrobeSheet>
 
+          <SavedTryonGallery
+            open={savedLooksOpen}
+            api={api}
+            outfits={looks.filter((look) => look.kind === 'saved')}
+            items={items}
+            renderItem={renderItem}
+            onClose={() => setSavedLooksOpen(false)}
+            onOpenOutfit={(look) => { setSavedLooksOpen(false); openLook(look); }}
+          />
+
           {/* Global Shared Workspace 1: 3-Mode Virtual Fitting Room */}
           <FittingRoomOverlay
             open={fittingRoom.open}
@@ -1943,6 +1959,25 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             virtualCart={virtualCart}
             ikawnBackendReady={Boolean(capabilities.ikawn_realtime_tryon || capabilities.realtime_tryon)}
             seedreamBackendReady={capabilities.image_tryon}
+            photoTryonContent={
+              <LiveTryOn
+                key={`personal-photo:${scene}`}
+                embedded
+                personalPhotoOnly
+                api={api}
+                owner={me.id}
+                draft={d}
+                items={items}
+                enabled={capabilities.image_tryon}
+                flush={() => flush(scene)}
+                onBack={() => setFittingRoom((previous) => ({ ...previous, open: false }))}
+                onSaveOutfit={saveOutfit}
+                onChooseGarment={(slot, id) => {
+                  updateOutfit({ ...outfit, [slot]: id || undefined });
+                }}
+                onTaskChange={(task, source) => rememberTask(task, source, scene)}
+              />
+            }
             muse2Client={muse2Client}
             onClose={() => setFittingRoom((prev) => ({ ...prev, open: false }))}
             onToggleCartCompare={(id) =>

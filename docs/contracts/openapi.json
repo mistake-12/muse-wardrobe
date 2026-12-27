@@ -10274,6 +10274,78 @@
           }
         }
       }
+    },
+    "/tryon-favorites": {
+      "get": {
+        "operationId": "listRetainedTryonImages",
+        "summary": "查看当前用户收藏的试穿图片",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 24
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前账号真实收藏的试穿图片",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "next_cursor"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "asset",
+                          "created_at"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "asset": {
+                            "$ref": "#/components/schemas/MediaAsset"
+                          },
+                          "created_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    "next_cursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -13671,6 +13743,14 @@
               "null"
             ],
             "format": "uri"
+          },
+          "sdk_session": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true,
+            "description": "Scoped provider session response for the official SDK; server API keys are removed."
           },
           "session_token": {
             "type": [

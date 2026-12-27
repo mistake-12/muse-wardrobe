@@ -490,6 +490,29 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
   route('GET', '/media/:id', async (req) =>
     media.public(await owned(pool, 'media_assets', req.params.id, req.user.id)),
   );
+  // List only this authenticated owner's retained, ready try-on result images.
+  route('GET', '/tryon-favorites', async (req) => {
+    const limit = Number(req.query.limit ?? 24);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50)
+      fail(400, 'invalid_limit', '每次可查询 1 至 50 张图片');
+    const params = [req.user.id];
+    let after = '';
+    if (req.query.cursor) {
+      const cursor = await owned(pool, 'media_assets', requireUUID(req.query.cursor), req.user.id);
+      if (!cursor.retained || cursor.kind !== 'tryon_result' || cursor.status !== 'ready')
+        fail(404, 'not_found', '收藏记录不存在');
+      params.push(cursor.created_at, cursor.id);
+      after = ' AND (created_at < $2 OR (created_at=$2 AND id<$3))';
+    }
+    params.push(limit + 1);
+    const rows = await all(pool,
+      "SELECT * FROM media_assets WHERE owner_id=$1 AND retained=true AND kind='tryon_result' AND status='ready'" + after +
+      ` ORDER BY created_at DESC,id DESC LIMIT $${params.length}`, params);
+    return {
+      data: rows.slice(0, limit).map((asset) => ({ asset: media.public(asset), created_at: iso(asset.created_at) })),
+      next_cursor: rows.length > limit ? rows[limit - 1].id : null,
+    };
+  });
   route('POST', '/media/:id/retain', async (req, reply) =>
     idempotent(req, reply, async (db) => {
       const a = await validAsset(
