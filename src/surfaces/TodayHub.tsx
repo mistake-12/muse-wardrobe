@@ -83,6 +83,7 @@ export interface TodayHubProps {
   onSubmitWearFeedback: (feedbackId: string, label: string) => void;
   recordedFeedbackIds: string[];
   feed?: ReactNode;
+  recommendations?: ReactNode;
   aiStatus?: string;
 }
 
@@ -110,6 +111,7 @@ export function TodayHub({
   onSubmitWearFeedback,
   recordedFeedbackIds,
   feed,
+  recommendations,
   aiStatus,
 }: TodayHubProps) {
   const [calendarOpen, setCalendarOpen] = useState(false);
@@ -162,8 +164,9 @@ export function TodayHub({
 
       {/* Secondary Planning & Feedback Cards Below Main Canvas */}
       <div className="m2-surface" style={{ paddingTop: 4 }}>
+        {recommendations}
         {/* Scheduled Outfit Tasks (clean examples ready to toggle or customize) */}
-        <section className="m2-card paper" aria-label="定时穿搭计划">
+        {!live && <section className="m2-card paper" aria-label="定时穿搭计划">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
               <Clock size={15} style={{ color: 'var(--m2-wine)' }} />
@@ -223,7 +226,7 @@ export function TodayHub({
               );
             })}
           </div>
-        </section>
+        </section>}
 
         {/* Collapsible 7-Day Outfit Calendar & Smart Travel Packing */}
         <section className="m2-card paper" aria-label="一周穿搭日历与旅行打包">
@@ -381,13 +384,13 @@ export function TodayHub({
         </section>
 
         {/* 1-Tap Wear Comfort & Fit Feedback */}
-        <section className="m2-card paper" aria-label="昨日实穿感受" style={{ marginBottom: 4 }}>
+        <section className="m2-card paper" aria-label={live ? "当前搭配实穿反馈" : "昨日实穿感受"} style={{ marginBottom: 4 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
             <MessageSquareHeart size={15} style={{ color: 'var(--m2-wine)' }} />
-            <strong style={{ fontSize: 13 }}>昨日实穿感受</strong>
+            <strong style={{ fontSize: 13 }}>{live ? '当前搭配实穿反馈' : '昨日实穿感受'}</strong>
           </div>
           <p className="m2-subtitle" style={{ marginTop: 4 }}>
-            轻点 1 下记录昨日穿搭的舒适度，让 Lumi 越穿越懂你。
+            {live ? '穿过当前这套后可记录感受，并将反馈用于风格记忆与报告。' : '轻点 1 下记录昨日穿搭的舒适度。'}
           </p>
           <div className="m2-feedback-chips">
             {WEAR_FEEDBACK_OPTIONS.map((opt) => {
