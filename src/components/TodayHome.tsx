@@ -12,6 +12,7 @@ import {
   Shirt,
   SlidersHorizontal,
   Sparkles,
+  WashingMachine,
 } from 'lucide-react';
 import { slotNames, type Garment, type Outfit, type Slot } from '../data';
 import type { CanvasLayout } from './StyleStudio';
@@ -36,6 +37,8 @@ type Props = {
   customized: boolean;
   onRestoreScene: () => void;
   live?: boolean;
+  onCare?: () => void;
+  changes?: ReactNode;
   onAI?: () => void;
   aiStatus?: string;
   feed?: ReactNode;
@@ -132,6 +135,9 @@ export default function TodayHome(p: Props) {
                   ? `${p.scene} · 我的调整`
                   : preset.description}
           </span>
+          {p.onCare && <button type="button" className="mw-today-care" onClick={p.onCare} aria-label="养护这套单品">
+            <WashingMachine size={14}/> 养护
+          </button>}
           <button onClick={p.onEdit} aria-label="调整搭配排版">
             <SlidersHorizontal size={16} />
           </button>
@@ -180,7 +186,7 @@ export default function TodayHome(p: Props) {
                 </button>
               ))}
         </div>
-        <div className="daily-look-caption">
+        {p.changes || <div className="daily-look-caption">
           <div>
             <strong>
               {p.live
@@ -203,7 +209,7 @@ export default function TodayHome(p: Props) {
             {selected.length}
             <small>单品</small>
           </span>
-        </div>
+        </div>}
       </section>
 
       {p.onAI && (

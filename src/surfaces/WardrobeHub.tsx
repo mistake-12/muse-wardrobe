@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -10,7 +10,6 @@ import {
   Plus,
   Ruler,
   Search,
-  Shirt,
   Sparkles,
   Tag,
   WashingMachine,
@@ -36,6 +35,9 @@ import { MuseSheet } from './MuseSheet.tsx';
 type WardrobeView = 'closet' | 'diagnosis' | 'lifecycle';
 
 export interface WardrobeHubProps {
+  onCare?: (id?: string) => void;
+  onCloseCare?: () => void;
+  careSlot?: ReactNode;
   garments: MuseGarment[];
   products: MuseProduct[];
   diagnosis: WardrobeDiagnosisData;
@@ -51,6 +53,9 @@ export interface WardrobeHubProps {
 }
 
 export function WardrobeHub({
+  onCare,
+  onCloseCare,
+  careSlot,
   garments,
   products,
   diagnosis,
@@ -64,7 +69,8 @@ export function WardrobeHub({
   onOpenProductGain,
   onAskLumi,
 }: WardrobeHubProps) {
-  const [view, setView] = useState<WardrobeView>('closet');
+  const [localView, setView] = useState<WardrobeView>('closet');
+  const view = careSlot ? 'care' : localView;
   const [category, setCategory] = useState<'all' | GarmentCategory>('all');
   const [lifecycleFilter, setLifecycleFilter] = useState<'all' | GarmentLifecycleState>('all');
   const [search, setSearch] = useState('');
@@ -118,7 +124,7 @@ export function WardrobeHub({
     <div className="m2-surface">
       <header className="m2-masthead">
         <div>
-          <span className="m2-eyebrow">WARDROBE · 数字衣橱与健康诊断</span>
+          <span className="m2-eyebrow">衣物管理</span>
           <h1 className="m2-title">我的衣橱</h1>
         </div>
         <div style={{ display: 'flex', gap: 6 }}>
@@ -142,79 +148,42 @@ export function WardrobeHub({
         </div>
       </header>
 
-      {/* Quick Entry to Size Profile + Summary Metrics */}
-      <div className="m2-card featured" style={{ padding: 14 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8, textAlign: 'center' }}>
+      <div className="m2-fit-seg mw-closet-tabs" role="tablist" aria-label="衣橱视图">
+        {(['closet', 'care', 'lifecycle', 'diagnosis'] as const).map(key => {
+          if (key === 'care' && !onCare) return null;
+          return (
+            <button key={key} type="button" role="tab" aria-selected={view === key}
+              className={view === key ? 'active' : ''}
+              onClick={() => {
+                if (view === key) return;
+                if (key === 'care') return onCare?.();
+                onCloseCare?.();
+                setView(key);
+              }}>
+              {{ closet: '单品', care: '衣物养护', lifecycle: '状态', diagnosis: '诊断' }[key]}
+            </button>
+          );
+        })}
+      </div>
+      {careSlot}
+      {view === 'closet' && (
+        <div className="mw-closet-stats">
           <div>
-            <strong className="m2-tabular" style={{ fontSize: 19, display: 'block' }}>{diagnosis.totalGarments}</strong>
-            <span style={{ fontSize: 10, color: 'var(--m2-muted)' }}>总单品</span>
+            <span>全部<strong>{garments.length}</strong></span>
+            <span>可穿<strong>{diagnosis.activeCount}</strong></span>
+            <span>养护<strong>{diagnosis.careCount}</strong></span>
+            <span>闲置<strong>{diagnosis.idleCount}</strong></span>
           </div>
-          <div>
-            <strong className="m2-tabular" style={{ fontSize: 19, display: 'block', color: 'var(--m2-sage)' }}>{diagnosis.activeCount}</strong>
-            <span style={{ fontSize: 10, color: 'var(--m2-muted)' }}>当前可穿</span>
-          </div>
-          <div>
-            <strong className="m2-tabular" style={{ fontSize: 19, display: 'block', color: 'var(--m2-amber)' }}>{diagnosis.careCount}</strong>
-            <span style={{ fontSize: 10, color: 'var(--m2-muted)' }}>洗护中</span>
-          </div>
-          <div>
-            <strong className="m2-tabular" style={{ fontSize: 19, display: 'block', color: 'var(--m2-wine)' }}>{diagnosis.idleCount}</strong>
-            <span style={{ fontSize: 10, color: 'var(--m2-muted)' }}>闲置待活</span>
+          <div className="m2-btn-row stretch">
+            <button type="button" className="m2-btn sm secondary" onClick={onOpenSizeConsultant}>
+              <Ruler size={13} /> 参考衣 ({referenceGarmentCount})
+            </button>
+            <button type="button" className="m2-btn sm wine" onClick={() => setView('diagnosis')}>
+              <Activity size={13} /> AI 衣橱诊断
+            </button>
           </div>
         </div>
-        <div className="m2-btn-row stretch" style={{ marginTop: 12 }}>
-          <button
-            type="button"
-            className="m2-btn sm secondary"
-            onClick={onOpenSizeConsultant}
-          >
-            <Ruler size={13} />
-            尺码档案 ({referenceGarmentCount} 件参考衣)
-          </button>
-          <button
-            type="button"
-            className="m2-btn sm wine"
-            onClick={() => setView('diagnosis')}
-          >
-            <Activity size={13} />
-            AI 衣橱诊断
-          </button>
-        </div>
-      </div>
-
-      {/* Sub-view Switcher */}
-      <div className="m2-rail" role="tablist" aria-label="衣橱视图">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={view === 'closet'}
-          className={`m2-pill wine-active${view === 'closet' ? ' active' : ''}`}
-          onClick={() => setView('closet')}
-        >
-          <Shirt size={12} />
-          数字衣橱 ({garments.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={view === 'diagnosis'}
-          className={`m2-pill wine-active${view === 'diagnosis' ? ' active' : ''}`}
-          onClick={() => setView('diagnosis')}
-        >
-          <Activity size={12} />
-          AI 衣橱体检 &amp; ¥300 方案
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={view === 'lifecycle'}
-          className={`m2-pill wine-active${view === 'lifecycle' ? ' active' : ''}`}
-          onClick={() => setView('lifecycle')}
-        >
-          <WashingMachine size={12} />
-          生命周期与护理
-        </button>
-      </div>
+      )}
 
       {view === 'closet' && (
         <>
@@ -281,7 +250,7 @@ export function WardrobeHub({
                     className={`m2-badge ${lifecycleBadgeClass(g.lifecycleState)}`}
                     style={{ position: 'absolute', left: 6, top: 6 }}
                   >
-                    {GARMENT_LIFECYCLE_LABELS[g.lifecycleState]}
+                    {g.careStageLabel || (g.outsideFitRange && g.lifecycleState === 'active' ? '尺寸待核对' : GARMENT_LIFECYCLE_LABELS[g.lifecycleState])}
                   </span>
                 </button>
                 <strong style={{ fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -296,7 +265,7 @@ export function WardrobeHub({
                     type="button"
                     className="m2-btn sm secondary"
                     style={{ flex: 1 }}
-                    disabled={g.lifecycleState === 'care' || g.lifecycleState === 'archived'}
+                    disabled={g.lifecycleState === 'care' || g.lifecycleState === 'archived' || g.outsideFitRange}
                     onClick={() => onChooseForToday(g)}
                   >
                     换到今日
@@ -305,6 +274,7 @@ export function WardrobeHub({
                     type="button"
                     className="m2-btn sm ghost"
                     aria-label={`记录穿着 ${g.name}`}
+                    disabled={g.lifecycleState === 'care' || g.lifecycleState === 'archived'}
                     onClick={() => onUpdateLifecycle(g.id, 'active', 1)}
                   >
                     +1穿
@@ -486,7 +456,7 @@ export function WardrobeHub({
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                       <strong style={{ fontSize: 13 }}>{g.name}</strong>
                       <span className={`m2-badge ${lifecycleBadgeClass(g.lifecycleState)}`}>
-                        {GARMENT_LIFECYCLE_LABELS[g.lifecycleState]}
+                        {g.careStageLabel || GARMENT_LIFECYCLE_LABELS[g.lifecycleState]}
                       </span>
                     </div>
                     <small style={{ display: 'block', fontSize: 11, color: 'var(--m2-muted)', marginTop: 3 }}>
@@ -503,7 +473,9 @@ export function WardrobeHub({
                   </div>
                 </div>
                 <div className="m2-btn-row" style={{ marginTop: 10 }}>
-                  {GARMENT_LIFECYCLE_STATES.map((st) => (
+                  {onCare && g.lifecycleState === 'care' ? (
+                    <button type="button" className="m2-btn sm primary" onClick={() => onCare(g.id)}>查看养护进度</button>
+                  ) : GARMENT_LIFECYCLE_STATES.map((st) => (
                     <button
                       key={st}
                       type="button"
@@ -511,7 +483,7 @@ export function WardrobeHub({
                       onClick={() => onUpdateLifecycle(g.id, st)}
                     >
                       {st === 'archived' && <Archive size={11} />}
-                      {GARMENT_LIFECYCLE_LABELS[st]}
+                      {st === 'care' && onCare ? '衣物养护' : GARMENT_LIFECYCLE_LABELS[st]}
                     </button>
                   ))}
                   {g.lifecycleState === 'idle' && (
@@ -631,7 +603,7 @@ export function WardrobeHub({
             </div>
             <div className="m2-briefing-meta">
               <span className={`m2-badge ${lifecycleBadgeClass(activeGarmentDetail.lifecycleState)}`}>
-                {GARMENT_LIFECYCLE_LABELS[activeGarmentDetail.lifecycleState]}
+                {activeGarmentDetail.careStageLabel || GARMENT_LIFECYCLE_LABELS[activeGarmentDetail.lifecycleState]}
               </span>
               <span className="m2-badge">
                 <Tag size={11} />
@@ -649,12 +621,19 @@ export function WardrobeHub({
             {activeGarmentDetail.washNotes && (
               <p className="m2-subtitle">洗护备注：{activeGarmentDetail.washNotes}</p>
             )}
+            {onCare && <button type="button" className="m2-btn full secondary" onClick={() => {
+              setSelectedGarment(null);
+              onCare(activeGarmentDetail.id);
+            }}>
+              <WashingMachine size={15} /> {activeGarmentDetail.lifecycleState === 'care' ? '查看养护进度' : '选择养护方式'}
+            </button>}
             <div className="m2-btn-row stretch" style={{ marginTop: 14 }}>
               <button
                 type="button"
                 className="m2-btn primary"
                 disabled={
                   activeGarmentDetail.lifecycleState === 'care' ||
+                  activeGarmentDetail.outsideFitRange ||
                   activeGarmentDetail.lifecycleState === 'archived'
                 }
                 onClick={() => {

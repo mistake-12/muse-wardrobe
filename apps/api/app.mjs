@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import { adjustDrafts, lockWardrobe } from './wardrobe-adjustments.mjs';
 import cookie from '@fastify/cookie';
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
@@ -30,6 +31,7 @@ import { PrivateMedia } from './media.mjs';
 import { PROMPT_VERSION } from '../../packages/seedream/index.mjs';
 import { publicAgentEvent } from '../../packages/qoder/public-events.mjs';
 import { registerInspirationRoutes } from '../../packages/inspiration/routes.mjs';
+import { stylistHints } from '../../packages/domain/personal-style.mjs';
 import { registerMuse2Routes } from './muse2-routes.mjs';
 
 function garmentDetails(b) {
@@ -355,9 +357,12 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
   route('PATCH', '/garments/:id', async (req) => {
     validate('/garments/{id}', 'patch', req.body);
     return transaction(pool, async (db) => {
+      await lockWardrobe(db, req.user.id);
       const g = await owned(db, 'garments', req.params.id, req.user.id);
       if (g.deleted_at) fail(404, 'not_found', '衣物不存在');
       const b = { ...g, ...req.body };
+      if (g.care_progress && b.lifecycle_state !== g.lifecycle_state)
+        fail(422, 'invalid_care_step', '请先在衣物养护中确认归柜。');
       await validAsset(db, b.image_asset_id, req.user.id, 'garment');
       const row = await one(
         db,
@@ -384,6 +389,8 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
           current_revision: (await owned(db, 'garments', g.id, req.user.id))
             .revision,
         });
+      if (b.lifecycle_state !== g.lifecycle_state || req.body.measurements)
+        await adjustDrafts(db, req.user.id);
       return publicGarment(row);
     });
   });
@@ -555,16 +562,21 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
   route('PATCH', '/outfit-drafts/:scene', async (req) => {
     validate('/outfit-drafts/{scene}', 'patch', req.body);
     return transaction(pool, async (db) => {
+      await lockWardrobe(db, req.user.id);
       await validateSlots(db, req.body.slots, req.user.id);
+      const prior = await one(db, 'SELECT automatic_swaps FROM outfit_drafts WHERE owner_id=$1 AND scene=$2', [req.user.id, req.params.scene]);
+      const keep = Object.fromEntries(Object.entries(prior?.automatic_swaps ?? {}).filter(([slot, swap]) =>
+        !req.body.slots[slot]?.locked && (req.body.slots[slot]?.ref_id ?? null) === swap.assigned));
       const d = await one(
         db,
-        'UPDATE outfit_drafts SET slots=$3,canvas_layout=$4,revision=revision+1,updated_at=now() WHERE owner_id=$1 AND scene=$2 AND revision=$5 RETURNING *',
+        'UPDATE outfit_drafts SET slots=$3,canvas_layout=$4,automatic_swaps=$6,revision=revision+1,updated_at=now() WHERE owner_id=$1 AND scene=$2 AND revision=$5 RETURNING *',
         [
           req.user.id,
           req.params.scene,
           req.body.slots,
           req.body.canvas_layout,
           req.body.expected_revision,
+          keep,
         ],
       );
       if (!d) {
@@ -682,6 +694,11 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
           const d = await draftSnapshot(db, req.user.id, req.body);
           await validateSlots(db, d.slots, req.user.id);
           const snapshot = { ...req.body, draft: publicDraft(d) };
+          if (type === 'styling') {
+            const profile = await one(db,
+              'SELECT base_profile FROM style_profiles WHERE owner_id=$1', [req.user.id]);
+            snapshot.styling_preferences = stylistHints(profile?.base_profile);
+          }
           if (type === 'styling' && config.agentId && config.environmentId)
             snapshot.qoder = {
               agentId: config.agentId,

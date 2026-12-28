@@ -56,6 +56,8 @@ const DEFAULT_SCHEDULE_EXAMPLES = [
 
 export interface TodayHubProps {
   live: boolean;
+  onCare?: () => void;
+  changes?: ReactNode;
   provenance: DataProvenance;
   briefing: WeatherCardData;
   alternatives: MuseOutfit[];
@@ -83,11 +85,14 @@ export interface TodayHubProps {
   onSubmitWearFeedback: (feedbackId: string, label: string) => void;
   recordedFeedbackIds: string[];
   feed?: ReactNode;
+  recommendations?: ReactNode;
   aiStatus?: string;
 }
 
 export function TodayHub({
   live,
+  onCare,
+  changes,
   weeklyCalendar,
   travelCapsule,
   outfit,
@@ -110,6 +115,7 @@ export function TodayHub({
   onSubmitWearFeedback,
   recordedFeedbackIds,
   feed,
+  recommendations,
   aiStatus,
 }: TodayHubProps) {
   const [calendarOpen, setCalendarOpen] = useState(false);
@@ -138,6 +144,8 @@ export function TodayHub({
       <div className="m2-preserved-today">
         <TodayHome
           live={live}
+          onCare={onCare}
+          changes={changes}
           outfit={outfit}
           items={items}
           scene={scene}
@@ -162,6 +170,7 @@ export function TodayHub({
 
       {/* Secondary Planning & Feedback Cards Below Main Canvas */}
       <div className="m2-surface" style={{ paddingTop: 4 }}>
+        {recommendations}
         {/* Scheduled Outfit Tasks (clean examples ready to toggle or customize) */}
         <section className="m2-card paper" aria-label="定时穿搭计划">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>

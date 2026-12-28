@@ -1,3 +1,7 @@
+import { GarmentCare } from './surfaces/GarmentCare';
+import { BodyEditor } from './surfaces/BodyArchive';
+import { bodyWire, careStageName, garmentName, TodayChanges, type WardrobeContext } from './surfaces/OutfitImpact';
+import { canSelect, fitsBody } from '../packages/domain/wardrobe-fit.mjs';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@lenso/ui/button';
 import {
@@ -27,6 +31,8 @@ import {
   newKey,
   type Api,
   type ApiGarment,
+  type CareAction,
+  type CareShop,
   type ApiOutfit,
   type Capabilities,
   type Draft,
@@ -35,7 +41,9 @@ import {
   type Scene,
   type Task,
 } from './api/client';
-import { createMuse2Client } from './api/muse2Client';
+import { createMuse2Client, normalizeSnakeToCamel } from './api/muse2Client';
+import { hasStyling, ownedPieces, stylingWire, stylingOutfit } from './personalStyling';
+import { PersonalStyling, StylingLook } from './surfaces/PersonalStyling';
 import {
   draftBody,
   draftContent,
@@ -61,7 +69,6 @@ import type {
   FitFeedbackTag,
   FitProfile,
   FittingRoomMode,
-  GarmentLifecycleState,
   Muse2Tab,
   MuseGarment,
   MuseOutfit,
@@ -145,8 +152,8 @@ const isSame = (a: Draft, b: Draft) => draftContent(a) === draftContent(b);
 function normalizeScreen(raw: string | null | undefined): Page {
   if (!raw) return 'today';
   if (raw === 'ai' || raw === 'lumi') return 'lumi';
-  if (raw === 'closet' || raw === 'wardrobe') return 'wardrobe';
-  if (raw === 'mine' || raw === 'profile') return 'profile';
+  if (raw === 'closet' || raw === 'wardrobe' || raw === 'care') return 'wardrobe';
+  if (raw === 'mine' || raw === 'profile' || raw === 'body') return 'profile';
   if (['today', 'discover', 'outfit', 'tryon', 'look'].includes(raw)) {
     return raw as Page;
   }
@@ -167,6 +174,9 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
     ),
   );
   const [scene, setScene] = useState<Scene>(() => {
+    const requested = new URLSearchParams(location.search).get('scene');
+    const linked = scenes.find(s => s === requested);
+    if (linked) return linked;
     const value = localRead<Scene>(`${prefix}:scene`, 'daily');
     return scenes.includes(value) ? value : 'daily';
   });
@@ -214,15 +224,22 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
   const [styleProfile, setStyleProfile] = useState<StyleProfile>(() => createInitialStyleProfile());
   const [profileProv, setProfileProv] = useState<DataProvenance>('demo_sample');
   const [fitProfile, setFitProfile] = useState<FitProfile>(() => createInitialFitProfile());
+  const [fitReady, setFitReady] = useState(false);
+  const [panel, setPanel] = useState<'body' | 'care' | null>(() => {
+    const query = new URLSearchParams(location.search);
+    const tab = query.get('tab') || query.get('screen');
+    if (page === 'profile' && tab === 'body') return 'body';
+    if (page === 'wardrobe' && tab === 'care') return 'care';
+    return null;
+  });
+  const [careId, setCareId] = useState(() => new URLSearchParams(location.search).get('item') ?? undefined);
+  const savingWardrobe = useRef(false);
   const [schedules, setSchedules] = useState<ProactiveSchedule[]>(() =>
     createInitialSchedules(createInitialProducts()),
   );
   const [virtualCart, setVirtualCart] = useState<VirtualCartItem[]>(() =>
     createInitialVirtualCart(undefined, createInitialProducts()),
   );
-  const [lifecycleOverrides, setLifecycleOverrides] = useState<
-    Record<string, { state: GarmentLifecycleState; wearCount: number }>
-  >(() => localRead(`${prefix}:lifecycle-overrides`, {}));
   const [recordedWearFeedback, setRecordedWearFeedback] = useState<string[]>([]);
   const [dreamBusy, setDreamBusy] = useState(false);
   const [dreamNotice, setDreamNotice] = useState('');
@@ -329,16 +346,13 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
   useEffect(() => {
     let active = true;
     void Promise.all([
-      muse2Client.getTodayBriefing(),
       muse2Client.getWeeklyCalendar(),
       muse2Client.getDiscoverFeed({ subTab: 'for_you', explorationRatio: 0.5 }),
       muse2Client.getStyleProfile(),
       muse2Client.getFitProfile(),
       muse2Client.getSchedules(),
-    ]).then(([br, cal, disc, sp, fp, sc]) => {
+    ]).then(([cal, disc, sp, fp, sc]) => {
       if (!active) return;
-      setBriefingData(br.data);
-      setBriefingProv(br.provenance);
       setWeeklyCalendar(cal.data);
       if (disc.data.items.length) {
         setDiscoverFeed(disc.data.items);
@@ -354,12 +368,26 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
       setStyleProfile(sp.data);
       setProfileProv(sp.provenance);
       setFitProfile(fp.data);
+      setFitReady(fp.provenance === 'live');
       setSchedules(sc.data);
     });
     return () => {
       active = false;
     };
   }, [muse2Client]);
+
+  // Refresh after a profile or wardrobe change. Never offer a demo look as
+  // a live suggestion while the next response is still in flight.
+  useEffect(() => {
+    let current = true;
+    setBriefingProv('demo_sample');
+    void muse2Client.getTodayBriefing().then((result) => {
+      if (!current) return;
+      setBriefingData(result.data);
+      setBriefingProv(result.provenance);
+    });
+    return () => { current = false; };
+  }, [muse2Client, styleProfile.revision, rawItems, fitProfile.revision]);
 
   const saveLocal = (next: Partial<Record<Scene, Draft>>) => {
     try {
@@ -575,11 +603,19 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
   useEffect(() => {
     scroller.current?.scrollTo({ top: 0, behavior: 'instant' });
     setSheet(null);
+  }, [page, panel]);
+
+  useEffect(() => {
     localWrite(`${prefix}:page`, page);
     const url = new URL(location.href);
     url.searchParams.set('screen', page);
+    if (url.searchParams.has('scene')) url.searchParams.set('scene', scene);
+    if (panel) url.searchParams.set('tab', panel);
+    else url.searchParams.delete('tab');
+    if (panel === 'care' && careId) url.searchParams.set('item', careId);
+    else url.searchParams.delete('item');
     history.replaceState(null, '', url.pathname + url.search + url.hash);
-  }, [page, prefix]);
+  }, [page, prefix, panel, careId, scene]);
 
   useEffect(() => {
     localWrite(`${prefix}:scene`, scene);
@@ -673,7 +709,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
   };
 
   const updateOutfit = (outfit: Outfit) =>
-    edit((d) => ({ ...d, slots: draftSlots(outfit, rawItems, d.slots) }));
+    edit((d) => ({ ...d, slots: draftSlots(outfit, selectable, d.slots) }));
 
   const saveOutfit = async () => {
     const d = await flush(scene);
@@ -710,7 +746,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
     const rec = recommendations[scene];
     if (!rec) return;
     const valid = Object.values(rec.slots).every((ref) =>
-      rawItems.some((g) => g.id === ref?.ref_id),
+      selectable.some((g) => g.id === ref?.ref_id),
     );
     if (!valid) {
       notify('推荐中的衣物已不可用，请重新生成建议');
@@ -849,11 +885,65 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
     }
   };
 
-  // Convert live cloud garments to MuseGarment[] (truthfully representing real cloud closet)
+  const body = fitReady ? bodyWire(fitProfile.bodyMeasurements) : {};
+  const selectable = rawItems.filter(g => canSelect(g, body));
+  const eligibleIds = new Set(selectable.map(g => g.id));
+  const selectableItems = items.filter(g => eligibleIds.has(g.id));
+
+  // Care and measurement writes can atomically revise more than one scene.
+  // Flush outstanding edits first and never overwrite changes made in flight.
+  async function updateWardrobe(save: () => Promise<void>) {
+    if (savingWardrobe.current) throw new Error('正在更新，请稍候。');
+    savingWardrobe.current = true;
+    try {
+      await Promise.all(scenes.map(flush));
+      await save();
+      const refreshed = await Promise.all(scenes.map(s => api.get<Draft>('/outfit-drafts/' + s)));
+      for (const next of refreshed) {
+        const current = draftsRef.current[next.scene];
+        const old = servers.current[next.scene];
+        if (!current || !old || !isSame(current, old) || next.revision < old.revision) continue;
+        servers.current[next.scene] = next;
+        setDraft(next);
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        if (!conflictRef.current) {
+          await loadItems();
+          const fresh = await muse2Client.getFitProfile();
+          if (fresh.provenance === 'live') setFitProfile(fresh.data);
+          const style = await muse2Client.getStyleProfile();
+          if (style.provenance === 'live') setStyleProfile(style.data);
+        }
+        throw new Error('档案或衣橱已在别处更新，请刷新后重新确认。');
+      }
+      throw new Error(err instanceof ApiError ? errorMessage(err) : err instanceof Error ? err.message : '未能同步衣橱，请刷新后重试。');
+    } finally { savingWardrobe.current = false; }
+  }
+  async function updateItem(item: ApiGarment, changes: {
+    lifecycle_state?: ApiGarment['lifecycle_state']; increment_wear_count?: boolean;
+    care_action?: CareAction; care_shop?: CareShop;
+  }) {
+    await updateWardrobe(async () => {
+      const updated = await api.post<ApiGarment>('/garments/' + encodeURIComponent(item.id) + '/lifecycle', {
+        expected_revision: item.revision, ...changes,
+      });
+      setRawItems(old => old.map(g => g.id === item.id ? updated : g));
+    });
+  }
+  async function saveMeasurements(value: FitProfile['bodyMeasurements'], preference = fitProfile.fitPreference) {
+    if (!fitReady) throw new Error('身材档案未连接，请刷新重试。');
+    await updateWardrobe(async () => {
+      const updated = await api.put<unknown>('/fit-profile', {
+        expected_revision: fitProfile.revision, fit_preference: preference, body_measurements: bodyWire(value),
+      });
+      setFitProfile(normalizeSnakeToCamel<FitProfile>(updated));
+    });
+  }
+
   const museGarments: MuseGarment[] = useMemo(
     () =>
       rawItems.map((raw, idx) => {
-        const override = lifecycleOverrides[raw.id];
         const extra = raw as ApiGarment & {
           wear_count?: number;
           tags?: string[];
@@ -875,13 +965,17 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           tags: Array.isArray(extra.tags) ? extra.tags : [],
           imageAssetId: raw.image_asset_id,
           imageUrl: items[idx]?.image || '',
-          lifecycleState: override?.state || extra.lifecycle_state || 'active',
-          wearCount: override?.wearCount ?? extra.wear_count ?? 0,
+          lifecycleState: extra.lifecycle_state || 'active',
+          careAlert: raw.care_alert,
+          washNotes: raw.wash_notes,
+          careStageLabel: raw.care_progress ? careStageName[raw.care_progress.stage] : undefined,
+          outsideFitRange: fitReady && !fitsBody(raw, bodyWire(fitProfile.bodyMeasurements)),
+          wearCount: extra.wear_count ?? 0,
           source: raw.source,
           revision: raw.revision,
         };
       }),
-    [rawItems, items, lifecycleOverrides],
+    [rawItems, items, fitReady, fitProfile],
   );
 
   const diagnosis = useMemo(
@@ -941,8 +1035,52 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
 
   const navigate = (next: Page) => {
     void flush(scene).catch(() => {});
+    setPanel(null);
     setPage(next);
   };
+
+  const openCare = (id?: string) => {
+    navigate('wardrobe');
+    setCareId(id);
+    setPanel('care');
+  };
+  const openBody = () => {
+    navigate('profile');
+    setPanel('body');
+  };
+  const closet: WardrobeContext = {
+    items: rawItems,
+    images: new Map(items.map(item => [item.id, item.image ?? ''])),
+    drafts: [d, ...scenes.flatMap(s => s !== scene && drafts[s] ? [drafts[s]!] : [])],
+    profile: fitReady ? fitProfile : undefined,
+    styling: profileProv === 'live' ? stylingWire(styleProfile.baseProfile) : undefined,
+    onView: target => {
+      setScene(target);
+      navigate('today');
+    },
+  };
+  const shareItems = slots.flatMap(slot => {
+    const ref = d.slots[slot];
+    const garment = ref && rawItems.find(g => g.id === ref.ref_id);
+    return garment ? [{name:garmentName(garment)}] : [];
+  });
+  const applyRecommendation = (look?: MuseOutfit) => {
+    const selected = ownedPieces(look, museGarments.filter(g => eligibleIds.has(g.id)));
+    if (!selected.length) {
+      notify('这套搭配含有不可用的单品，未改动今日草稿。');
+      return;
+    }
+    updateOutfit(stylingOutfit(selected, outfit, locked));
+    navigate('today');
+    notify(locked.length ? '已更新搭配，保留了锁定单品' : '已放入今日草稿，确认后再保存');
+  };
+  const briefingLook = briefingData.weather.recommendedOutfit;
+  const pieces = briefingProv === 'live' ? ownedPieces(briefingLook, museGarments) : [];
+  const hasFit = fitReady && (fitProfile.fitPreference !== 'unspecified' ||
+    Object.values(bodyWire(fitProfile.bodyMeasurements)).some(v => v != null));
+  const hasModel = hasStyling(styleProfile.baseProfile) || hasFit || diagnosis.careCount > 0;
+  const suggestion = profileProv === 'live' && hasModel && pieces.length
+    ? { pieces, reason: briefingLook.rationale, onApply: () => applyRecommendation(briefingLook) } : undefined;
 
   const askLumi = (prompt?: string) => {
     if (prompt) setInitialPrompt(prompt);
@@ -1056,7 +1194,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
         new_cost_fen: 0,
       },
       current,
-      rawItems,
+      selectable,
     );
     const accepted =
       sameLook(current.slots, valid) &&
@@ -1206,7 +1344,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           initialMode="canvas"
           onHome={() => navigate('today')}
           outfit={outfit}
-          items={items}
+          items={selectableItems}
           locked={locked}
           favorites={favorites}
           renderItem={renderItem}
@@ -1215,7 +1353,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
               ...current,
               slots: draftSlots(
                 { ...toOutfit(current.slots), [slot]: id },
-                rawItems,
+                selectable,
                 current.slots,
               ),
             }))
@@ -1350,7 +1488,8 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           onOpenFittingRoom={openFittingRoom}
           onOpenSizeConsultant={(product) => setSizeModal({ open: true, product: product || products[0] })}
           onOpenProductGain={(product) => setAfterBuyingSheet({ open: true, product })}
-          onAdoptOutfit={() => void confirm()}
+          onAdoptOutfit={applyRecommendation}
+          personalSuggestion={suggestion}
           onMemoryAction={(id, action, st) => void handleLiveMemoryAction(id, action, st)}
           onTriggerDream={() => void handleLiveDream()}
           onToggleSchedule={async (sched) => {
@@ -1376,6 +1515,15 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
       return (
         <WardrobeHub
           garments={museGarments}
+          onCare={openCare}
+          onCloseCare={() => setPanel(null)}
+          careSlot={panel === 'care' && <GarmentCare
+            context={closet} selectedId={careId} onSelect={setCareId}
+            onUpdate={(item, care_action, care_shop) => {
+              setCareId(item.id);
+              return updateItem(item, { care_action, care_shop });
+            }}
+          />}
           products={products}
           diagnosis={diagnosis}
           referenceGarmentCount={fitProfile.referenceGarments.length}
@@ -1389,28 +1537,20 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             notify(res.notice || `已提交 ${res.data.length} 件批量入库`);
           }}
           onUpdateLifecycle={(garmentId, nextState, wearDelta = 0) => {
-            setLifecycleOverrides((prev) => {
-              const old = prev[garmentId] || { state: 'active' as const, wearCount: 0 };
-              const updated = {
-                ...prev,
-                [garmentId]: { state: nextState, wearCount: old.wearCount + wearDelta },
-              };
-              localWrite(`${prefix}:lifecycle-overrides`, updated);
-              return updated;
-            });
-            const currentRevision =
-              rawItems.find((x) => x.id === garmentId)?.revision ?? 1;
-            void muse2Client.updateGarmentLifecycle(
-              garmentId,
-              nextState,
-              wearDelta,
-              currentRevision,
-            );
-            notify('衣物状态已更新');
+            const g = rawItems.find(x => x.id === garmentId);
+            if (!g) return;
+            if (g.lifecycle_state === 'care' || nextState === 'care') {
+              openCare(g.id);
+              return;
+            }
+            void updateItem(g, { lifecycle_state: nextState, increment_wear_count: wearDelta > 0 })
+              .then(() => notify('衣物状态已更新')).catch(err => notify(err.message));
           }}
           onChooseForToday={(g) => {
-            const target = rawItems.find((x) => x.id === g.id);
-            if (target) pick(target.category);
+            if (!eligibleIds.has(g.id)) return notify('这件衣物暂不可穿，请先核对状态和尺寸。');
+            if (locked.includes(g.category)) return notify('这个位置已锁定，请先在今日搭配中解锁。');
+            updateOutfit({ ...outfit, [g.category]: g.id });
+            navigate('today');
           }}
           onOpenSizeConsultant={() => setSizeModal({ open: true, product: products[0] })}
           onOpenProductGain={(product) => setAfterBuyingSheet({ open: true, product })}
@@ -1422,10 +1562,34 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
       return (
         <ProfileHub
           displayName={me.display_name}
+          onLeaveBody={() => setPanel(null)}
+          stylingSlot={<PersonalStyling
+            profile={styleProfile}
+            connected={profileProv === 'live'}
+            wardrobe={{
+              context: closet,
+              editing: panel === 'body',
+              onEdit: openBody,
+              onClose: () => setPanel(null),
+              onSave: saveMeasurements,
+              onCare: openCare,
+            }}
+            emptyWardrobe={!museGarments.length}
+            suggestion={suggestion}
+            onSave={(value, revision) => updateWardrobe(async () => {
+                const updated = await api.put<unknown>('/style-profile/styling', {
+                  expected_revision: revision, styling: stylingWire(value),
+                });
+                setStyleProfile(normalizeSnakeToCamel<StyleProfile>(updated));
+                notify(hasStyling(value) ? '穿搭偏好已保存' : '已清空穿搭偏好，保留身材档案');
+            })}
+          />}
           provenance={profileProv}
           styleProfile={styleProfile}
           schedules={schedules}
-          currentOutfitForShare={briefingData.weather.recommendedOutfit}
+          currentOutfitForShare={shareItems.length ? {
+            id: d.id, title: sceneLabels[scene], items: shareItems, addedBudgetFen: 0,
+          } : null}
           garments={museGarments}
           garmentCount={items.length}
           savedLookCount={savedSnapshots.length}
@@ -1461,27 +1625,8 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
                 ],
               }));
               notify('已记住这条穿搭偏好');
-            } catch {
-              setStyleProfile((prev) => ({
-                ...prev,
-                revision: prev.revision + 1,
-                memories: [
-                  {
-                    id: `mem-manual-${Date.now()}`,
-                    layer,
-                    kind: 'explicit',
-                    scope: 'persistent',
-                    status: 'active',
-                    statement,
-                    confidence: 1,
-                    evidenceRefs: ['user:manual'],
-                    evidenceSummary: '手动补充偏好',
-                    observedAt: new Date().toISOString(),
-                  },
-                  ...prev.memories,
-                ],
-              }));
-              notify('已记录这条穿搭偏好');
+            } catch (error) {
+              notify('偏好未同步，请刷新后核对。' + errorMessage(error));
             }
           }}
           onTriggerDream={() => void handleLiveDream()}
@@ -1489,6 +1634,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           dreamNotice={dreamNotice}
           onSubmitQuiz={async (answers) => {
             const res = await muse2Client.submitStyleQuiz(styleProfile, answers);
+            if (res.provenance !== 'live') return notify('风格测试未保存，请稍后重试。');
             setStyleProfile(res.data);
             notify('风格人格测试已更新 Style DNA');
           }}
@@ -1500,7 +1646,8 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
               ),
             };
             const res = await muse2Client.updateGrowthPlan(nextPlan);
-            setStyleProfile((prev) => ({ ...prev, growthPlan: res.data }));
+            if (res.provenance !== 'live') return notify('成长计划未更新，请稍后重试。');
+            setStyleProfile((prev) => ({ ...prev, revision: prev.revision + 1, growthPlan: res.data }));
             notify('成长里程碑已更新');
           }}
           onToggleSchedule={async (sched) => {
@@ -1558,6 +1705,17 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
     return (
       <TodayHub
         live
+        onCare={() => {
+          const paused = slots.map(k => rawItems.find(g => g.id === d.preferred_slots?.[k]?.ref_id))
+            .find(g => g?.lifecycle_state === 'care');
+          openCare(paused?.id ?? d.slots.top?.ref_id ?? Object.values(d.slots)[0]?.ref_id);
+        }}
+        changes={d.preferred_slots && <TodayChanges context={closet} onCare={openCare} onBody={openBody}/>}
+        recommendations={<>
+          {suggestion && <section className="ps-card" aria-label="个人穿搭推荐">
+            <StylingLook {...suggestion} />
+          </section>}
+        </>}
         provenance={briefingProv}
         briefing={briefingData.weather}
         alternatives={briefingData.alternatives}
@@ -1750,7 +1908,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             {sheet === 'picker' && (
               <WardrobePicker
                 outfit={outfit}
-                items={items}
+                items={selectableItems}
                 initialSlot={pickerSlot}
                 mode={pickerMode}
                 renderItem={renderItem}
@@ -1952,13 +2110,20 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           <SizeConsultantModal
             open={sizeModal.open}
             fitProfile={fitProfile}
+            wardrobe={closet}
             products={products}
             initialProduct={sizeModal.product}
             onClose={() => setSizeModal({ open: false })}
             onSaveBody={async (m, p) => {
-              const res = await muse2Client.saveBodyMeasurements(fitProfile, m, p);
-              setFitProfile(res.data);
-              notify('已保存个人身体档案');
+              try {
+                await saveMeasurements(m, p);
+                if (panel === 'body') setPanel(null);
+                notify('已保存个人身体档案');
+                return true;
+              } catch (err) {
+                notify(err instanceof Error ? err.message : '保存失败');
+                return false;
+              }
             }}
             onAddReference={async (ref) => {
               const res = await muse2Client.addReferenceGarment(fitProfile, ref);

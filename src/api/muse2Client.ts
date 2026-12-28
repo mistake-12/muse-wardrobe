@@ -684,7 +684,7 @@ export function createMuse2Client(options: {
         async () => {
           const raw = await api!.get<unknown>('/style-profile');
           const res = normalizeSnakeToCamel<StyleProfile>(raw);
-          if (!Array.isArray(res?.styleDna) || !res.styleDna.length) {
+          if (!Array.isArray(res?.styleDna) || !Array.isArray(res?.memories)) {
             throw new Error('invalid_style_profile');
           }
           return res;

@@ -1,3 +1,4 @@
+import { personalBudget, stylingRules } from '../domain/personal-style.mjs';
 import { randomUUID } from 'node:crypto';
 import {
   GARMENT_CATEGORIES,
@@ -68,7 +69,7 @@ function normalize(item, source) {
       : safeProductImageUrl(item.image_url ?? item.image_urls?.[0]),
     price_fen: owned ? 0 : normalizeMoneyFen(item.price_fen),
     color: item.color,
-    style: [item.style, item.silhouette, ...(item.tags ?? [])].join(' '),
+    style: [item.style, item.silhouette, item.material, item.garment_kind, item.fit_notes, ...(item.tags ?? [])].filter(Boolean).join(' '),
     wear: item.wear_count ?? 0,
   };
 }
@@ -214,21 +215,26 @@ function ranker(scene, occasion, weather, profile) {
 export function generateThreeTierOutfits({
   wardrobe = [],
   candidateProducts = [],
-  scene = 'daily',
+  scene,
   occasion = '',
   lockedSlots = {},
   maxAddedBudgetFen = null,
   weather = null,
   styleProfile = null,
 } = {}) {
-  const cap = normalizeMoneyFen(maxAddedBudgetFen);
+  const base = styleProfile?.base_profile;
+  scene ??= base?.default_scene ?? 'daily';
+  const cap = personalBudget(styleProfile, normalizeMoneyFen(maxAddedBudgetFen));
   const locks = locksFor(lockedSlots);
-  const score = ranker(scene, occasion, weather, styleProfile);
+  const rank = ranker(scene, occasion, weather, styleProfile);
+  const personal = stylingRules(base, scene, weather);
+  const score = (item) => rank(item) + personal.score(item);
   const owned = closet(wardrobe).sort(
     (a, b) => score(b) - score(a) || b.wear - a.wear,
   );
   const available = owned.filter(
-    (i) => !locks[i.slot] || locks[i.slot] === i.ref_id,
+    (i) => locks[i.slot] ? locks[i.slot] === i.ref_id
+      : !(i.slot === 'coat' && personal.cool && !personal.warm && !/雨|rain/i.test(weather?.condition ?? '')),
   );
   for (const slot of Object.keys(locks))
     if (!available.some((i) => i.slot === slot))
@@ -262,7 +268,8 @@ export function generateThreeTierOutfits({
     add(
       'safe',
       safe,
-      (occasion || scene) + '优先复用已有衣物，新增预算为零。',
+      (occasion || personal.sceneLabel || scene) + '，优先复用已有衣物，新增预算为零。' +
+        (personal.advice.length ? '搭配时优先考虑' + personal.advice.join('、') + '。' : ''),
       '沿用熟悉的穿法，用相近色连接上下装。',
       '保留熟悉的轮廓。',
     );
@@ -294,13 +301,14 @@ export function generateThreeTierOutfits({
       '上衣前摆半塞，露出腰线，保留下装的垂坠感。',
       '先试走坐，确认活动自如。',
     );
-    const candidates = candidateProducts
+    const candidates = (cap === 0 ? [] : candidateProducts)
       .filter((p) => p.source !== 'wishlist')
       .map((p) => normalize(p, 'candidate_product'))
       .filter(
         (i) =>
           i &&
           !locks[i.slot] &&
+          !(i.slot === 'coat' && personal.cool && !personal.warm) &&
           Number.isSafeInteger(i.price_fen) &&
           (cap === null || i.price_fen <= cap),
       )

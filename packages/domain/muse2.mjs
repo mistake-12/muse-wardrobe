@@ -311,7 +311,7 @@ export function validateGarmentLifecycleState(state) {
 }
 
 export function isGarmentWearable(garment) {
-  if (!garment || garment.deleted_at) return false;
+  if (!garment || garment.deleted_at || garment.fit_excluded) return false;
   const state = garment.lifecycle_state ?? 'active';
   return state === 'active' || state === 'idle';
 }

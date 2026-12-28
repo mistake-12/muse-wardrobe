@@ -1,3 +1,4 @@
+import { stylingRules } from '../domain/personal-style.mjs';
 import {
   GARMENT_CATEGORIES,
   fail,
@@ -225,6 +226,7 @@ export function wardrobeGaps(owned) {
 export function rankProducts(owned, products, budget, profile) {
   const gaps = wardrobeGaps(owned);
   const ranked = [];
+  const personal = stylingRules(profile?.base_profile);
   for (const product of pricedProducts(products, budget)) {
     const gap = gaps.find((g) => g.category === product.category);
     if (!gap || (gap.reason === 'missing_neutral' && !neutral(product)))
@@ -236,7 +238,7 @@ export function rankProducts(owned, products, budget, profile) {
       (gap.reason === 'missing_category' ? 20 : 10) +
       (slots.indexOf(product.category) < 3 ? 5 : 0) +
       versatility +
-      profileScore(product, profile);
+      profileScore(product, profile) + personal.score(product);
     ranked.push({
       ...product,
       gap: gap.reason,

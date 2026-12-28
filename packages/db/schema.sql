@@ -60,6 +60,7 @@ ALTER TABLE garments
  ADD COLUMN IF NOT EXISTS purchase_price_fen integer,
  ADD COLUMN IF NOT EXISTS currency text NOT NULL DEFAULT 'CNY',
  ADD COLUMN IF NOT EXISTS care_alert text,
+ ADD COLUMN IF NOT EXISTS care_progress jsonb,
  ADD COLUMN IF NOT EXISTS tags jsonb NOT NULL DEFAULT '[]',
  ADD COLUMN IF NOT EXISTS is_reference_garment boolean NOT NULL DEFAULT false;
 ALTER TABLE tasks
@@ -164,3 +165,5 @@ CREATE TABLE IF NOT EXISTS justoneapi_cache (
  key text PRIMARY KEY, payload jsonb NOT NULL, expires_at timestamptz NOT NULL
 );
 CREATE TABLE IF NOT EXISTS justoneapi_usage (bucket text PRIMARY KEY, used bigint NOT NULL);
+ALTER TABLE fit_profiles ADD COLUMN IF NOT EXISTS previous_body_measurements jsonb;
+ALTER TABLE outfit_drafts ADD COLUMN IF NOT EXISTS automatic_swaps jsonb NOT NULL DEFAULT '{}';

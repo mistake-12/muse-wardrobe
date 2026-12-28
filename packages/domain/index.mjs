@@ -1,4 +1,7 @@
 import { one, all } from '../db/index.mjs';
+import { preferredSlots, canSelect } from './wardrobe-fit.mjs';
+import { markFitExclusions } from '../db/wardrobe.mjs';
+import { isGarmentWearable } from './muse2.mjs';
 export const CATEGORIES = ['coat', 'top', 'bottom', 'shoes', 'bag'];
 export const TERMINAL = ['succeeded', 'failed', 'cancelled', 'unconfirmed'];
 export class AppError extends Error {
@@ -38,7 +41,9 @@ export function publicTask(t) {
   };
 }
 export function publicDraft(d) {
+  const preferred = preferredSlots(d);
   return {
+    ...(Object.keys(preferred).length ? { preferred_slots: preferred } : {}),
     id: d.id,
     scene: d.scene,
     revision: d.revision,
@@ -74,6 +79,7 @@ export function publicGarment(g) {
       : {}),
     ...(g.currency ? { currency: g.currency } : {}),
     ...(g.care_alert ? { care_alert: g.care_alert } : {}),
+    ...(g.lifecycle_state === 'care' && g.care_progress ? { care_progress: g.care_progress } : {}),
     ...(Array.isArray(g.tags) ? { tags: g.tags } : {}),
     ...(typeof g.is_reference_garment === 'boolean'
       ? { is_reference_garment: g.is_reference_garment }
@@ -134,6 +140,7 @@ export async function validAsset(db, id, owner, kind) {
 export async function validateSlots(db, slots, owner) {
   if (!slots || typeof slots !== 'object' || Array.isArray(slots))
     fail(400, 'invalid_slots', '搭配内容无效');
+  const body = (await one(db, 'SELECT body_measurements FROM fit_profiles WHERE owner_id=$1', [owner]))?.body_measurements;
   for (const [slot, ref] of Object.entries(slots)) {
     if (!CATEGORIES.includes(slot) || !ref || ref.source !== 'wardrobe')
       fail(422, 'unsupported_item', '首版仅支持已拥有的衣物');
@@ -144,20 +151,26 @@ export async function validateSlots(db, slots, owner) {
       g.image_asset_id !== ref.asset_id
     )
       fail(422, 'invalid_garment_reference', '衣物引用或分类不匹配');
+    if (!canSelect(g, body))
+      fail(422, 'garment_unwearable', '单品暂不可穿或超出已记录的尺寸范围，请重新选衣。');
     await validAsset(db, ref.asset_id, owner, 'garment');
   }
 }
 export function garmentRepository(db) {
+  const available = async (owner, query, params) => {
+    const items = await all(db, query, params);
+    return (await markFitExclusions(db, owner, items)).filter(isGarmentWearable);
+  };
   return {
     listGarments: (owner, category) =>
-      all(
-        db,
+      available(
+        owner,
         'SELECT * FROM garments WHERE owner_id=$1 AND deleted_at IS NULL AND ($2::text IS NULL OR category=$2)',
         [owner, category ?? null],
       ),
     getGarments: (owner, ids) =>
-      all(
-        db,
+      available(
+        owner,
         'SELECT * FROM garments WHERE owner_id=$1 AND id=ANY($2::uuid[]) AND deleted_at IS NULL',
         [owner, ids],
       ),

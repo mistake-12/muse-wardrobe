@@ -16,6 +16,7 @@ export type Layout = Record<
   { x: number; y: number; width: number; rotation: number; z_index?: number }
 >;
 export type Draft = {
+  preferred_slots?: ApiSlots;
   id: string;
   scene: Scene;
   revision: number;
@@ -32,7 +33,14 @@ export type MediaAsset = {
   mime?: string;
   bytes?: number;
 };
+export type CareShop = 'wutong' | 'yunshan';
+export type CareAction = 'wait' | 'send' | 'collect' | 'return';
 export type ApiGarment = {
+  lifecycle_state?: 'active' | 'care' | 'idle' | 'archived';
+  care_progress?: { stage: 'waiting' | 'sent' | 'returned'; shop?: CareShop };
+  care_alert?: string | null;
+  wash_notes?: string;
+  measurements?: Record<string, { value: number | null; unit: string; measurement_type: string }>;
   id: string;
   name: string;
   category: SlotName;

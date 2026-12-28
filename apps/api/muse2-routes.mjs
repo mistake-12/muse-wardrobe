@@ -1,3 +1,6 @@
+import { personalWeather, replaceStyling } from '../../packages/domain/personal-style.mjs';
+import { markFitExclusions } from '../../packages/db/wardrobe.mjs';
+import { adjustDrafts, careTransition, lockWardrobe } from './wardrobe-adjustments.mjs';
 import { randomUUID } from 'node:crypto';
 import {
   all,
@@ -5,6 +8,7 @@ import {
   transaction,
   emitEvent,
   digest,
+  stableJSON,
 } from '../../packages/db/index.mjs';
 import {
   fail,
@@ -94,13 +98,14 @@ function revision(actual, expected) {
     fail(409, 'revision_conflict', '版本已更新', { current_revision: actual });
 }
 async function wardrobe(db, owner) {
-  return (
+  const garments = (
     await all(
       db,
       'SELECT * FROM garments WHERE owner_id=$1 AND deleted_at IS NULL ORDER BY id',
       [owner],
     )
   ).map(publicGarment);
+  return markFitExclusions(db, owner, garments);
 }
 async function products(db, owner) {
   return (
@@ -252,23 +257,23 @@ export function registerMuse2Routes({
   }
   register('GET', '/today/briefing', async ({ db, owner, user, query }) => {
     const date = localDay(user.timezone);
-    const styleProfile = await one(
-      db,
-      'SELECT * FROM style_profiles WHERE owner_id=$1',
-      [owner],
-    );
-    const city = query.city ?? styleProfile?.base_profile.city ?? '';
+    const styleProfile = await style(db, owner);
+    const weather = personalWeather(styleProfile.base_profile, {
+      city: query.city,
+      temp_min_c: query.temp_c,
+      temp_max_c: query.temp_c,
+    });
     const r = runDailyOutfitBriefing({
       wardrobe: await wardrobe(db, owner),
       styleProfile,
       date,
-      weather: { city, temp_min_c: query.temp_c, temp_max_c: query.temp_c },
+      weather,
     });
     return {
       date,
-      city,
-      temp_min_c: query.temp_c,
-      temp_max_c: query.temp_c,
+      city: weather.city ?? '',
+      temp_min_c: weather.temp_min_c,
+      temp_max_c: weather.temp_max_c,
       condition: 'unknown',
       material_warnings: r.warnings,
       recommended_look: r.outfit,
@@ -694,11 +699,7 @@ function registerLooks(register) {
         occasion: b.text,
         lockedSlots: lockedSlots(items, b.locked_garment_ids),
         maxAddedBudgetFen: b.budget_cap_fen,
-        styleProfile: await one(
-          db,
-          'SELECT * FROM style_profiles WHERE owner_id=$1',
-          [owner],
-        ),
+        styleProfile: await style(db, owner),
       });
       for (const look of output.outfits) await saveVersion(db, owner, look);
       const turn = randomUUID(),
@@ -933,13 +934,14 @@ async function saveFit(db, owner, p) {
   const { id, owner_id, ...result } = await one(
     db,
     `UPDATE fit_profiles SET revision=revision+1,body_measurements=$2,fit_preference=$3,
- reference_garments=$4,fit_feedback=$5,updated_at=now() WHERE owner_id=$1 RETURNING *`,
+ reference_garments=$4,fit_feedback=$5,previous_body_measurements=$6,updated_at=now() WHERE owner_id=$1 RETURNING *`,
     [
       owner,
       p.body_measurements,
       p.fit_preference,
       JSON.stringify(p.reference_garments),
       JSON.stringify(p.fit_feedback),
+      p.previous_body_measurements ?? null,
     ],
   );
   return result;
@@ -990,10 +992,18 @@ function registerProfiles(register, config) {
     profile(db, owner, 'fit_profiles'),
   );
   register('PUT', '/fit-profile', async ({ db, owner, b }) => {
+    await lockWardrobe(db, owner);
     const p = await profile(db, owner, 'fit_profiles', true);
     revision(p.revision, b.expected_revision);
     normalizeBodyArchive(b.body_measurements);
-    return saveFit(db, owner, { ...p, ...b });
+    const changed = b.body_measurements && stableJSON(p.body_measurements) !== stableJSON(b.body_measurements);
+    const result = await saveFit(db, owner, {
+      ...p, ...b,
+      previous_body_measurements: changed ? p.body_measurements : p.previous_body_measurements,
+    });
+    const rerank = result.fit_preference !== p.fit_preference;
+    if (changed || rerank) await adjustDrafts(db, owner, { rerank });
+    return result;
   });
   register(
     'POST',
@@ -1101,6 +1111,19 @@ function registerProfiles(register, config) {
     },
   );
   register('GET', '/style-profile', ({ db, owner }) => style(db, owner));
+  register('PUT', '/style-profile/styling', async ({ db, owner, b }) => {
+    await lockWardrobe(db, owner);
+    const current = await profile(db, owner, 'style_profiles', true);
+    revision(current.revision, b.expected_revision);
+    const base = replaceStyling(current.base_profile, b.styling);
+    await db.query(
+      'UPDATE style_profiles SET base_profile=$2,revision=revision+1,updated_at=now() WHERE owner_id=$1',
+      [owner, base],
+    );
+    if (stableJSON(base) !== stableJSON(current.base_profile))
+      await adjustDrafts(db, owner, { rerank: true });
+    return style(db, owner);
+  });
   register('POST', '/style-profile/memories', async ({ db, owner, b }) => {
     await profile(db, owner, 'style_profiles', true);
     const m = await addMemory(db, owner, b);
@@ -1400,7 +1423,7 @@ function registerWardrobe(register) {
     return {
       kind: 'wardrobe_diagnosis',
       total_garments: items.length,
-      active_count: count('active'),
+      active_count: items.filter(g => g.lifecycle_state === 'active' && isGarmentWearable(g)).length,
       care_count: count('care'),
       idle_count: count('idle'),
       category_balance: Object.entries(r.category_balance.counts).map(
@@ -1435,6 +1458,7 @@ function registerWardrobe(register) {
     );
   });
   register('POST', '/garments/{id}/lifecycle', async ({ db, owner, id, b }) => {
+    await lockWardrobe(db, owner);
     const g = await one(
       db,
       'SELECT * FROM garments WHERE id=$1 AND owner_id=$2 AND deleted_at IS NULL FOR UPDATE',
@@ -1442,26 +1466,28 @@ function registerWardrobe(register) {
     );
     if (!g) missing();
     revision(g.revision, b.expected_revision);
+    const care = careTransition(g, b);
     const next = transitionGarmentLifecycle(g, {
-      nextState: b.lifecycle_state,
+      nextState: care.state,
       wornAt: b.increment_wear_count ? now() : undefined,
-      careNote: b.care_alert,
+      careNote: care.note ?? b.care_alert,
     });
-    return publicGarment(
-      await one(
-        db,
-        `UPDATE garments SET lifecycle_state=$3,wear_count=$4,last_worn_at=$5,care_alert=$6,
+    const saved = await one(
+      db,
+      `UPDATE garments SET lifecycle_state=$3,wear_count=$4,last_worn_at=$5,care_alert=$6,care_progress=$7,
  revision=revision+1,updated_at=now() WHERE id=$1 AND owner_id=$2 RETURNING *`,
-        [
-          id,
-          owner,
-          next.lifecycle_state,
-          next.wear_count,
-          next.last_worn_at ?? null,
-          next.care_alert,
-        ],
-      ),
+      [
+        id,
+        owner,
+        next.lifecycle_state,
+        next.wear_count,
+        next.last_worn_at ?? null,
+        next.care_alert,
+        care.progress,
+      ],
     );
+    if (g.lifecycle_state !== next.lifecycle_state) await adjustDrafts(db, owner);
+    return publicGarment(saved);
   });
   register('GET', '/schedules', async ({ db, owner }) => ({
     data: (
