@@ -35,7 +35,7 @@ export function summarizeStyleEvidence({
     signals.set(key, signal);
   }
   for (const row of worn) {
-    const event = { ref: 'wear:' + row.id, at: row.created_at };
+    const event = { ref: 'wear:' + row.id, at: row.local_day ?? row.created_at };
     record('scene', row.snapshot?.scene, event);
     for (const id of new Set(
       Object.values(row.snapshot?.slots ?? {})
@@ -116,7 +116,7 @@ export async function styleReport(
     db,
     `
     SELECT DISTINCT ON (f.outfit_version_id,(f.created_at AT TIME ZONE $4)::date)
-      f.id,f.created_at,o.snapshot FROM wear_feedback f
+      f.id,f.created_at,to_char(f.created_at AT TIME ZONE $4,'YYYY-MM-DD') AS local_day,o.snapshot FROM wear_feedback f
     JOIN outfit_versions o ON o.id=f.outfit_version_id AND o.owner_id=f.owner_id
     WHERE f.owner_id=$1 AND f.deleted_at IS NULL AND f.actually_worn
       AND f.consent_to_memory AND f.created_at >= $2 AND f.created_at < $3
@@ -142,7 +142,7 @@ export async function styleReport(
   const decisions = await all(
     db,
     `
-    SELECT statement,status,evidence_refs FROM memory_entries
+    SELECT id,statement,status,evidence_refs FROM memory_entries
     WHERE owner_id=$1 AND kind='explicit' AND status IN ('active','revoked')
     ORDER BY updated_at,id`,
     [owner],
@@ -159,7 +159,7 @@ export async function styleReport(
     .map((finding) => {
       const confirmed = byFinding.get(finding.key);
       return confirmed
-        ? { ...finding, profile_statement: confirmed.statement }
+        ? { ...finding, profile_statement: confirmed.statement, profile_id: confirmed.id }
         : finding;
     });
   return { ...report, version: digest(report) };

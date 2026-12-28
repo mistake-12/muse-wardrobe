@@ -77,33 +77,24 @@ export async function removeMemoryPath(client, store, path) {
       throw new Error('memory_history_scope_unverified');
   }
 }
-async function syncAll(db, client, owner, store) {
-  const p = await one(db, 'SELECT * FROM preferences WHERE owner_id=$1', [
-    owner,
-  ]);
-  await upsertMemoryPath(
-    client,
-    store,
-    'preferences/profile.md',
-    JSON.stringify(
-      {
-        ...p?.data,
-        revision: p?.revision ?? 0,
-        updated_at: p?.updated_at,
-        source: 'user_confirmed_preferences',
-      },
-      null,
-      2,
-    ),
-  );
+async function syncPreferences(db,client,owner,store,includeStyle) {
+  const p=await one(db,'SELECT * FROM preferences WHERE owner_id=$1',[owner]);
+  const style=includeStyle?await all(db,"SELECT statement FROM memory_entries WHERE owner_id=$1 AND kind='explicit' AND status='active' AND scope='persistent' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>now()) ORDER BY updated_at DESC,id LIMIT 100",[owner]):[];
+  await upsertMemoryPath(client,store,'preferences/profile.md',JSON.stringify({
+    ...p?.data,revision:p?.revision??0,updated_at:p?.updated_at,source:'user_confirmed_preferences',
+    ...(includeStyle?{confirmed_style:style.map(row=>row.statement)}:{})
+  },null,2));
+}
+async function syncAll(db,client,owner,store) {
+  await syncPreferences(db,client,owner,store,true);
   const feedback = await all(
     db,
-    'SELECT * FROM wear_feedback WHERE owner_id=$1 AND consent_to_memory=true ORDER BY seq',
+    'SELECT * FROM wear_feedback WHERE owner_id=$1 ORDER BY seq',
     [owner],
   );
   for (const row of feedback) {
     const path = `wear-feedback/${row.id}.md`;
-    if (row.deleted_at) await removeMemoryPath(client, store, path);
+    if (row.deleted_at || !row.consent_to_memory) await removeMemoryPath(client, store, path);
     else await upsertMemoryPath(client, store, path, contentForFeedback(row));
   }
 }
@@ -154,7 +145,7 @@ export async function provisionMemory({ pool, client, owner }) {
     );
   });
 }
-export async function syncMemoryJobs({ pool, client, limit = 10 }) {
+export async function syncMemoryJobs({ pool, client, limit = 10, includeStyle=false }) {
   const jobs = await all(
     pool,
     "SELECT * FROM memory_sync_jobs WHERE state IN ('queued','waiting_config','waiting_dream') ORDER BY created_at LIMIT $1",
@@ -177,26 +168,7 @@ export async function syncMemoryJobs({ pool, client, limit = 10 }) {
       }
       try {
         if (job.resource_key === 'preferences') {
-          const p = await one(
-            db,
-            'SELECT * FROM preferences WHERE owner_id=$1',
-            [job.owner_id],
-          );
-          await upsertMemoryPath(
-            client,
-            binding.active_store_id,
-            'preferences/profile.md',
-            JSON.stringify(
-              {
-                ...p.data,
-                revision: p.revision,
-                updated_at: p.updated_at,
-                source: 'user_confirmed_preferences',
-              },
-              null,
-              2,
-            ),
-          );
+          await syncPreferences(db,client,job.owner_id,binding.active_store_id,includeStyle);
         } else {
           const row = await one(
             db,
@@ -205,7 +177,7 @@ export async function syncMemoryJobs({ pool, client, limit = 10 }) {
           );
           if (!row) throw new Error('feedback_missing');
           const path = `wear-feedback/${row.id}.md`;
-          if (row.deleted_at) {
+          if (row.deleted_at || !row.consent_to_memory) {
             const dreams = await all(
               db,
               "SELECT * FROM dream_jobs WHERE owner_id=$1 AND status NOT IN ('promoted','failed')",
@@ -255,6 +227,7 @@ export async function syncMemoryJobs({ pool, client, limit = 10 }) {
 }
 export async function startDream({ pool, client, owner, sessionIds, reviewId = null, prepare }) {
   return withOwner(pool, owner, async (db) => {
+    if (sessionIds && (!Array.isArray(sessionIds) || !sessionIds.length || sessionIds.length>100 || new Set(sessionIds).size!==sessionIds.length)) throw new Error('Expected 1 to 100 distinct Session IDs');
     // The provider's active-Dream limit is workspace-wide, not per-user.
     await db.query("SELECT pg_advisory_lock(hashtext('muse-dream-workspace'))");
     try {
@@ -342,6 +315,7 @@ export async function reconcileDream({
       return { status: 'promoted', store_id: job.output_store_id };
     if (job.status === 'failed') return { status: 'failed' };
     const remote = await client.getDream(job.provider_id);
+    if(remote.id && remote.id!==job.provider_id)throw new Error('Dream provider ID mismatch');
     const state = remote.status;
     if (['failed', 'cancelled', 'canceled', 'terminated'].includes(state)) {
       await db.query(
@@ -356,7 +330,7 @@ export async function reconcileDream({
     const stores = outputs
       .filter((x) => x.type === 'memory_store')
       .map((x) => x.memory_store_id ?? x.id);
-    if (stores.length !== 1 || stores[0] === job.input_store_id)
+    if (stores.length !== 1 || !stores[0] || stores[0] === job.input_store_id)
       throw new Error('Dream output is not a distinct Memory Store');
     await db.query(
       "UPDATE dream_jobs SET status='reconciling',output_store_id=$2 WHERE id=$1",

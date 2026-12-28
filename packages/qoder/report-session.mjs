@@ -2,7 +2,7 @@ import { collectPages } from './client.mjs';
 import { one } from '../db/index.mjs';
 import { datedStyleReport } from './style-reports.mjs';
 
-const kinds = ['seasonal', 'style'];
+const kinds = ['seasonal', 'style','annual'];
 
 function validNotes(text, reports) {
   let payload;
@@ -117,7 +117,7 @@ export async function advanceReportSession({
     'SELECT active_store_id FROM memory_bindings WHERE owner_id=$1',
     [review.owner_id],
   );
-  if (!binding || owner?.deleting) return save({ status: 'failed' });
+  if (!binding || !owner || owner.deleting) return save({ status: 'failed' });
   const evidence = {};
   for (const kind of kinds) {
     const report = await datedStyleReport(
@@ -151,8 +151,8 @@ export async function advanceReportSession({
     await client.sendMessage(
       session.id,
       [
-        '只读风格报告。根据下面的业务证据生成季节和跨季风格解读。允许读取授权 Store 作为背景。',
-        '只返回 JSON 对象，键 seasonal 和 style 各对应数组。每项含 finding_key、text、evidence_refs。',
+        '只读风格报告。根据下面的业务证据生成季节、跨季和年度风格解读。允许读取授权 Store 作为背景。',
+        '只返回 JSON 对象，键 seasonal、style 和 annual 各对应数组。每项含 finding_key、text、evidence_refs。',
         '每条引用仅可来自该 finding 的 evidence.ref。只写有证据的简短解读，不新增计数、商品或身份信息。',
         JSON.stringify(evidence),
       ].join('\n'),

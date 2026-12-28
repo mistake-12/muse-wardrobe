@@ -25,8 +25,9 @@ async function removeSessionEvidence(client, store, sessionId) {
   for (const path of paths) await removeMemoryPath(client, store, path);
 }
 
-async function inspectSession(client, session, cutoff) {
-  if (session.consent === 'false') return { status: 'unauthorized' };
+export async function inspectSession(client, session, cutoff) {
+  if (session.consent === 'false' || session.consent === false)
+    return { status: 'unauthorized' };
   if (session.cancel_requested_at || session.status === 'cancelled')
     return { status: 'deleted' };
   if (
@@ -53,17 +54,27 @@ async function inspectSession(client, session, cutoff) {
     );
   } catch (error) {
     if (error.status === 404) return { status: 'deleted' };
-    if (error.status === 403) return { status: 'unreadable' };
+    if (error.status === 401 || error.status === 403)
+      return { status: 'unreadable' };
     throw error;
   }
   const eligible = [];
+  const seen = new Set([session.event_watermark]);
   for (const event of events) {
     const time = event.processed_at ?? event.created_at;
-    if (!event.id || !Number.isFinite(Date.parse(time)))
+    if (
+      !/^evt_[a-zA-Z0-9_-]+$/.test(event.id) ||
+      !Number.isFinite(Date.parse(time)) ||
+      (event.session_id && event.session_id !== id)
+    )
       return { status: 'unreadable' };
     if (+new Date(time) > +cutoff) break;
+    if (seen.has(event.id)) continue;
+    seen.add(event.id);
     eligible.push(event);
   }
+  if (!eligible.length && !session.event_watermark)
+    return { status: events.length ? 'after_cutoff' : 'empty' };
   return {
     status: 'covered',
     event_watermark: eligible.at(-1)?.id ?? session.event_watermark ?? null,
@@ -176,6 +187,12 @@ async function promoteBatch(pool, db, client, review, state, job) {
         [store],
       );
       if (other) throw new Error('Dream output store is already bound');
+      const reused = await one(
+        ownerDb,
+        'SELECT id FROM dream_jobs WHERE owner_id<>$1 AND (input_store_id=$2 OR output_store_id=$2) LIMIT 1',
+        [review.owner_id, store],
+      );
+      if (reused) throw new Error('Dream output belongs to another owner');
     },
   });
   if (!terminalDreamStates.includes(result.status))
@@ -193,13 +210,19 @@ export async function advanceDreamHistory({
   taskId,
   config,
 }) {
+  if (
+    !config.memoryEnabled ||
+    !config.dreamEnabled ||
+    !config.dreamHistoryIsolationVerified
+  )
+    return { status: 'awaiting_isolation' };
   const db = await pool.connect();
   const lock = 'dream-history:' + owner;
   try {
     await db.query('SELECT pg_advisory_lock(hashtextextended($1,0))', [lock]);
     const review = await one(
       db,
-      'SELECT * FROM dream_reviews WHERE task_id=$1 AND owner_id=$2',
+      'SELECT r.* FROM dream_reviews r JOIN tasks t ON t.id=r.task_id AND t.owner_id=r.owner_id JOIN users u ON u.id=t.owner_id WHERE r.task_id=$1 AND r.owner_id=$2 AND t.confirmed_at IS NOT NULL AND t.cancel_requested_at IS NULL AND NOT u.deleting',
       [taskId, owner],
     );
     if (!review) throw new Error('Dream review is missing');
@@ -252,7 +275,7 @@ export async function advanceDreamHistory({
       LEFT JOIN dream_history_coverage c ON c.owner_id=a.owner_id AND c.session_id=a.qoder_session_id
       WHERE a.owner_id=$1 AND t.created_at<=$2
         AND ($3::timestamptz IS NULL OR (t.created_at,t.id)>($3,$4::uuid))
-      ORDER BY t.created_at,t.id LIMIT 20`,
+      ORDER BY t.created_at,t.id LIMIT 100`,
       [owner, cutoff, state.cursor?.at ?? null, state.cursor?.id ?? null],
     );
     if (!rows.length) {
@@ -268,7 +291,9 @@ export async function advanceDreamHistory({
       entries.push({
         session_id: row.session_id,
         status: evidence.status,
-        event_watermark: evidence.event_watermark ?? null,
+        event_watermark:
+          evidence.event_watermark ??
+          (evidence.status === 'in_progress' ? row.event_watermark : null),
       });
       if (evidence.events?.length)
         changed.push({ id: row.session_id, events: evidence.events });
