@@ -95,6 +95,12 @@ function targetOffsets(dimensions, fitPreference, calibration, shrinkage) {
   return offsets;
 }
 
+// Only evidence shared by all candidates can distinguish their relative fit fairly.
+function sharedKeys(keySets) {
+  if (!keySets.length) return [];
+  return keySets[0].filter(key => keySets.every(keys => keys.includes(key)));
+}
+
 export function compareSizesAgainstReference({
   referenceGarment,
   sizeChart,
@@ -115,13 +121,10 @@ export function compareSizesAgainstReference({
     ref.shrinkage_cm,
   );
   for (const key of dimensions) offsets[key] = round(offsets[key] + (styleAdjustments[key] ?? 0));
-  return chart.rows.map((row) => {
+  const comparisons = chart.rows.map((row) => {
     const candidate = comparable(row.measurements, dimensions);
     const comparison = compareGarmentToSizeRow(baseline, candidate, dimensions);
     const known = comparison.deltas.filter((d) => d.delta_cm != null);
-    // Each observed dimension has equal weight in units of its fit tolerance.
-    const loss = known.reduce((sum, { key, delta_cm }) =>
-      sum + Math.abs(delta_cm - offsets[key]) / (girths.includes(key) ? 5 : key === 'foot_length' ? 0.5 : 4), 0);
     const main =
       known.find((d) => girths.includes(d.key)) ??
       known.find((d) => d.key === 'shoulder' || d.key === 'foot_length');
@@ -130,25 +133,50 @@ export function compareSizesAgainstReference({
       ...comparison,
       matched_dimensions: known.length,
       target_offsets_cm: offsets,
-      score: known.length ? Number(loss.toFixed(4)) : null,
+      score: null,
       expected_fit_feel: fitFeel(main ? main.delta_cm - (styleAdjustments[main.key] ?? 0) : null),
     };
   });
+  const common = sharedKeys(comparisons.filter(row => row.matched_dimensions)
+    .map(row => row.deltas.filter(delta => delta.delta_cm != null).map(delta => delta.key)));
+  for (const row of comparisons) {
+    if (!row.matched_dimensions || !common.length) continue;
+    const loss = row.deltas.filter(delta => common.includes(delta.key)).reduce((sum, { key, delta_cm }) =>
+      sum + Math.abs(delta_cm - offsets[key]) / (girths.includes(key) ? 5 : key === 'foot_length' ? 0.5 : 4), 0);
+    row.score = Number(loss.toFixed(4));
+  }
+  return comparisons;
 }
 
 // Different garment styles commonly have different ease and length.
 function fitFamily(item = {}) {
-  const text = [item.garment_kind, item.title, item.name].filter(Boolean).join(' ');
-  if (/羽绒|棉服|puffer/i.test(text)) return 'puffer';
-  if (/卫衣|hoodie|sweatshirt/i.test(text)) return 'sweatshirt';
-  if (/衬衫|衬衣|\bshirt\b/i.test(text) && !/t-shirt/i.test(text)) return 'shirt';
-  if (/T恤|短袖|t-shirt|tee/i.test(text)) return 'tee';
-  if (/毛衣|针织衫|sweater|knitwear/i.test(text)) return 'knit';
-  if (/西装|西服|blazer/i.test(text)) return 'blazer';
-  if (/大衣|风衣|trench|overcoat/i.test(text)) return 'long-coat';
-  if (/短裤|shorts/i.test(text)) return 'shorts';
-  if (/长裤|牛仔裤|西裤|pants|trousers|jeans/i.test(text)) return 'trousers';
-  return null;
+  const category = item.category;
+  if (['shoes', 'bag', 'skirt', 'dress'].includes(category)) return null;
+  const material = [item.material, item.attributes?.material, item.attributes?.fabric].filter(Boolean).join(' ');
+  const classify = text => {
+    if (['bottom', 'pants', 'trousers'].includes(category)) {
+      if (/短裤|shorts/i.test(text)) return 'shorts';
+      if (/长裤|牛仔裤|西裤|pants|trousers|jeans/i.test(text)) return 'trousers';
+      return null;
+    }
+    if (/羽绒|棉服|puffer/i.test(text)) return 'puffer';
+    if (/卫衣|hoodie|sweatshirt/i.test(text)) return 'sweatshirt';
+    if (/西装|西服|blazer/i.test(text)) return 'blazer';
+    if (/大衣|风衣|trench|overcoat/i.test(text)) return 'long-coat';
+    const tee = /T恤|t[- ]?shirt|\btee\b/i.test(text);
+    const shirt = /衬衫|衬衣|\bshirt\b/i.test(text);
+    // A shirt-shaped T-shirt is generally a tee; explicit woven fabric
+    // can distinguish a mixed merchant label. Sleeve length is not a style.
+    if (tee && shirt && /梭织|woven/i.test(material)) return 'shirt';
+    if (tee) return 'tee';
+    if (shirt) return 'shirt';
+    if (/毛衣|针织衫|sweater|knitwear/i.test(text)) return 'knit';
+    if (/短裤|shorts/i.test(text)) return 'shorts';
+    if (/长裤|牛仔裤|西裤|pants|trousers|jeans/i.test(text)) return 'trousers';
+    return null;
+  };
+  return classify([item.garment_kind, item.attributes?.garment_kind].filter(Boolean).join(' '))
+    ?? classify([item.title, item.name].filter(Boolean).join(' '));
 }
 
 // Product heuristics in cm, independent of the wearer's additional fit preference.
@@ -168,8 +196,9 @@ function productFitRules(category, product = {}) {
   const cut = /oversized|大廓形|超宽松/i.test(text) ? 6
     : /relaxed|loose|宽松|松弛/i.test(text) ? 2
     : /slim|skinny|修身|紧身/i.test(text) ? -2 : 0;
-  const kind = /卫衣|hoodie|sweatshirt/i.test(text) && category === 'top' ? 3
-    : /羽绒|棉服|puffer/i.test(text) && category === 'coat' ? 4 : 0;
+  const family = fitFamily({ ...product, category });
+  const kind = family === 'sweatshirt' && category === 'top' ? 3
+    : family === 'puffer' && category === 'coat' ? 4 : 0;
   const allowances = Object.fromEntries(Object.entries(base).map(([key, value]) =>
     [key, girths.includes(key) ? Math.max(0, value + cut + kind) : value]));
   let lengthRatio;
@@ -287,15 +316,21 @@ function bodyCandidateScores(chart, input, archive, body, ref, category, product
       }
     }
     // A different garment type earns only bounded, secondary evidence.
-    const auxiliary = Object.entries(referenceValues).reduce((sum, [key, value]) => {
-      const measured = numberOf(candidate[key]);
-      return measured == null ? sum : sum + 0.1 * Math.min(Math.abs(measured - numberOf(value)) / 6, 1);
-    }, 0);
-    const coverage = Object.keys(signals).reduce((sum, key) => sum + bodySignalWeight[key], 0);
-    const score = Object.entries(signals).reduce((sum, [key, loss]) => sum + bodySignalWeight[key] * loss, 0);
-    return { size: row.size, score, auxiliary, coverage, estimated, guided, actual, tooSmall, baseTargets };
-  }).filter(row => row.coverage > 0);
-  return scores.sort((a,b) => b.coverage - a.coverage || a.score - b.score || a.auxiliary - b.auxiliary);
+    const auxiliarySignals = Object.fromEntries(Object.entries(referenceValues)
+      .filter(([key]) => numberOf(candidate[key]) != null)
+      .map(([key, value]) => [key, 0.1 * Math.min(Math.abs(numberOf(candidate[key]) - numberOf(value)) / 6, 1)]));
+    return { size: row.size, signals, auxiliarySignals, estimated, guided, actual, tooSmall, baseTargets };
+  }).filter(row => Object.keys(row.signals).length > 0);
+  const safe = scores.filter(row => !row.tooSmall);
+  const rankingRows = safe.length ? safe : scores;
+  const common = sharedKeys(rankingRows.map(row => Object.keys(row.signals)));
+  const commonAuxiliary = sharedKeys(rankingRows.map(row => Object.keys(row.auxiliarySignals)));
+  for (const row of scores) {
+    row.score = common.length && common.every(key => key in row.signals)
+      ? common.reduce((sum, key) => sum + bodySignalWeight[key] * row.signals[key], 0) : null;
+    row.auxiliary = commonAuxiliary.reduce((sum, key) => sum + (row.auxiliarySignals[key] ?? 0), 0);
+  }
+  return scores.sort((a,b) => (a.score ?? Infinity) - (b.score ?? Infinity) || a.auxiliary - b.auxiliary);
 }
 
 // Only fill previously missing targets using newly available measured evidence.
@@ -470,13 +505,13 @@ export function recommendSize({
   // Body baselines already include the minimum girth or shoe-length allowance.
   const primaryCount = row => row.deltas.filter(delta => primary.includes(delta.key) && delta.delta_cm != null).length;
   if (bodyScores.length) {
-    const eligibleBody = bodyScores.filter(row => !row.tooSmall);
+    const eligibleBody = bodyScores.filter(row => !row.tooSmall && row.score != null);
     if (eligibleBody.length) {
       const chosen = eligibleBody[0];
       const comparison = result.comparisons.find(row => row.size === chosen.size);
       for (const row of result.comparisons) {
         const evidence = bodyScores.find(item => item.size === row.size);
-        if (evidence) row.score = Number(evidence.score.toFixed(4));
+        if (evidence) row.score = evidence.score == null ? null : Number(evidence.score.toFixed(4));
       }
       result.recommended_size = chosen.size;
       // Store the uncalibrated targets actually used to rank this size. Reference
@@ -495,7 +530,9 @@ export function recommendSize({
       return result;
     }
     result.base_target_cm = {};
-    result.explanation = '根据人体测量值估算，所有可比尺码均低于该品类的最低放松量，建议确认更大尺码。';
+    result.explanation = bodyScores.some(row => !row.tooSmall)
+      ? '候选尺码缺少共同可比的身体尺寸，请核对商家尺码表。'
+      : '根据人体测量值估算，所有可比尺码均低于该品类的最低放松量，建议确认更大尺码。';
     return result;
   }
   const candidates = result.comparisons.filter(row => row.score != null && (ref || primaryCount(row) > 0));
@@ -519,10 +556,8 @@ export function recommendSize({
         : '根据人体测量值估算，所有可比尺码均低于该品类的最低放松量，建议确认更大尺码。',
     };
   }
-  // Prefer complete evidence. Within equal coverage lower mean error wins, then merchant order.
-  const best = eligible.sort(
-    (a, b) => (ref ? 0 : primaryCount(b) - primaryCount(a)) || b.matched_dimensions - a.matched_dimensions || a.score - b.score,
-  )[0];
+  // Every scored candidate uses the same dimensions. Coverage must not decide the winner.
+  const best = eligible.sort((a, b) => a.score - b.score)[0];
   if (!best) {
     return {
       ...result,

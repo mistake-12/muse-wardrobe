@@ -358,6 +358,41 @@ test('missing body archive adjusts a sweatshirt reference for a shirt', () => {
   assert.equal(withBody.confidence,'low');
 });
 
+test('incomplete sleeves cannot favor the smallest shirt and mixed tee names trigger style adjustment', () => {
+  const reference = {name:'长袖衬衫T恤',category:'top',label_size:'XL',measurements:{chest:130,length:73,shoulder:55.5,sleeve:64}};
+  const fitProfile = {body_measurements:{},reference_garments:[reference]};
+  const first = [['M',104,71.5,61],['L',108,73,62],['XL',112,74.5,63],['2XL',116,76,64],['3XL',120,77.5,65]]
+    .map(([size,chest,length,sleeve]) => ({size,chest,length,sleeve}));
+  const second = ['S','M','L','XL','2XL','3XL','4XL'].map((size,i) => ({
+    size,chest:98+4*i,waist:92+4*i,length:73+i,shoulder:42.6+1.2*i,...(i===0?{sleeve:59.5}:{})
+  }));
+  const options = {fitProfile,category:'top',product:{title:'350G重磅纯棉宽松衬衫'}};
+  const a = recommendSize({...options,sizeChart:first});
+  const b = recommendSize({...options,product:{title:'啄木鸟男士长袖宽松衬衫'},sizeChart:second});
+  assert.equal(a.recommended_size,'3XL');
+  assert.equal(b.recommended_size,'4XL');
+  assert.match(a.explanation,/款式不同/);
+  assert.equal(a.base_target_cm.chestCm,134);
+  assert.ok(b.comparisons[0].score > b.comparisons.at(-1).score);
+  const missingSleeve = second.map(({sleeve,...row})=>row);
+  assert.deepEqual(recommendSize({...options,sizeChart:missingSleeve}).comparisons.map(row=>row.score),
+    recommendSize({...options,sizeChart:second}).comparisons.map(row=>row.score));
+  const realShirt = recommendSize({...options,fitProfile:{reference_garments:[{...reference,name:'短袖衬衫'}]},sizeChart:first});
+  assert.equal(realShirt.base_target_cm.chestCm,130);
+  const explicitShirt = recommendSize({...options,fitProfile:{reference_garments:[{...reference,garment_kind:'shirt'}]},sizeChart:first});
+  assert.equal(explicitShirt.base_target_cm.chestCm,130);
+});
+
+test('body scoring ignores a measurement present in only one candidate', () => {
+  const options = {category:'top',fitPreference:'fitted',
+    fitProfile:{body_measurements:{chest_cm:100,shoulder_cm:45}}};
+  const rows = [{size:'S',chest:106,shoulder:70},{size:'M',chest:110}];
+  const result = recommendSize({...options,sizeChart:rows});
+  assert.equal(result.recommended_size,'S');
+  assert.deepEqual(result.comparisons.map(row=>row.score),[0,1.6]);
+  assert.deepEqual(recommendSize({...options,sizeChart:rows.map(({shoulder,...row})=>row)}).comparisons.map(row=>row.score),[0,1.6]);
+});
+
 test('estimated body targets exclude oversized references and retain feedback calibration', () => {
   const rows = [['M',104,71.5,61],['L',108,73,62],['XL',112,74.5,63],['2XL',116,76,64],['3XL',120,77.5,65]]
     .map(([size,chest,length,sleeve])=>({size,chest,length,sleeve}));

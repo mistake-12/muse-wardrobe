@@ -86,6 +86,8 @@ export function normalizeReferenceGarment(garment) {
     name: garment.name ?? '',
     category: garment.category ?? null,
     brand: garment.brand ?? null,
+    ...(garment.garment_kind ? { garment_kind: garment.garment_kind } : {}),
+    ...(garment.material ? { material: garment.material } : {}),
     label_size: garment.label_size ?? null,
     fit_feel: garment.fit_feel ?? garment.wear_impression ?? null,
     wash_notes: garment.wash_notes ?? '',
