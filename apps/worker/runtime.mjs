@@ -1,3 +1,6 @@
+import {weeklyPlan} from '../../packages/scheduler/weekly-plan.mjs';
+import { advanceDreamHistory } from '../../packages/qoder/dream-history.mjs';
+import { compatible, wardrobeGaps } from '../../packages/scheduler/shared.mjs';
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import {
@@ -20,6 +23,7 @@ import {
   fail,
   isGarmentWearable,
   requireUUID,
+  validateProduct,
 } from "../../packages/domain/index.mjs";
 import {
   executeReadOnlyTool,
@@ -119,7 +123,7 @@ function taskReply(taskId, blocks, state) {
   };
 }
 
-async function dreamReview(db, task, wardrobe) {
+async function dreamReview(db, task, wardrobe, history) {
   const owner = task.owner_id;
   // Serialize initial creation as well as later revision increments.
   await db.query(
@@ -130,22 +134,26 @@ async function dreamReview(db, task, wardrobe) {
     owner,
   ]);
   const existingProfile = await styleFor(db, owner, task.id);
-  const recentConvRows = await all(
-    db,
-    `SELECT id, COALESCE(input_snapshot->>'prompt', input_snapshot->>'message') AS text, created_at
-     FROM tasks
-     WHERE owner_id=$1
-       AND type IN ('ai_recommend','lumi_chat')
-       AND COALESCE(input_snapshot->>'prompt', input_snapshot->>'message') IS NOT NULL
-     ORDER BY created_at DESC
-     LIMIT 12`,
-    [owner],
-  ).catch(() => []);
+  const conversations = [];
+  if (task.input_snapshot.scope === "full_history" && task.confirmed_at) {
+    let after = null;
+    do {
+      const page = await all(db, `
+        SELECT c.id,c.request->>'text' AS text,c.created_at FROM conversation_turns c
+        JOIN dream_reviews r ON r.task_id=$2 AND r.owner_id=c.owner_id
+        WHERE c.owner_id=$1 AND c.role='user' AND c.created_at<=r.created_at
+          AND (c.request->>'consent_to_memory') IS DISTINCT FROM 'false'
+          AND ($3::uuid IS NULL OR c.id>$3)
+        ORDER BY c.id LIMIT 100`, [owner, task.id, after]);
+      conversations.push(...page);
+      after = page.length === 100 ? page.at(-1).id : null;
+    } while (after);
+  }
   const profile = runDreamConsolidation({
     ownerId: owner,
     existingProfile,
     wardrobe,
-    conversations: recentConvRows,
+    conversations,
     wearFeedback: await feedbackFor(db, owner),
   });
   const json = JSON.stringify;
@@ -207,6 +215,7 @@ async function dreamReview(db, task, wardrobe) {
   );
   const result = {
     style_profile: profile,
+    ...(history ? { history } : {}),
     blocks: [
       buildReportCard({ title: "风格复盘", report_kind: "dream", profile }),
     ],
@@ -294,14 +303,14 @@ async function intakePreview(db, owner, input, media) {
   };
 }
 
-async function taskResult(db, task, services, schedule) {
+async function taskResult(db, task, services, schedule, history, weeklySource) {
   const { owner_id: owner, input_snapshot: input, type } = task;
   if (type === "garment_extract")
     return intakePreview(db, owner, input, services.media);
   if (type === "size_recommendation")
     return sizeResult(db, owner, input, services);
   const wardrobe = await wardrobeFor(db, owner);
-  if (type === "dream_review") return dreamReview(db, task, wardrobe);
+  if (type === "dream_review") return dreamReview(db, task, wardrobe, history);
   if (type === "travel_packing") {
     const days = input.days_count ?? input.days;
     if (days > 30) fail(400, "invalid_trip", "旅行天数无效");
@@ -316,15 +325,17 @@ async function taskResult(db, task, services, schedule) {
     });
   }
   const styleProfile = await styleFor(db, owner, task.id);
-  if (type === "proactive_daily")
+  if (type === "proactive_daily") {
+    const preferences = input.automatic ? await one(db, "SELECT data FROM preferences WHERE owner_id=$1", [owner]) : null;
     return runDailyOutfitBriefing({
       wardrobe,
-      styleProfile,
-      scene: input.scene,
+      styleProfile: { ...styleProfile, preferences: preferences?.data },
+      scene: input.scene ?? styleProfile.base_profile?.default_scene,
       weather: input.weather,
       calendarEvents: input.calendar_events ?? input.calendarEvents,
       date: input.date,
     });
+  }
   const caps = [
     input.max_added_budget_fen,
     input.budget_fen,
@@ -337,6 +348,25 @@ async function taskResult(db, task, services, schedule) {
   if (caps.some((v) => !Number.isSafeInteger(v) || v < 0))
     fail(400, "invalid_money_fen", "预算须为非负整数分");
   const budgetFen = caps.length ? Math.min(...caps) : undefined;
+  if (type === "proactive_buyer" && input.automatic) {
+    const owned = wardrobe.filter(isGarmentWearable);
+    const gap = wardrobeGaps(owned).find(g=>g.category===weeklySource?.category);
+    const candidateProducts = (weeklySource?.result?.data ?? [])
+      .filter((row) => row.title && row.currency === "CNY" && row.price != null && row.listed_price_in_range)
+      .map((row) => ({
+        ...validateProduct({
+          external_id:row.id,title:row.title,url:row.url,image_urls:row.images,
+          currency:row.currency,price_fen:Math.round(row.price*100),
+          price_basis:row.price_basis ?? "unknown",
+          shop:{name:row.shop_name,is_tmall:row.is_tmall},
+          queried_at:weeklySource.result.fetched_at,
+        }),
+        category:garmentSignals(row).slot,source:"everyinfra",
+      }))
+      .filter((product) => product.category === gap?.category &&
+        new Set(owned.filter((g) => compatible(product,g)).map(g=>g.id)).size >= 2);
+    return runWeeklyPersonalBuyer({ wardrobe, styleProfile, candidateProducts, budgetFen, maxItems:1, now:input.date });
+  }
   const candidates =
     input.include_taobao === false
       ? []
@@ -444,6 +474,7 @@ export class Worker {
     qoder,
     seedream,
     inspiration,
+    everyinfra,
     justoneapi,
     ikawn,
     config = {},
@@ -454,6 +485,7 @@ export class Worker {
       qoder,
       seedream,
       inspiration,
+      everyinfra,
       justoneapi,
       ikawn,
       config,
@@ -547,6 +579,9 @@ export class Worker {
           Object.assign(patch, await prepare(db, current));
         }
       }
+      if (current.input_snapshot.automatic && ["cancelled","failed","unconfirmed"].includes(patch.status))
+        await db.query("UPDATE schedule_runs SET status=$3,summary=$4 WHERE owner_id=$1 AND task_id=$2",
+          [current.owner_id,current.id,patch.status,patch.error?.message ?? "订阅已暂停、变更或到期"]);
       const allowed = [
         "status",
         "stage",
@@ -591,7 +626,49 @@ export class Worker {
       return row;
     });
   }
+  async weeklySource(task) {
+    return fenced(this.pool,task,async (db,current) => {
+      if (current.cancel_requested_at || !this.everyinfra) return null;
+      const schedule = await one(db,`SELECT s.* FROM schedules s JOIN users u ON u.id=s.owner_id
+        WHERE s.id=$1 AND s.owner_id=$2 AND NOT s.paused AND NOT u.deleting
+        AND s.revision=$3 AND (s.ends_at IS NULL OR s.ends_at>now())`,
+      [current.schedule_id,current.owner_id,current.input_snapshot.schedule_revision]);
+      if (!schedule) return null;
+      const prior = await one(db,`SELECT id,status,result,input_snapshot->>'gap_category' AS category FROM tasks WHERE owner_id=$1
+        AND type='product_search' AND input_snapshot->>'parent_task_id'=$2`,[current.owner_id,current.id]);
+      if (prior) return prior;
+      const owned = (await wardrobeFor(db,current.owner_id)).filter(isGarmentWearable);
+      if (schedule.budget_cap_fen===0) return null;
+      const gap=await weeklyPlan(db,current.owner_id,owned,current.input_snapshot.date);
+      if(!gap)return null;
+      const args = productInput({
+        keyword:gap.keyword,
+        max_price:(schedule.budget_cap_fen ?? 50000)/100,
+      },current.owner_id);
+      const id = randomUUID();
+      await db.query("INSERT INTO tasks(id,owner_id,type,status,input_snapshot) VALUES($1,$2,'product_search','queued',$3)",[
+        id,current.owner_id,{ ...args,cache_key:"everyinfra:"+args.cache_key,gap_category:gap.category,everyinfra_weekly:true,parent_task_id:current.id },
+      ]);
+      await emitEvent(db,id,"task.updated",{task_id:id,status:"queued"});
+      return {id,status:"queued"};
+    });
+  }
   async runMuseTask(task) {
+    const weeklySource = task.type === "proactive_buyer" && task.input_snapshot.automatic
+      ? await this.weeklySource(task)
+      : null;
+    if (weeklySource && !TERMINAL.includes(weeklySource.status))
+      return this.update(task,{status:"running",stage:null,next_run_at:new Date(Date.now()+5000)});
+    let history;
+    if (task.type === "dream_review" && task.confirmed_at && task.input_snapshot.scope === "full_history" && !task.cancel_requested_at) {
+      const user = await one(this.pool,"SELECT deleting FROM users WHERE id=$1",[task.owner_id]);
+      if (user && !user.deleting && this.config.memoryEnabled && this.config.dreamEnabled && this.config.dreamHistoryIsolationVerified && this.qoder) {
+        history = await advanceDreamHistory({ pool:this.pool,client:this.qoder,owner:task.owner_id,taskId:task.id,config:this.config });
+        if (history.status === "running") return this.update(task,{ status:"running",stage:null,next_run_at:new Date(Date.now()+5000) });
+        if (history.status === "unconfirmed" || history.status === "failed")
+          return this.update(task,{ status:history.status,stage:null,error:{ code:history.reason,message:"历史整理未完成",retryable:false,request_id:task.id } });
+      } else history = { status:"awaiting_isolation" };
+    }
     return this.update(
       task,
       { status: "succeeded", stage: null },
@@ -617,12 +694,14 @@ export class Worker {
           schedule = scheduleConfig(row);
           if (
             !schedule.enabled ||
+            (current.input_snapshot.automatic && row.revision !== current.input_snapshot.schedule_revision) ||
+            (row.ends_at && +new Date(row.ends_at) <= Date.now()) ||
             schedule.conditions.cancelled ||
             Date.parse(schedule.conditions.ends_at) <= Date.now()
           )
             fail(409, "cancelled", "计划已暂停或结束");
         }
-        const result = await taskResult(db, current, this, schedule);
+        const result = await taskResult(db, current, this, schedule, history, weeklySource);
         const reply_envelope = taskReply(
           current.id,
           result.blocks,
@@ -653,7 +732,9 @@ export class Worker {
           VALUES($1,$2,$3,$4,$5,$6,'succeeded')`,
               [...values, randomUUID()],
             );
-          await db.query(
+          if (current.input_snapshot.automatic)
+            await db.query("UPDATE schedules SET last_run_at=now(),updated_at=now() WHERE owner_id=$1 AND id=$2", [current.owner_id,schedule.id]);
+          else await db.query(
             "UPDATE schedules SET last_run_at=now(),next_run_at=$3,updated_at=now() WHERE owner_id=$1 AND id=$2",
             [current.owner_id, schedule.id, nextRun(schedule)],
           );
@@ -1537,6 +1618,8 @@ export class Worker {
         "UPDATE media_assets SET status='deleted',sha256=NULL,upload_sha256=NULL WHERE owner_id=$1",
         [task.owner_id],
       );
+      await db.query("DELETE FROM style_adoptions WHERE owner_id=$1", [task.owner_id]);
+      await db.query("DELETE FROM dream_history_coverage WHERE owner_id=$1", [task.owner_id]);
       await db.query("DELETE FROM garments WHERE owner_id=$1", [task.owner_id]);
       await db.query(
         "UPDATE outfit_drafts SET slots='{}',canvas_layout='{}',automatic_swaps='{}' WHERE owner_id=$1",

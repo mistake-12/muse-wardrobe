@@ -135,6 +135,7 @@ export function runWeeklyPersonalBuyer({
   styleProfile = null,
   candidateProducts = [],
   budgetFen,
+  maxItems = 3,
   now = new Date(),
 } = {}) {
   if (budgetFen !== undefined) requireFen(budgetFen);
@@ -156,7 +157,7 @@ export function runWeeklyPersonalBuyer({
       continue;
     shortlist.push(product);
     subtotal += product.price_fen;
-    if (shortlist.length === 3) break;
+    if (shortlist.length === maxItems) break;
   }
   const key = 'buyer-' + stamp.slice(0, 10);
   const productCards = shortlist.map((product) =>

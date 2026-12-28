@@ -292,6 +292,14 @@ flowchart TB
 
 ---
 
+### 历史整理与定时推荐
+
+在「我的 → 风格记忆」启动历史整理并查看已覆盖、仍在进行、已删除、不可读和未授权的会话。在「报告与成长」查看季节、跨季及指定年份的报告。确认有证据的结论后，可在风格档案中更正或删除。
+
+- Managed 部署先运行 `npm run db:migrate`，启用 `SCHEDULER_ENABLED` 并运行 Worker。用户在「定时提醒」分别确认晨间搭配和周六好物订阅。好物搜索使用 `EVERYINFRA_API_KEY` 配置万有引擎淘宝来源。
+- 在测试环境核验跨用户 Session 读取、Store 归属及 Dream 输出隔离后，再启用 `DREAM_ENABLED` 和 `QODER_DREAM_HISTORY_ISOLATION_VERIFIED`。共享空间无法通过验证时，应先为用户配置隔离的业务空间。
+- 云端报告需要单独配置已固定版本的只读 Agent 与 Environment，使用 `QODER_REPORT_AGENT_ID`、`QODER_REPORT_AGENT_VERSION` 和 `QODER_REPORT_ENVIRONMENT_ID`。在报告 Agent 的部署环境关闭外部搜索和写工具。
+
 ## 🚀 快速启动
 
 ### 环境要求

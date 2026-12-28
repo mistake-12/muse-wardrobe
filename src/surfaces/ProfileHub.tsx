@@ -253,6 +253,9 @@ export interface ProfileHubProps {
   onOpenProductGain: (product: MuseProduct) => void;
   onAskLumi: (prompt: string) => void;
   accountSlot?: ReactNode;
+  memoryCoverageSlot?: ReactNode;
+  evidenceReportsSlot?: ReactNode;
+  memorySubscriptionsSlot?: ReactNode;
   stylingSlot?: ReactNode;
 }
 
@@ -281,6 +284,9 @@ export function ProfileHub({
   onOpenProductGain,
   onAskLumi,
   accountSlot,
+  memoryCoverageSlot,
+  evidenceReportsSlot,
+  memorySubscriptionsSlot,
   stylingSlot,
 }: ProfileHubProps) {
   const [section, setSection] = useState<ProfileSection>('dna');
@@ -667,6 +673,7 @@ export function ProfileHub({
       {/* SECTION 2: Clean Editorial Memory Dossier + Quiet Dream Review */}
       {section === 'memory' && (
         <div className="m2-prof-stack">
+          {memoryCoverageSlot}
           {/* Compact 1-Row Dream Consolidation Bar */}
           <section className="m2-dream-strip" aria-label="记忆整理">
             <div className="m2-dream-strip-icon">
@@ -704,6 +711,11 @@ export function ProfileHub({
               <span className="m2-dossier-count">{confirmedMemories.length} 条记忆</span>
             </div>
 
+            {memoryCoverageSlot ? (
+              <p className="m2-dossier-portrait">{confirmedMemories.length
+                ? '已确认的穿搭偏好可用于后续搭配。'
+                : '还没有确认的风格记忆。'}</p>
+            ) : <>
             <p className="m2-dossier-portrait">
               常驻{styleProfile.baseProfile.city || '上海'}的<strong>极简松弛通勤派</strong>。日常偏爱燕麦米、暖灰褐与焦糖棕等低饱和中性色，看重羊毛、纯棉与植鞣牛皮的亲肤垂感；职场以微廓形西装配高腰长裤保持利落，周末偏爱柔和针织叠穿，避开紧绷包身与大面积荧光色。
             </p>
@@ -716,6 +728,7 @@ export function ProfileHub({
               <span>雨天避麂皮</span>
             </div>
 
+            </>}
             {dossierOpen && (
               <div className="m2-dossier-sheet">
                 {memoryClusters
@@ -956,7 +969,8 @@ export function ProfileHub({
       {/* SECTION 3: Visual Seasonal Report + Visual Growth Journey */}
       {section === 'reports' && (
         <div className="m2-prof-stack">
-          {styleProfile.seasonalReport && (
+          {evidenceReportsSlot}
+          {!evidenceReportsSlot && styleProfile.seasonalReport && (
             <section className="m2-card paper" aria-label="季节穿搭可视化报告">
               <div className="m2-card-head">
                 <div>
@@ -1202,6 +1216,7 @@ export function ProfileHub({
       {/* SECTION 4: Proactive Schedules */}
       {section === 'schedules' && (
         <div className="m2-prof-stack">
+          {memorySubscriptionsSlot}
           <div className="m2-section-bar" style={{ marginTop: 2 }}>
             <h2>穿搭定时提醒与找衣委托</h2>
             <button type="button" onClick={() => setNewSchedOpen(true)}>
@@ -1210,7 +1225,8 @@ export function ProfileHub({
             </button>
           </div>
 
-          {schedules.map((sched) => (
+          {schedules.filter((sched) => !memorySubscriptionsSlot ||
+            !['daily_outfit','weekly_buyer'].includes(sched.kind)).map((sched) => (
             <article
               key={sched.id}
               className={`m2-schedule-card${sched.paused ? ' paused' : ''}`}

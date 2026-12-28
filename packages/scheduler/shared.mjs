@@ -133,7 +133,21 @@ export function profileScore(g, profile) {
   const preferred = profile?.representative_palette?.some(
     (c) => c.name && color({ color: c.name }) === color(g),
   );
-  return (favorite ? 3 : 0) + (preferred ? 2 : 0);
+  const disliked = profile?.preferences?.disliked_colors?.some(
+    (name) => color({ color: name }) === color(g),
+  );
+  const tags = profile?.preferences?.preferred_styles ?? [];
+  const explicit = profile?.memories?.filter(
+    (entry) => entry.kind === 'explicit' && entry.status === 'active',
+  ) ?? [];
+  const details = [g.color,g.name,g.fit_notes,g.garment_kind,...(g.tags ?? [])].filter(Boolean);
+  const confirmed = explicit.some((entry) => {
+    const [label,value] = entry.statement.split(' · ');
+    return ['常穿色系','常穿廓形','常穿单品','喜欢'].includes(label) &&
+      value && details.some((detail) => detail.includes(value));
+  });
+  return (favorite ? 3 : 0) + (preferred ? 2 : 0) + (confirmed ? 5 : 0) +
+    (tags.some((tag) => describe(g).includes(tag)) ? 3 : 0) - (disliked ? 20 : 0);
 }
 
 export const suede = (g) => /suede|麂皮|绒面/.test(describe(g));

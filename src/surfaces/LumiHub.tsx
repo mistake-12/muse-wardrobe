@@ -1,3 +1,4 @@
+import { RecommendationInbox } from './MemoryWorkspace';
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import {
@@ -331,6 +332,7 @@ export function LumiHub(props: LumiHubProps) {
 }
 
 function LumiHubView({
+  api,
   mode,
   draft,
   aiEnabled,
@@ -361,6 +363,7 @@ function LumiHubView({
 }: LumiHubProps & { liveConv: LiveConversationController | null }) {
   const [composerValue, setComposerValue] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [inboxOpen, setInboxOpen] = useState(false);
   const [liveSubmitBusy, setLiveSubmitBusy] = useState(false);
   const [liveSubmitError, setLiveSubmitError] = useState('');
   const [turns, setTurns] = useState<LocalTurn[]>(() => {
@@ -668,6 +671,7 @@ function LumiHubView({
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {api && <button type="button" className="m2-btn sm secondary" onClick={() => setInboxOpen(true)}>收件箱</button>}
           <button
             type="button"
             className="m2-icon-btn"
@@ -896,6 +900,9 @@ function LumiHubView({
       </div>
 
       {/* Conversation History Drawer */}
+      {api && inboxOpen && <MuseSheet open title="定时推荐" onClose={() => setInboxOpen(false)}>
+        <RecommendationInbox api={api} />
+      </MuseSheet>}
       <MuseSheet
         open={historyOpen}
         onClose={() => setHistoryOpen(false)}

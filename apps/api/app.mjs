@@ -600,8 +600,7 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
       reply,
       async (db) => {
         const d = await draftSnapshot(db, req.user.id, req.body);
-        return publicOutfit(
-          await one(
+        const outfit = await one(
             db,
             'INSERT INTO outfit_versions(id,owner_id,draft_id,source_revision,snapshot,worn_date) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',
             [
@@ -612,8 +611,13 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
               publicDraft(d),
               req.body.worn_date ?? null,
             ],
-          ),
         );
+        if (req.body.adopted === true)
+          await db.query(
+            'INSERT INTO style_adoptions(id,owner_id,look_id,look_revision) VALUES($1,$2,$3,$4)',
+            [randomUUID(),req.user.id,outfit.id,d.revision],
+          );
+        return publicOutfit(outfit);
       },
       201,
     );
@@ -1079,6 +1083,7 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
   route('GET', '/products', async () => ({ data: [], next_cursor: null }));
   registerInspirationRoutes({ route, pool, config, idempotent, validate });
   registerMuse2Routes({
+    queueMemory,
     route,
     pool,
     config,

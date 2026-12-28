@@ -1,3 +1,5 @@
+import { memberFiveCadence, nextMemberFiveRun, recommendationInbox } from '../../packages/scheduler/member-five.mjs';
+import { datedStyleReport } from '../../packages/qoder/style-reports.mjs';
 import { personalWeather, replaceStyling } from '../../packages/domain/personal-style.mjs';
 import { markFitExclusions } from '../../packages/db/wardrobe.mjs';
 import { adjustDrafts, careTransition, lockWardrobe } from './wardrobe-adjustments.mjs';
@@ -197,6 +199,7 @@ async function task(
 }
 
 export function registerMuse2Routes({
+  queueMemory,
   route,
   pool,
   config,
@@ -255,6 +258,7 @@ export function registerMuse2Routes({
       return reply.code(status).send(status === 204 ? undefined : result);
     });
   }
+  register('GET', '/recommendations/inbox', async ({ db, owner }) => ({ data: await recommendationInbox(db, owner) }));
   register('GET', '/today/briefing', async ({ db, owner, user, query }) => {
     const date = localDay(user.timezone);
     const styleProfile = await style(db, owner);
@@ -504,7 +508,7 @@ export function registerMuse2Routes({
 
   registerLooks(register);
   registerMirror(register, config, media);
-  registerProfiles(register, config);
+  registerProfiles(register, config, queueMemory);
   registerWardrobe(register);
 }
 
@@ -648,6 +652,8 @@ function registerLooks(register) {
       [owner, b.scene, slots, b.expected_draft_revision],
     );
     if (!draft) fail(409, 'revision_conflict', '搭配草稿已更新');
+    await db.query('INSERT INTO style_adoptions(id,owner_id,look_id,look_revision) VALUES($1,$2,$3,$4)',
+      [randomUUID(), owner, id, b.look_revision]);
     return publicDraft(draft);
   });
   register('GET', '/conversations/{id}/turns', async ({ db, owner, id }) => {
@@ -987,7 +993,7 @@ async function addMemory(db, owner, input) {
   );
   return m;
 }
-function registerProfiles(register, config) {
+function registerProfiles(register, config, queueMemory) {
   register('GET', '/fit-profile', ({ db, owner }) =>
     profile(db, owner, 'fit_profiles'),
   );
@@ -1131,6 +1137,7 @@ function registerProfiles(register, config) {
       'UPDATE style_profiles SET revision=revision+1,updated_at=now() WHERE owner_id=$1',
       [owner],
     );
+    if(config.memoryEnabled && config.dreamHistoryIsolationVerified)await queueMemory(db,owner,'preferences');
     return m;
   });
   async function editMemory({ db, owner, id, b }) {
@@ -1181,15 +1188,34 @@ function registerProfiles(register, config) {
       `UPDATE style_profiles SET revision=revision+1,updated_at=now()${m.revoked_at ? ",style_dna='[]',common_formulas='[]',signature_garments='[]',representative_palette='[]',last_dream_at=NULL" : ''} WHERE owner_id=$1`,
       [owner],
     );
+    if(config.memoryEnabled && config.dreamHistoryIsolationVerified)await queueMemory(db,owner,'preferences');
     return m;
   }
   register('PATCH', '/style-profile/memories/{id}', editMemory);
   register('DELETE', '/style-profile/memories/{id}', (ctx) =>
     editMemory({ ...ctx, b: { status: 'revoked' } }),
   );
+  register('GET', '/style-profile/history-review', async ({ db, owner }) => {
+    const review = await one(db, `SELECT r.id,r.history_state,r.result,t.status,t.error,r.created_at
+      FROM dream_reviews r JOIN tasks t ON t.id=r.task_id AND t.owner_id=r.owner_id
+      WHERE r.owner_id=$1 ORDER BY r.created_at DESC,r.id LIMIT 1`, [owner]);
+    if (!review) return null;
+    const coverage = await all(db, `SELECT status,count(*)::integer AS count FROM dream_review_sessions
+      WHERE review_id=$1 GROUP BY status ORDER BY status`, [review.id]);
+    return { status: review.status, history_status: review.result?.history?.status ??
+      (review.history_state?.done ? 'completed' : null), coverage, created_at: review.created_at };
+  });
   register('POST', '/style-profile/dream-reviews', async ({ db, owner, b }) => {
     const review_id = randomUUID(),
       scope = b.scope ?? 'full_history';
+    if (scope === 'full_history') {
+      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['review-request:' + owner]);
+      const active = await one(db, `SELECT t.id AS task_id,t.status FROM dream_reviews r
+        JOIN tasks t ON t.id=r.task_id AND t.owner_id=r.owner_id
+        WHERE r.owner_id=$1 AND r.scope=$2 AND t.status IN ('queued','running')
+        AND t.cancel_requested_at IS NULL ORDER BY r.created_at DESC LIMIT 1`, [owner,scope]);
+      if (active) return active;
+    }
     const result = await task(
       db,
       owner,
@@ -1223,6 +1249,40 @@ function registerProfiles(register, config) {
       [owner, plan],
     );
     return plan;
+  });
+  async function evidenceReport(db, owner, user, kind, query) {
+    if (!['seasonal','style','annual'].includes(kind)) fail(400,'invalid_report','报告类型无效');
+    const year = query.year;
+    if (year != null && (!Number.isInteger(year) || year < 2000 || year > 2099))
+      fail(400,'invalid_report_year','年份无效');
+    const report = await datedStyleReport(db,owner,user.timezone,kind,year);
+    const review = await one(db, `SELECT history_state->'report' AS report FROM dream_reviews
+      WHERE owner_id=$1 AND history_state->'report'->>'status'='completed'
+      ORDER BY created_at DESC LIMIT 1`, [owner]);
+    const cloud = review?.report?.reports?.[kind];
+    return { ...report, ...(cloud?.version === report.version ? { notes:cloud.notes } : {}) };
+  }
+  register('GET', '/style-profile/evidence-reports/{kind}', ({ db, owner, user, params, query }) =>
+    evidenceReport(db, owner, user, params.kind, query));
+  register('POST', '/style-profile/evidence-reports/{kind}/confirm', async ({ db, owner, user, params, b }) => {
+    await profile(db, owner, 'style_profiles', true);
+    const report = await evidenceReport(db, owner, user, params.kind, b);
+    if (report.version !== b.version) fail(409,'report_changed','报告已更新，请刷新后再确认');
+    const finding = report.findings.find((entry) => entry.key === b.finding_key);
+    if (!finding || finding.evidence_insufficient) fail(422,'insufficient_evidence','证据不足');
+    const prefixes = { color:'常穿色系',silhouette:'常穿廓形',garment:'常穿单品',scene:'常见穿搭场景' };
+    const source = 'report-finding:' + finding.key;
+    const existing = await one(db, `SELECT * FROM memory_entries WHERE owner_id=$1
+      AND evidence_refs ? $2 AND status='active' LIMIT 1`, [owner,source]);
+    if (existing) return memory(existing);
+    const entry = await addMemory(db, owner, {
+      layer:'explicit_preference', kind:'explicit',scope:'persistent',status:'active',
+      statement: prefixes[finding.type] + ' · ' + finding.label,
+      evidence_refs:[source,'report:' + report.version,...finding.evidence.slice(0,20).map((e)=>e.ref)],
+    });
+    await db.query('UPDATE style_profiles SET revision=revision+1,updated_at=now() WHERE owner_id=$1',[owner]);
+    if(config.memoryEnabled && config.dreamHistoryIsolationVerified)await queueMemory(db,owner,'preferences');
+    return entry;
   });
   register(
     'GET',
@@ -1505,12 +1565,23 @@ function registerWardrobe(register) {
       channel: 'in_app',
       ...b,
     };
-    const next = computeNextRunAt(scheduleConfig(s));
+    if (s.ends_on) {
+      computeNextRunAt(scheduleConfig(s));
+      const end = await one(db, 'SELECT ($1::date + 1)::timestamp AT TIME ZONE $2 AS expires', [s.ends_on,s.timezone]);
+      s.ends_at = end.expires;
+    }
+    if (s.ends_at && Date.parse(s.ends_at) <= Date.now()) fail(400,'invalid_end','到期日须在未来');
+    if (Object.hasOwn(memberFiveCadence, s.kind)) {
+      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['subscription:' + owner]);
+      const existing = await one(db, 'SELECT id FROM schedules WHERE owner_id=$1 AND kind=$2 AND confirmed_at IS NOT NULL AND (ends_at IS NULL OR ends_at>now())', [owner,s.kind]);
+      if (existing) fail(409,'subscription_exists','该订阅已存在');
+    }
+    const next = Object.hasOwn(memberFiveCadence,s.kind) ? nextMemberFiveRun(s) : computeNextRunAt(scheduleConfig(s));
     return publicSchedule(
       await one(
         db,
-        `INSERT INTO schedules(id,owner_id,kind,title,goal,cadence_label,cron_or_rule,timezone,budget_cap_fen,constraints,channel,next_run_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+        `INSERT INTO schedules(id,owner_id,kind,title,goal,cadence_label,cron_or_rule,timezone,budget_cap_fen,constraints,channel,next_run_at,confirmed_at,ends_at,run_limit)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now(),$13,$14) RETURNING *`,
         [
           randomUUID(),
           owner,
@@ -1524,6 +1595,8 @@ function registerWardrobe(register) {
           JSON.stringify(s.constraints),
           s.channel,
           next,
+          s.ends_at ?? null,
+          s.run_limit ?? null,
         ],
       ),
     );
@@ -1537,7 +1610,7 @@ function registerWardrobe(register) {
   register('PATCH', '/schedules/{id}', async ({ db, owner, id, b }) => {
     const s = { ...(await lockedSchedule(db, owner, id)), ...b };
     revision(s.revision, b.expected_revision);
-    const next = computeNextRunAt(scheduleConfig(s));
+    const next = Object.hasOwn(memberFiveCadence,s.kind) ? nextMemberFiveRun(s) : computeNextRunAt(scheduleConfig(s));
     return publicSchedule(
       await one(
         db,
@@ -1609,7 +1682,7 @@ function registerWardrobe(register) {
     return {
       data: await all(
         db,
-        'SELECT id,schedule_id,task_id,status,summary,created_at AS due_at FROM schedule_runs WHERE schedule_id=$1 AND owner_id=$2 ORDER BY created_at DESC',
+        'SELECT id,schedule_id,task_id,status,summary,COALESCE(scheduled_for,created_at) AS due_at FROM schedule_runs WHERE schedule_id=$1 AND owner_id=$2 ORDER BY created_at DESC',
         [id, owner],
       ),
     };
