@@ -85,11 +85,35 @@ export function justOneRequest(method, p = {}) {
       if (!shareUrl.startsWith('https://')) invalid();
       return [xhs + 'share-url-transfer/v1', { shareUrl }];
     }
-    case 'searchTaobaoProducts':
-      return [
-        tb + 'search-item-list/v2',
-        { keyword: required(p.keyword), page: pageNumber(p.page) },
-      ];
+    case 'searchTaobaoProducts': {
+      const sorts = {
+        relevance: '_coefp', popular: '_sale', price_desc: '_bid',
+        _coefp: '_coefp', _sale: '_sale', _bid: '_bid', bid: 'bid',
+      };
+      if (p.sort != null && !Object.hasOwn(sorts, p.sort)) invalid();
+      const query = { keyword: required(p.keyword), page: pageNumber(p.page) };
+      if (p.sort != null) query.sort = sorts[p.sort];
+      const tmall = p.tmall_only ?? p.tmall;
+      if (tmall != null) {
+        if (typeof tmall !== 'boolean') invalid();
+        query.tmall = tmall;
+      }
+      for (const [local, wire] of [['min_price', 'startPrice'], ['max_price', 'endPrice']]) {
+        const value = p[local] ?? p[wire];
+        if (value == null) continue;
+        const amount = Number(value);
+        if (value === '' || !Number.isFinite(amount) || amount < 0 || amount > 1000000) invalid();
+        query[wire] = String(amount);
+      }
+      if (query.startPrice != null && query.endPrice != null &&
+          Number(query.startPrice) > Number(query.endPrice)) invalid();
+      return [tb + 'search-item-list/v1', query];
+    }
+    case 'getTaobaoItemDescription': {
+      const itemId = String(p.itemId);
+      if (!/^\d{5,20}$/.test(itemId)) invalid();
+      return [tb + 'get-item-description/v1', { itemId }];
+    }
     case 'getTaobaoItemDetail': {
       const version = p.version ?? 'v6',
         itemId = String(p.itemId);
@@ -180,10 +204,14 @@ export class JustOneApiClient {
       if (response?.status === 429) throw failure(errors.get(302));
       throw failure([502, 'unconfirmed', '来源响应未确认，请勿重复提交'], true);
     }
-    if (errors.has(body?.code))
-      throw failure(errors.get(body.code), false, body.code);
+    // The V1 search OpenAPI also declares business codes as strings.
+    const code = method === 'searchTaobaoProducts' &&
+      typeof body?.code === 'string' && /^\d+$/.test(body.code)
+      ? Number(body.code) : body?.code;
+    if (errors.has(code))
+      throw failure(errors.get(code), false, code);
     if (response.status === 429) throw failure(errors.get(302));
-    if (!response.ok || body?.code !== 0)
+    if (!response.ok || code !== 0)
       throw failure([502, 'invalid_response', '来源响应无效'], true);
     return body;
   }
@@ -205,6 +233,7 @@ export class JustOneApiClient {
   searchTaobaoProducts(p) {
     return this.#get('searchTaobaoProducts', p);
   }
+  getTaobaoItemDescription(p) { return this.#get('getTaobaoItemDescription', p); }
   getTaobaoItemDetail(p) {
     return this.#get('getTaobaoItemDetail', p);
   }

@@ -10187,6 +10187,54 @@
           }
         }
       }
+    },
+    "/fit-profile/import-reference-chart": {
+      "post": {
+        "operationId": "importReferenceSizeChart",
+        "summary": "从已购商品完整链接自动识别参考衣尺码表，不保存为已拥有衣物",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "url"
+                ],
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "maxLength": 2000
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "自动识别的尺码行、来源原图及链接；需用户选择实际购买尺码"
+          },
+          "400": {
+            "description": "链接格式无效"
+          },
+          "422": {
+            "description": "未识别到可靠尺码表"
+          },
+          "429": {
+            "description": "识别繁忙或来源额度受限"
+          },
+          "502": {
+            "description": "商品来源获取失败"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -12600,6 +12648,20 @@
             ],
             "minimum": 35,
             "maximum": 100
+          },
+          "foot_length_cm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "exclusiveMinimum": 0
+          },
+          "shoe_size_eu": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "exclusiveMinimum": 0
           }
         },
         "additionalProperties": false
@@ -12667,6 +12729,55 @@
           "measured_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "measurement_review": {
+            "type": "object",
+            "properties": {
+              "sourceUrl": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "sourceKind": {
+                "enum": [
+                  "merchant",
+                  "measured"
+                ]
+              },
+              "merchantOriginal": {
+                "type": "object",
+                "properties": {
+                  "sizeLabel": { "type": "string" },
+                  "values": { "type": "object", "additionalProperties": { "type": "number" } },
+                  "units": { "type": "object", "additionalProperties": { "type": "string" } },
+                  "methods": { "type": "object", "additionalProperties": { "type": "string" } },
+                  "reviewChoice": { "enum": ["standard", "merchant"] }
+                },
+                "required": ["sizeLabel", "values", "units", "methods"],
+                "additionalProperties": false
+              },
+              "rawValues": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              },
+              "girthMethod": {
+                "enum": [
+                  "full",
+                  "flat",
+                  "unknown"
+                ]
+              },
+              "shoulderMethod": {
+                "enum": [
+                  "total",
+                  "single",
+                  "unknown"
+                ]
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": [
@@ -12799,6 +12910,12 @@
                     "number",
                     "null"
                   ]
+                },
+                "foot_length_cm": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -12819,6 +12936,8 @@
               "$ref": "#/components/schemas/SizeDimensionDelta"
             }
           },
+          "base_target_cm": { "type": "object", "additionalProperties": { "type": "number" } },
+          "feedback_adjustments_cm": { "type": "object", "additionalProperties": { "type": "number" } },
           "expected_fit_feel": {
             "type": "string"
           },
@@ -12882,9 +13001,17 @@
             ],
             "maxLength": 32
           },
+          "feedback_id": { "type": "string", "maxLength": 128 },
+          "complete_missing": { "type": "boolean" },
+          "revoke": { "type": "boolean" },
+          "category": { "$ref": "#/components/schemas/Category" },
+          "fit_preference": { "enum": ["slim", "fitted", "regular", "relaxed", "oversized", "unspecified"] },
+          "chart_revision": { "type": "string", "maxLength": 128 },
+          "shoe_length_basis": { "enum": ["inner_length", "recommended_foot"] },
+          "purchased_measurements_cm": { "type": "object", "additionalProperties": { "type": "number", "exclusiveMinimum": 0, "maximum": 300 } },
+          "base_target_cm": { "type": "object", "additionalProperties": { "type": "number", "exclusiveMinimum": 0, "maximum": 300 } },
           "tags": {
             "type": "array",
-            "minItems": 1,
             "items": {
               "type": "string",
               "enum": [
@@ -12898,7 +13025,9 @@
                 "length_long",
                 "length_short",
                 "waist_tight",
-                "waist_loose"
+                "waist_loose",
+                "hip_tight",
+                "hip_loose"
               ]
             }
           },
@@ -12971,6 +13100,14 @@
                 "notes": {
                   "type": "string"
                 },
+                "status": { "enum": ["active", "revoked"] },
+                "updated_at": { "type": "string", "format": "date-time" },
+                "category": { "$ref": "#/components/schemas/Category" },
+                "fit_preference": { "enum": ["slim", "fitted", "regular", "relaxed", "oversized", "unspecified"] },
+                "chart_revision": { "type": "string" },
+                "shoe_length_basis": { "enum": ["inner_length", "recommended_foot"] },
+                "purchased_measurements_cm": { "type": "object", "additionalProperties": { "type": "number" } },
+                "base_target_cm": { "type": "object", "additionalProperties": { "type": "number" } },
                 "recorded_at": {
                   "type": "string",
                   "format": "date-time"

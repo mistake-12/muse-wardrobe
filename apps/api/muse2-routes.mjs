@@ -32,6 +32,7 @@ import {
 import {
   createOfflineJustOneApiClient,
   normalizeTaobaoSearch,
+  taobaoSearchRows,
   normalizeXhsNotes,
 } from '../../packages/justoneapi/index.mjs';
 import {
@@ -53,8 +54,11 @@ import {
   normalizeBodyArchive,
   normalizeReferenceGarment,
   recommendSize,
+  sizeRecommendationDetails,
   toSizeCardBlock,
   applyFitFeedback,
+  completeFeedbackTargets,
+  syncFeedbackReferences,
 } from '../../packages/size/index.mjs';
 import {
   runDailyOutfitBriefing,
@@ -437,7 +441,7 @@ export function registerMuse2Routes({
       : (await products(db, owner)).filter((p) => p.title.includes(keyword));
     const payload = service
       ? await service.searchTaobaoProducts(
-          { keyword, page },
+          { keyword, page, min_price: min == null ? undefined : min / 100, max_price: max == null ? undefined : max / 100, tmall_only: b.tmall_only },
           { ownerId: owner, scope: owner },
         )
       : cached.length
@@ -453,7 +457,7 @@ export function registerMuse2Routes({
     for (const p of data) {
       // Retain structured merchant charts for the fit consultant without another
       // provider request. Never treat a list of SKU labels as measurements.
-      const source = payload?.data.itemsArray.find(
+      const source = (payload ? taobaoSearchRows(payload) : []).find(
         (row) =>
           row &&
           String(
@@ -930,6 +934,7 @@ async function profile(db, owner, table, lock = false) {
   return data;
 }
 async function saveFit(db, owner, p) {
+  const synchronized = syncFeedbackReferences(completeFeedbackTargets(p));
   const { id, owner_id, ...result } = await one(
     db,
     `UPDATE fit_profiles SET revision=revision+1,body_measurements=$2,fit_preference=$3,
@@ -938,8 +943,8 @@ async function saveFit(db, owner, p) {
       owner,
       p.body_measurements,
       p.fit_preference,
-      JSON.stringify(p.reference_garments),
-      JSON.stringify(p.fit_feedback),
+      JSON.stringify(synchronized.reference_garments),
+      JSON.stringify(synchronized.fit_feedback),
     ],
   );
   return result;
@@ -986,8 +991,8 @@ async function addMemory(db, owner, input) {
   return m;
 }
 function registerProfiles(register, config) {
-  register('GET', '/fit-profile', ({ db, owner }) =>
-    profile(db, owner, 'fit_profiles'),
+  register('GET', '/fit-profile', async ({ db, owner }) =>
+    syncFeedbackReferences(await profile(db, owner, 'fit_profiles')),
   );
   register('PUT', '/fit-profile', async ({ db, owner, b }) => {
     const p = await profile(db, owner, 'fit_profiles', true);
@@ -1017,10 +1022,6 @@ function registerProfiles(register, config) {
   register('POST', '/fit-feedback', async ({ db, owner, b }) => {
     const p = await profile(db, owner, 'fit_profiles', true);
     const next = applyFitFeedback(p, { ...b, id: randomUUID() });
-    next.fit_feedback = [
-      ...p.fit_feedback,
-      { ...next.fit_feedback.at(-1), item_name: b.item_name },
-    ];
     return saveFit(db, owner, next);
   });
   register(
@@ -1049,41 +1050,21 @@ function registerProfiles(register, config) {
         referenceGarmentId: b.reference_garment_id,
         sizeChart,
       });
-      const best = r.comparisons.find((c) => c.size === r.recommended_size);
-      const dimensions = [
-        'chest',
-        'length',
-        'shoulder',
-        'sleeve',
-        'waist',
-        'hip',
-        'inseam',
-      ];
       const result = {
         kind: 'size_recommendation',
         product_id: product.id,
         product_title: product.title,
         sku_label: b.sku_id ?? null,
         recommended_size: r.recommended_size,
-        size_matrix: r.comparisons.map((c) => ({
-          size_label: c.size,
-          ...Object.fromEntries(
-            c.deltas
-              .filter((d) => dimensions.includes(d.key))
-              .map((d) => [d.key + '_cm', d.candidate_cm]),
-          ),
-        })),
-        reference_garment_name: r.reference_garment?.name ?? null,
-        deltas: (best?.deltas ?? []).map(({ label, ...d }) => ({
-          ...d,
-          delta_text: label,
-        })),
+        ...sizeRecommendationDetails(r),
+        ...(r.base_target_cm ? { base_target_cm: r.base_target_cm } : {}),
+        ...(r.feedback_adjustments_cm ? { feedback_adjustments_cm: r.feedback_adjustments_cm } : {}),
         expected_fit_feel: r.expected_fit_feel ?? r.explanation,
         confidence: r.confidence,
         missing_fields: r.missing_chart_fallback
           ? ['size_chart']
-          : r.missing_dimensions,
-        caveat: r.disclaimer,
+          : [...new Set([...(r.missing_primary_dimensions ?? []), ...(r.missing_dimensions ?? [])])],
+        caveat: r.explanation ? r.explanation + ' ' + r.disclaimer : r.disclaimer,
       };
       // SizeRecommendation is closed. Offer the card as a separate representation.
       const cardType = 'application/vnd.muse.size-card+json';

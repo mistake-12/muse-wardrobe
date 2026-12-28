@@ -1,0 +1,15 @@
+.product-reference-page{max-width:1050px;margin:auto;padding:28px 24px 70px;color:#202027;font-family:inherit}
+.product-reference-page header{display:flex;align-items:center;gap:20px;border-bottom:1px solid #e5e5eb;padding-bottom:18px;margin-bottom:32px}
+.product-reference-page header a{font:600 36px Georgia,serif;color:inherit;text-decoration:none}
+.product-reference-page header span,.reference-layout small,.reference-layout p{color:#71717b}
+.reference-layout{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:36px;align-items:start}
+.reference-hero,.reference-placeholder{width:100%;aspect-ratio:4/5;object-fit:contain;background:#f5f5f8;border-radius:16px}
+.reference-placeholder{display:flex;align-items:center;justify-content:center;gap:8px;color:#777}
+.reference-thumbs{display:flex;gap:10px;margin-top:12px}
+.reference-thumbs button{padding:2px;border:1px solid #ddd;background:white;border-radius:8px;cursor:pointer}
+.reference-thumbs button[aria-pressed=true]{border-color:#4263eb}
+.reference-thumbs img{width:54px;height:65px;object-fit:cover;border-radius:5px;display:block}
+.reference-layout h1{font-size:clamp(22px,3vw,34px);line-height:1.35;margin:12px 0 18px}
+.reference-layout strong{font-size:28px;color:#3158d9}
+.reference-layout article a{display:inline-flex;align-items:center;gap:8px;background:#3158d9;color:white;padding:12px 18px;border-radius:10px;text-decoration:none}
+@media(max-width:650px){.reference-layout{grid-template-columns:1fr;gap:16px}.product-reference-page{padding:16px}}

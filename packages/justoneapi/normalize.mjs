@@ -197,11 +197,11 @@ function product(row, detail, queried_at) {
     row?.id;
   if (typeof rawId === 'number' && !Number.isSafeInteger(rawId)) return null;
   const external_id = String(rawId ?? '');
-  const title = text(row?.title ?? row?.raw_title)
+  const title = text(row?.title ?? row?.itemName ?? row?.itemTitle ?? row?.raw_title)
     .replace(/<[^>]*>/g, '')
     .trim();
   if (!/^\d{5,20}$/.test(external_id) || !title) return null;
-  const seller = detail?.seller ?? row.seller ?? row.shop_info ?? {};
+  const seller = detail?.seller ?? row.seller ?? row.shop_info ?? row.shopInfo ?? {};
   const core = detail?.skuCore ?? detail?.sku_core;
   const sku_summary = skuSummary(detail?.skuBase ?? detail?.sku_base, core);
   const priceData = detail?.price ?? {};
@@ -219,8 +219,11 @@ function product(row, detail, queried_at) {
   );
   const page = money(
     row.price,
+    row.priceYuanDouble,
+    Number.isSafeInteger(row.priceFen) ? row.priceFen / 100 : null,
     row.view_price,
     row.priceText,
+    row.priceShow?.price,
     row.priceWap,
     priceData.price,
     priceData,
@@ -230,7 +233,7 @@ function product(row, detail, queried_at) {
     money(core?.sku2info?.[0]?.price) ?? sku_summary?.min_price_fen ?? null;
   const price_fen = promo ?? page ?? sku;
   const url = text(
-    row.itemUrl ?? row.item_url ?? row.detail_url ?? row.url,
+    row.itemUrl ?? row.auctionURL ?? row.item_url ?? row.detail_url ?? row.url,
     2048,
   ).replace(/^\/\//, 'https://');
   const product = validateProduct({
@@ -255,6 +258,8 @@ function product(row, detail, queried_at) {
       'https://item.taobao.com/item.htm?id=' + external_id,
     image_urls: taobaoImages(
       row.pic_path,
+      row.picUrlFull,
+      row.picUrlList,
       row.picUrl,
       row.pic_url,
       row.pic,
@@ -266,6 +271,7 @@ function product(row, detail, queried_at) {
     shop: {
       name:
         seller.shopName ??
+        seller.title ??
         seller.shop_name ??
         seller.sellerNick ??
         row.shopName ??
@@ -286,7 +292,7 @@ function product(row, detail, queried_at) {
         row.sellCount ??
         row.sold,
     },
-    sponsored: flag(row.isAd ?? row.is_ad),
+    sponsored: flag(row.isAd ?? row.is_ad ?? row.p4pLabel),
   });
   return {
     ...product,
@@ -322,9 +328,15 @@ function product(row, detail, queried_at) {
       : null,
   };
 }
-export function normalizeTaobaoSearch(payload) {
-  const rows = payload?.data?.itemsArray;
+export function taobaoSearchRows(payload) {
+  const data = payload?.data;
+  if (data?.model?.success === false) malformed();
+  const rows = data?.model?.itemList ?? data?.itemsArray;
   if (!Array.isArray(rows)) malformed();
+  return rows;
+}
+export function normalizeTaobaoSearch(payload) {
+  const rows = taobaoSearchRows(payload);
   const seen = new Set(),
     queriedAt = payload.fetched_at ?? new Date().toISOString();
   const products = rows
@@ -340,19 +352,50 @@ export function normalizeTaobaoSearch(payload) {
 }
 export function normalizeTaobaoItemDetail(payload) {
   let data = payload?.data;
-  if (data?.data?.item) data = data.data;
   if (!data) malformed();
-  return (
-    product(data.item ?? data.itemInfo ?? data, data, payload.fetched_at) ??
-    malformed()
-  );
+  if (data.data?.item || data.data?.itemInfo) data = data.data;
+  // V12 wraps the item in data.data; older versions use data.item.
+  if (data.data && typeof data.data === 'object') {
+    const item = data.data;
+    if (item.code != null && Number(item.code) !== 0) malformed();
+    const info = data.ItemInfo ?? {};
+    const variants = list(item.skus);
+    const prices = variants.map((v) => money(v.price)).filter((n) => n !== null);
+    const normalized = {
+      ...item,
+      itemId: item.itemid ?? info.itemId,
+      title: item.title ?? info.itemName,
+      images: item.imgList,
+      pic: info.pic,
+      shopTitle: item.sellerInfo?.shopTitle,
+      sales: item.sales,
+    };
+    const detail = {
+      ...item,
+      seller: { shopName: item.sellerInfo?.shopTitle },
+      attributes: item.props ?? item.productAttr,
+      skuBase: { props: Object.entries(item.skuPropNamesMap ?? {}).map(([key, name]) => ({
+        name, values: Object.entries(item.skuPropValsMap ?? {})
+          .filter(([valueKey]) => valueKey.startsWith(key + ':'))
+          .map(([, value]) => ({ name: value })),
+      })) },
+    };
+    const result = product(normalized, detail, payload.fetched_at);
+    if (!result) malformed();
+    if (prices.length) result.sku_summary = {
+      props: result.sku_summary?.props ?? [],
+      min_price_fen: Math.min(...prices),
+    };
+    return result;
+  }
+  return product(data.item ?? data.itemInfo ?? data, data, payload.fetched_at) ?? malformed();
 }
 export const normalizeTaobaoDetail = normalizeTaobaoItemDetail;
 export const normalizeTaobaoSearchV2 = normalizeTaobaoSearch;
 export function normalizeTaobaoSearchV1(payload, input = {}) {
   const params = input.params ?? input;
   const products = normalizeTaobaoSearch(payload).filter(
-    (p) => !params.tmall_only || p.shop.is_tmall,
+    (p) => !params.tmall_only || p.shop.is_tmall !== false,
   );
   if (params.sort === 'price_desc')
     products.sort((a, b) => (b.price_fen ?? -1) - (a.price_fen ?? -1));

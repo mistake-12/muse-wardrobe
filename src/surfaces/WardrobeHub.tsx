@@ -45,7 +45,8 @@ export interface WardrobeHubProps {
   onBatchIntake: (items: Array<Omit<MuseGarment, 'id' | 'revision'>>) => void;
   onUpdateLifecycle: (garmentId: string, state: GarmentLifecycleState, wearDelta?: number) => void;
   onChooseForToday: (garment: MuseGarment) => void;
-  onOpenSizeConsultant: () => void;
+  onOpenSizeArchive: () => void;
+  onRecordFitFeedback: (garment: MuseGarment) => void;
   onOpenProductGain: (product: MuseProduct) => void;
   onAskLumi: (prompt: string) => void;
 }
@@ -60,7 +61,8 @@ export function WardrobeHub({
   onBatchIntake,
   onUpdateLifecycle,
   onChooseForToday,
-  onOpenSizeConsultant,
+  onOpenSizeArchive,
+  onRecordFitFeedback,
   onOpenProductGain,
   onAskLumi,
 }: WardrobeHubProps) {
@@ -166,7 +168,7 @@ export function WardrobeHub({
           <button
             type="button"
             className="m2-btn sm secondary"
-            onClick={onOpenSizeConsultant}
+            onClick={onOpenSizeArchive}
           >
             <Ruler size={13} />
             尺码档案 ({referenceGarmentCount} 件参考衣)
@@ -649,6 +651,7 @@ export function WardrobeHub({
             {activeGarmentDetail.washNotes && (
               <p className="m2-subtitle">洗护备注：{activeGarmentDetail.washNotes}</p>
             )}
+            {activeGarmentDetail.category !== 'bag' && <button type="button" className="m2-btn secondary full" onClick={() => { onRecordFitFeedback(activeGarmentDetail); setSelectedGarment(null); }}>记录实穿反馈</button>}
             <div className="m2-btn-row stretch" style={{ marginTop: 14 }}>
               <button
                 type="button"

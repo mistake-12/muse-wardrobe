@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
+import ShoppingReply from '../components/ShoppingReply';
+import { shoppingIds } from '../product-links';
 import {
   CheckCircle2,
   ChevronDown,
@@ -15,6 +17,8 @@ import {
   X,
 } from 'lucide-react';
 import { MuseSheet } from './MuseSheet.tsx';
+import { canonicalSizeProductId, findSizeProduct, sizeActionOptions, sameSizeProduct, type SizeConsultantOpenOptions } from './size-entry.ts';
+import { adaptBackendProduct, normalizeSnakeToCamel } from '../api/muse2Client.ts';
 import {
   DEFAULT_DEEP_RESEARCH_STAGES,
   DEFAULT_SCENARIO_CHIPS,
@@ -39,7 +43,6 @@ import { errorMessage, type Api, type Draft, type Task } from '../api/client.ts'
 import { useConversation } from '../hooks/useConversation.ts';
 import type {
   DiscoverFeedItem,
-  FitFeedbackTag,
   FitProfile,
   GenerativeCard,
   GenerativeCardAction,
@@ -57,7 +60,6 @@ import {
 } from './muse2Fixtures.ts';
 import {
   extractCorrectedMemoryStatement,
-  extractFitFeedbackTags,
   resolveOutfitFromAction,
 } from './lumiActions.ts';
 
@@ -91,19 +93,13 @@ export interface LumiHubProps {
   initialPrompt?: string;
   onPromptConsumed?: () => void;
   onOpenFittingRoom: (opts?: { mode?: 'photo' | 'realtime' | 'compare'; product?: MuseProduct; outfit?: MuseOutfit }) => void;
-  onOpenSizeConsultant: (product?: MuseProduct) => void;
+  onOpenSizeConsultant: (product?: MuseProduct, options?: SizeConsultantOpenOptions) => void;
   onOpenProductGain: (product: MuseProduct) => void;
   onAdoptOutfit: (outfit?: MuseOutfit) => void;
   onMemoryAction: (memoryId: string, action: 'confirm' | 'dismiss' | 'correct', statement?: string) => void;
   onTriggerDream: () => void;
   onToggleSchedule: (schedule: ProactiveSchedule) => void;
   onRunScheduleNow: (schedule: ProactiveSchedule) => void;
-  onSubmitFitFeedback: (entry: {
-    garmentOrProductId: string;
-    itemName: string;
-    sizeLabel: string | null;
-    tags: FitFeedbackTag[];
-  }) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -330,6 +326,7 @@ export function LumiHub(props: LumiHubProps) {
 
 function LumiHubView({
   mode,
+  api,
   draft,
   aiEnabled,
   navCollapsed = false,
@@ -352,7 +349,6 @@ function LumiHubView({
   onTriggerDream,
   onToggleSchedule,
   onRunScheduleNow,
-  onSubmitFitFeedback,
   onNotify,
   liveConv,
 }: LumiHubProps & { liveConv: LiveConversationController | null }) {
@@ -504,6 +500,28 @@ function LumiHubView({
     return products[0];
   };
 
+  const openCardSize = async (action: GenerativeCardAction, card?: GenerativeCard) => {
+    const options = sizeActionOptions(action, card);
+    if (options?.feedback) { onNotify("请在我的衣橱中打开已购单品记录实穿反馈"); return; }
+    const target = (typeof action.payload?.productId === 'string' && action.payload.productId) ||
+      (card?.type === 'SizeCard' ? card.data.recommendation?.productId : undefined) || action.targetRef;
+    const cardProduct = card?.type === 'ProductCard' ? card.data.product : undefined;
+    let product = cardProduct && (!target || sameSizeProduct(cardProduct.id, target) || sameSizeProduct(cardProduct.externalId, target))
+      ? cardProduct : findSizeProduct(products, target);
+    if (!product && target && api) {
+      try {
+        const raw = await api.get<unknown>('/products/' + encodeURIComponent(canonicalSizeProductId(target)));
+        const loaded = adaptBackendProduct(normalizeSnakeToCamel<Record<string, unknown>>(raw));
+        if (sameSizeProduct(loaded.id, target) || sameSizeProduct(loaded.externalId, target)) product = loaded;
+      } catch { /* Keep the targeted action bound to its original product. */ }
+    }
+    if (!product) {
+      onNotify('暂时找不到该商品，请从商品页面重新打开尺码顾问');
+      return;
+    }
+    onOpenSizeConsultant(product, options);
+  };
+
   const handleCardAction = (action: GenerativeCardAction, card?: GenerativeCard) => {
     const productFromCard =
       card?.type === 'ProductCard'
@@ -533,7 +551,7 @@ function LumiHubView({
         onOpenProductGain(productFromCard);
         return;
       case 'check_size':
-        onOpenSizeConsultant(productFromCard);
+        void openCardSize(action, card);
         return;
       case 'wear_outfit':
       case 'adopt_draft': {
@@ -574,17 +592,7 @@ function LumiHubView({
         return;
       }
       case 'submit_fit_feedback': {
-        const tags = extractFitFeedbackTags(action);
-        onSubmitFitFeedback({
-          garmentOrProductId: productFromCard.id,
-          itemName:
-            (typeof action.payload?.itemName === 'string' && action.payload.itemName) ||
-            productFromCard.title,
-          sizeLabel:
-            (typeof action.payload?.sizeLabel === 'string' && action.payload.sizeLabel) ||
-            'L',
-          tags,
-        });
+        void openCardSize(action, card);
         return;
       }
       case 'save_look':
@@ -744,6 +752,10 @@ function LumiHubView({
               const working = taskIsWorking(task);
               const parts = projectConversation(events, liveConv.messages[task.id]);
               const stages = deriveReasoningStages(parts, !working);
+              const productResults = parts.filter(
+                (p): p is Extract<(typeof parts)[number], { type: 'tool' }> =>
+                  p.type === 'tool' && p.name === 'search_products' && p.status === 'succeeded' && p.output != null,
+              );
               const textParts = parts.filter(
                 (p): p is Extract<(typeof parts)[number], { type: 'text' }> =>
                   p.type === 'text',
@@ -769,8 +781,10 @@ function LumiHubView({
                       onPreviewImage={(url, alt) => setLightbox({ url, alt })}
                     />
                   ))}
-                  {!envelopes.length &&
-                    textParts.map((tp) => (
+                  {!envelopes.length && (productResults.length > 0 || shoppingIds(textParts.map((p) => p.text).join(' ')))
+                    ? <ShoppingReply text={textParts.map((p) => displayAgentText(p.text)).join('\n\n')}
+                        outputs={productResults.map((p) => p.output)} onUse={(text) => void runTurn(text)} />
+                    : !envelopes.length && textParts.map((tp) => (
                       <div key={tp.id} className="m2-lumi-assistant-text">
                         <ReactMarkdown>{displayAgentText(tp.text)}</ReactMarkdown>
                       </div>

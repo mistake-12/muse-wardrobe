@@ -74,8 +74,7 @@ const museTasks = new Set([
 function isMuseTool(call, config) {
   return (
     MUSE2_TOOL_NAMES.has(call.name) &&
-    (Boolean(config?.justOneApiEnabled) ||
-      !inspirationToolNames.has(call.name) ||
+    (!inspirationToolNames.has(call.name) ||
       (call.name === "search_products" &&
         ["category", "min_price_fen", "max_price_fen"].some((k) =>
           Object.hasOwn(call.input ?? {}, k),

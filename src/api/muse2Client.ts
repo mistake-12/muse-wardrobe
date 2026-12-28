@@ -1,3 +1,4 @@
+import { bodyMeasurementsPayload } from '../size-measurements.ts';
 import type { Api, Capabilities } from './client.ts';
 import { buildXhsSearchUrl } from '../generative/utils.ts';
 import type {
@@ -5,7 +6,7 @@ import type {
   CalendarCardData,
   DiscoverFeedItem,
   DiscoverSubTab,
-  FitFeedbackTag,
+  FitFeedbackInput,
   FitProfile,
   GarmentCategory,
   GarmentLifecycleState,
@@ -32,6 +33,7 @@ import {
   applyFitFeedbackToProfile,
   applyStyleQuizResults,
   computeSizeRecommendation,
+  completeLocalFeedbackTargets,
   computeWardrobeDiagnosis,
   createInitialDiscoverFeed,
   createInitialFitProfile,
@@ -225,12 +227,13 @@ export interface Muse2Client {
   ): Promise<Muse2Result<StyleProfile>>;
   updateGrowthPlan(plan: StyleGrowthPlan): Promise<Muse2Result<StyleGrowthPlan>>;
   getFitProfile(): Promise<Muse2Result<FitProfile>>;
+  importReferenceSizeChart(url: string): Promise<{ chart: ProductSizeChart; note: string; sourceUrl: string; productId: string }>;
   saveBodyMeasurements(current: FitProfile, measurements: BodyMeasurements, fitPreference: FitProfile['fitPreference']): Promise<Muse2Result<FitProfile>>;
   addReferenceGarment(current: FitProfile, refGarment: Omit<ReferenceGarment, 'id'>): Promise<Muse2Result<FitProfile>>;
-  recommendSize(fitProfile: FitProfile, product: MuseProduct, customChart?: ProductSizeChart | null): Promise<Muse2Result<SizeRecommendation>>;
+  recommendSize(fitProfile: FitProfile, product: MuseProduct, customChart?: ProductSizeChart | null, refresh?: boolean): Promise<Muse2Result<SizeRecommendation>>;
   submitFitFeedback(
     fitProfile: FitProfile,
-    entry: { garmentOrProductId: string; itemName: string; sizeLabel: string | null; tags: FitFeedbackTag[]; notes?: string },
+    entry: FitFeedbackInput,
   ): Promise<Muse2Result<FitProfile>>;
   getSchedules(): Promise<Muse2Result<ProactiveSchedule[]>>;
   createSchedule(input: {
@@ -297,7 +300,7 @@ function cleanDisplayProductTitle(raw: string): string {
   return (cleaned || raw).slice(0, 22);
 }
 
-function adaptBackendProduct(raw: Record<string, unknown>): MuseProduct {
+export function adaptBackendProduct(raw: Record<string, unknown>): MuseProduct {
   const shop = (raw.shop as Record<string, unknown> | undefined) ?? {};
   const gain = (raw.wardrobeGain as Record<string, unknown> | undefined) ?? {};
   const combos = Array.isArray(gain.combinations) ? gain.combinations : [];
@@ -833,6 +836,11 @@ export function createMuse2Client(options: {
       );
     },
 
+    async importReferenceSizeChart(url) {
+      if (!isLive || !api) throw new Error('请连接真实业务服务后导入商品尺码表');
+      return api.post('/fit-profile/import-reference-chart', { url });
+    },
+
     getFitProfile() {
       return tryLive(
         async () => {
@@ -846,7 +854,7 @@ export function createMuse2Client(options: {
       );
     },
 
-    saveBodyMeasurements(current, measurements, fitPreference) {
+    async saveBodyMeasurements(current, measurements, fitPreference) {
       const next: FitProfile = {
         ...current,
         revision: current.revision + 1,
@@ -854,39 +862,28 @@ export function createMuse2Client(options: {
         fitPreference,
         updatedAt: new Date().toISOString(),
       };
-      return tryLive(
-        async () => {
-          const raw = await api!.put<unknown>('/fit-profile', {
-            expected_revision: current.revision,
-            body_measurements: {
-              height_cm: measurements.heightCm ?? null,
-              weight_kg: measurements.weightKg ?? null,
-              shoulder_cm: measurements.shoulderCm ?? null,
-              chest_cm: measurements.chestCm ?? null,
-              waist_cm: measurements.waistCm ?? null,
-              hip_cm: measurements.hipCm ?? null,
-              inseam_cm: measurements.inseamCm ?? null,
-              arm_length_cm: measurements.armLengthCm ?? null,
-            },
-            fit_preference: fitPreference,
-          });
-          const res = normalizeSnakeToCamel<FitProfile>(raw);
-          return res?.bodyMeasurements ? res : next;
-        },
-        () => next,
-      );
+      if (!isLive || !api) return { data: completeLocalFeedbackTargets(next), provenance: 'demo_sample' };
+      const raw = await api.put<unknown>('/fit-profile', {
+        expected_revision: current.revision,
+        body_measurements: bodyMeasurementsPayload(measurements),
+        fit_preference: fitPreference,
+      });
+      const saved = normalizeSnakeToCamel<FitProfile>(raw);
+      if (!saved?.bodyMeasurements || !Number.isInteger(saved.revision) || saved.revision <= current.revision) {
+        throw new Error('暂时无法确认身体档案已保存，请刷新档案后核对。');
+      }
+      return { data: saved, provenance: 'live' };
     },
 
-    addReferenceGarment(current, refGarment) {
-      const created: ReferenceGarment = { ...refGarment, id: `ref-${Date.now()}` };
+    async addReferenceGarment(current, refGarment) {
+      const created: ReferenceGarment = { ...refGarment, id: (refGarment as ReferenceGarment).id || `ref-${Date.now()}` };
       const next: FitProfile = {
         ...current,
         revision: current.revision + 1,
-        referenceGarments: [created, ...current.referenceGarments],
+        referenceGarments: [created, ...current.referenceGarments.filter((r) => r.id !== created.id)],
         updatedAt: new Date().toISOString(),
       };
-      return tryLive(
-        async () => {
+      const persist = async () => {
           await api!.post('/fit-profile/reference-garments', {
             id: created.id,
             name: refGarment.name,
@@ -895,17 +892,28 @@ export function createMuse2Client(options: {
             style_code: refGarment.styleCode ?? null,
             label_size: refGarment.labelSize,
             measurements_cm: refGarment.measurementsCm,
+            ...(refGarment.measurementReview ? { measurement_review: refGarment.measurementReview } : {}),
             wear_impression: refGarment.wearImpression,
             wash_notes: refGarment.washNotes ?? null,
             measured_at: new Date().toISOString(),
           });
-          return next;
-        },
-        () => next,
-      );
+          const saved = normalizeSnakeToCamel<FitProfile>(await api!.get('/fit-profile'));
+          if (!Array.isArray(saved.referenceGarments) || !saved.referenceGarments.some((r) => r.id === created.id)) throw new Error('参考衣保存后未能核实，请刷新重试');
+          return saved;
+      };
+      if (isLive && api) return { data: await persist(), provenance: 'live' as const };
+      return { data: completeLocalFeedbackTargets(next), provenance: 'demo_sample' as const };
     },
 
-    recommendSize(fitProfile, product, customChart) {
+    async recommendSize(fitProfile, product, customChart, refresh = false) {
+      const external = product.externalId?.replace(/^taobao:/, '') || product.id.replace(/^taobao:/, '');
+      if (!customChart && api && /^\d{5,20}$/.test(external)) {
+        const result = await api.post<{ chart: ProductSizeChart; note: string }>(
+          '/products/' + encodeURIComponent(external) + '/auto-size-chart', refresh ? {refresh:true} : {});
+        const data = computeSizeRecommendation(fitProfile, product, result.chart);
+        data.caveat = data.caveat + ' ' + result.note;
+        return { data, provenance: 'live' as const, notice: result.note };
+      }
       // OpenAPI POST /size-recommendations enforces `additionalProperties: false` without `custom_chart`;
       // user-supplied manual charts are calculated deterministically client-side.
       if (customChart) {
@@ -928,21 +936,31 @@ export function createMuse2Client(options: {
       );
     },
 
-    submitFitFeedback(fitProfile, entry) {
-      const updated = applyFitFeedbackToProfile(fitProfile, entry);
-      return tryLive(
-        async () => {
-          await api!.post('/fit-feedback', {
-            garment_or_product_id: entry.garmentOrProductId,
-            item_name: entry.itemName,
-            size_label: entry.sizeLabel,
-            tags: entry.tags,
-            ...(entry.notes ? { notes: entry.notes } : {}),
-          });
-          return updated;
-        },
-        () => updated,
-      );
+    async submitFitFeedback(fitProfile, entry) {
+      if (!isLive || !api) {
+        return { data: applyFitFeedbackToProfile(fitProfile, entry), provenance: 'demo_sample' };
+      }
+      const raw = await api.post<unknown>('/fit-feedback', {
+        garment_or_product_id: entry.garmentOrProductId,
+        item_name: entry.itemName,
+        size_label: entry.sizeLabel,
+        tags: entry.tags,
+        ...(entry.feedbackId ? { feedback_id: entry.feedbackId } : {}),
+        ...(entry.completeMissing ? { complete_missing: true } : {}),
+        ...(entry.revoke ? { revoke: true } : {}),
+        ...(entry.category ? { category: entry.category } : {}),
+        ...(entry.fitPreference ? { fit_preference: entry.fitPreference } : {}),
+        ...(entry.purchasedMeasurementsCm ? { purchased_measurements_cm: entry.purchasedMeasurementsCm } : {}),
+        ...(entry.baseTargetCm ? { base_target_cm: entry.baseTargetCm } : {}),
+        ...(entry.chartRevision ? { chart_revision: entry.chartRevision } : {}),
+        ...(entry.shoeLengthBasis ? { shoe_length_basis: entry.shoeLengthBasis } : {}),
+        ...(entry.notes ? { notes: entry.notes } : {}),
+      });
+      const saved = normalizeSnakeToCamel<FitProfile>(raw);
+      if (!Array.isArray(saved?.fitFeedback) || !Number.isInteger(saved.revision)) {
+        throw new Error('暂时无法确认合身反馈已保存，请刷新档案后核对。');
+      }
+      return { data: saved, provenance: 'live' };
     },
 
     getSchedules() {

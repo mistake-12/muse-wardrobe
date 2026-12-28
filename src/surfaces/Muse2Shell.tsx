@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckCheck,
-  Ruler,
   Sparkles,
   Video,
 } from 'lucide-react';
@@ -26,10 +25,10 @@ import {
   switchScene,
   type SceneState,
 } from '../sceneOutfits.ts';
-import { createMuse2Client } from '../api/muse2Client.ts';
+import { adaptBackendProduct, createMuse2Client } from '../api/muse2Client.ts';
 import type {
   DiscoverFeedItem,
-  FitFeedbackTag,
+  FitFeedbackInput,
   FitProfile,
   FittingRoomMode,
   GarmentLifecycleState,
@@ -37,6 +36,7 @@ import type {
   MuseGarment,
   MuseOutfit,
   MuseProduct,
+  ProductSizeChart,
   ProactiveSchedule,
   StyleGrowthPlan,
   StyleProfile,
@@ -65,6 +65,7 @@ import { WardrobeHub } from './WardrobeHub.tsx';
 import { ProfileHub } from './ProfileHub.tsx';
 import { FittingRoomOverlay } from './FittingRoomOverlay.tsx';
 import { SizeConsultantModal } from './SizeConsultantModal.tsx';
+import { ownedFeedbackChart, openSizeConsultantState, type SizeConsultantOpenOptions, type SizeConsultantState } from './size-entry.ts';
 import { ProductAfterBuyingSheet } from './ProductAfterBuyingSheet.tsx';
 import './surfaces.css';
 
@@ -157,10 +158,7 @@ export function Muse2DemoShell({
     outfit?: MuseOutfit | null;
   }>({ open: false, mode: 'photo' });
 
-  const [sizeModal, setSizeModal] = useState<{
-    open: boolean;
-    product?: MuseProduct | null;
-  }>({ open: false });
+  const [sizeModal, setSizeModal] = useState<SizeConsultantState>({ open: false });
 
   const [afterBuyingSheet, setAfterBuyingSheet] = useState<{
     open: boolean;
@@ -213,8 +211,8 @@ export function Muse2DemoShell({
     });
   };
 
-  const openSizeConsultant = (product?: MuseProduct) => {
-    setSizeModal({ open: true, product: product || products[0] });
+  const openSizeConsultant = (product?: MuseProduct, options?: SizeConsultantOpenOptions) => {
+    setSizeModal(openSizeConsultantState(product, options));
   };
 
   const openProductGain = (product: MuseProduct) => {
@@ -400,6 +398,10 @@ export function Muse2DemoShell({
     notify(`已创建主动任务：${res.data.title}`);
   };
 
+  const handleRecommendSize = useCallback(async (
+    profile: FitProfile, product: MuseProduct, chart?: ProductSizeChart, refresh?: boolean,
+  ) => (await muse2Client.recommendSize(profile, product, chart, refresh)).data, [muse2Client]);
+
   const handleSaveBody = async (
     measurements: FitProfile['bodyMeasurements'],
     fitPreference: FitProfile['fitPreference'],
@@ -417,13 +419,7 @@ export function Muse2DemoShell({
     notify(`已添加最合身参考衣：${ref.name}`);
   };
 
-  const handleSubmitFitFeedback = async (entry: {
-    garmentOrProductId: string;
-    itemName: string;
-    sizeLabel: string | null;
-    tags: FitFeedbackTag[];
-    notes?: string;
-  }) => {
+  const handleSubmitFitFeedback = async (entry: FitFeedbackInput) => {
     const res = await muse2Client.submitFitFeedback(fitProfile, entry);
     setFitProfile(res.data);
     notify('合身反馈已回写 FitProfile，未来尺码推荐将自动校准');
@@ -514,15 +510,6 @@ export function Muse2DemoShell({
             <Video size={13} />
             试衣间
           </button>
-          <button
-            type="button"
-            className="m2-btn sm secondary"
-            style={{ flex: 1 }}
-            onClick={() => openSizeConsultant()}
-          >
-            <Ruler size={13} />
-            尺码顾问
-          </button>
         </div>
 
         <p className="desktop-footnote" style={{ marginTop: 14 }}>
@@ -587,7 +574,6 @@ export function Muse2DemoShell({
                 }}
                 onInspiration={() => navigateTab('discover')}
                 onAskLumi={askLumi}
-                onOpenSizeConsultant={() => openSizeConsultant()}
                 onAdoptBriefingOutfit={adoptMuseOutfit}
                 onSubmitWearFeedback={(id, label) => {
                   setRecordedWearFeedback((prev) => (prev.includes(id) ? prev : [...prev, id]));
@@ -666,7 +652,6 @@ export function Muse2DemoShell({
                 }}
                 onOpenProductGain={openProductGain}
                 onOpenFittingRoom={(product) => openFittingRoom({ mode: 'realtime', product })}
-                onOpenSizeConsultant={(product) => openSizeConsultant(product)}
                 onAskLumi={askLumi}
                 onReplicateWardrobe={(item) => {
                   askLumi(
@@ -696,7 +681,6 @@ export function Muse2DemoShell({
                 onTriggerDream={() => void handleTriggerDream()}
                 onToggleSchedule={(s) => void handleToggleSchedule(s)}
                 onRunScheduleNow={(s) => void handleRunScheduleNow(s)}
-                onSubmitFitFeedback={(e) => void handleSubmitFitFeedback(e)}
                 onNotify={notify}
               />
             )}
@@ -707,6 +691,7 @@ export function Muse2DemoShell({
                 products={products}
                 diagnosis={diagnosis}
                 referenceGarmentCount={fitProfile.referenceGarments.length}
+          onRecordFitFeedback={(garment) => openSizeConsultant(adaptBackendProduct({id:garment.id,externalId:garment.id,title:garment.name,category:garment.category}), {feedback:true,suggestedSize:garment.labelSize,ownedChart:ownedFeedbackChart(garment)})}
                 provenance="demo_sample"
                 onAddSingle={() => setAddSingleOpen(true)}
                 onBatchIntake={handleBatchIntake}
@@ -721,7 +706,7 @@ export function Muse2DemoShell({
                   setScreen('today');
                   notify(`已把「${g.name}」换入今日搭配`);
                 }}
-                onOpenSizeConsultant={() => openSizeConsultant()}
+                onOpenSizeArchive={() => setSizeModal({ open: true, archiveOnly: true })}
                 onOpenProductGain={openProductGain}
                 onAskLumi={askLumi}
               />
@@ -746,7 +731,7 @@ export function Muse2DemoShell({
                 onToggleSchedule={(s) => void handleToggleSchedule(s)}
                 onRunScheduleNow={(s) => void handleRunScheduleNow(s)}
                 onCreateSchedule={(input) => void handleCreateSchedule(input)}
-                onOpenSizeConsultant={() => openSizeConsultant()}
+                onOpenSizeArchive={() => setSizeModal({ open: true, archiveOnly: true })}
                 onOpenFittingRoom={(product) => openFittingRoom({ mode: 'photo', product })}
                 onOpenProductGain={openProductGain}
                 onAskLumi={askLumi}
@@ -872,13 +857,18 @@ export function Muse2DemoShell({
           {/* Global Shared Workspace 2: Personal Size Consultant */}
           <SizeConsultantModal
             open={sizeModal.open}
+            archiveOnly={sizeModal.archiveOnly}
             fitProfile={fitProfile}
             products={products}
             initialProduct={sizeModal.product}
+            initialFeedback={sizeModal.options?.feedback}
+            initialSuggestedSize={sizeModal.options?.suggestedSize}
+            ownedChart={sizeModal.options?.ownedChart}
             onClose={() => setSizeModal({ open: false })}
-            onSaveBody={(m, p) => void handleSaveBody(m, p)}
-            onAddReference={(ref) => void handleAddReference(ref)}
-            onSubmitFitFeedback={(entry) => void handleSubmitFitFeedback(entry)}
+            onSaveBody={handleSaveBody}
+            onAddReference={handleAddReference}
+            onRecommend={handleRecommendSize}
+            onSubmitFitFeedback={handleSubmitFitFeedback}
             onOpenFittingRoom={(product) => {
               setSizeModal({ open: false });
               openFittingRoom({ mode: 'realtime', product });

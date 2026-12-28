@@ -1,20 +1,14 @@
-import { useState } from 'react';
 import {
   AlertTriangle,
-  ArrowUpRight,
-  Check,
   Ruler,
-  ShoppingBag,
-  Upload,
 } from 'lucide-react';
 import {
-  FIT_FEEDBACK_LABELS,
-  type FitFeedbackTag,
   type GenerativeCardAction,
   type SizeCard as SizeCardType,
 } from '../../types/muse2';
 import { CardChrome } from '../CardChrome';
-import { formatMeasureCm, safeExternalUrl, sanitizePlainText } from '../utils';
+import { sizeColumns } from '../../size-measurements.ts';
+import { formatMeasureCm, sanitizePlainText } from '../utils';
 
 export type SizeCardProps = {
   card: SizeCardType;
@@ -23,14 +17,6 @@ export type SizeCardProps = {
   compact?: boolean;
 };
 
-const QUICK_FEEDBACK_TAGS: FitFeedbackTag[] = [
-  'just_right',
-  'too_tight',
-  'too_loose',
-  'sleeve_long',
-  'shoulder_tight',
-];
-
 export function SizeCard({
   card,
   onAction,
@@ -38,41 +24,15 @@ export function SizeCard({
   compact = false,
 }: SizeCardProps) {
   const rec = card.data?.recommendation;
-  const [selectedTags, setSelectedTags] = useState<FitFeedbackTag[]>(
-    card.data?.submittedFeedback || [],
-  );
-  const [feedbackSent, setFeedbackSent] = useState(
-    Boolean(card.data?.submittedFeedback?.length),
-  );
   const emit = (action: GenerativeCardAction) => onAction?.(action, card);
 
-  const safeChartUrl = safeExternalUrl(rec?.sourceChartUrl);
   const rows = Array.isArray(rec?.sizeMatrix) ? rec.sizeMatrix : [];
-  const deltas = Array.isArray(rec?.deltas) ? rec.deltas : [];
+  const deltas = Array.isArray(rec?.deltas) ? rec.deltas.filter((delta) => delta.key !== 'inseam') : [];
+  const columns = sizeColumns(undefined, rows);
+  const shoes = columns[0]?.key === 'footLengthCm';
   const missingFields = Array.isArray(rec?.missingFields)
     ? rec.missingFields
     : [];
-
-  const toggleFeedback = (tag: FitFeedbackTag) => {
-    const next = selectedTags.includes(tag)
-      ? selectedTags.filter((t) => t !== tag)
-      : [...selectedTags, tag];
-    setSelectedTags(next);
-    setFeedbackSent(true);
-    emit({
-      id: 'submit_fit_feedback',
-      label: FIT_FEEDBACK_LABELS[tag],
-      targetRef: rec?.productId || card.entityRef || card.id,
-      payload: {
-        productId: rec?.productId,
-        itemName: rec?.productTitle,
-        sizeLabel: rec?.recommendedSize,
-        tag,
-        tags: next,
-        labels: next.map((t) => FIT_FEEDBACK_LABELS[t]),
-      },
-    });
-  };
 
   return (
     <CardChrome
@@ -115,7 +75,7 @@ export function SizeCard({
             </span>
             {rec.expectedFitFeel && (
               <span className="gen-pill gen-pill--candidate">
-                预计上身：{sanitizePlainText(rec.expectedFitFeel, 24)}
+                {shoes ? '鞋内长评估' : '预计上身'}：{sanitizePlainText(rec.expectedFitFeel, 24)}
               </span>
             )}
           </>
@@ -124,68 +84,10 @@ export function SizeCard({
       footer={
         rec ? (
           <>
-            <button
-              type="button"
-              className="gen-btn gen-btn--primary"
-              onClick={() =>
-                emit({
-                  id: 'add_to_fitting_room',
-                  label: '加入试衣间',
-                  variant: 'primary',
-                  targetRef: rec.productId,
-                  payload: {
-                    productId: rec.productId,
-                    itemName: rec.productTitle,
-                    selectedSize: rec.recommendedSize,
-                  },
-                })
-              }
-            >
-              <ShoppingBag size={13} />
-              加入试衣间
-            </button>
-
-            {safeChartUrl ? (
-              <a
-                href={safeChartUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                referrerPolicy="no-referrer"
-                className="gen-btn"
-                onClick={() =>
-                  emit({
-                    id: 'open_source',
-                    label: '查看商家尺码表',
-                    variant: 'secondary',
-                    targetRef: rec.productId,
-                    payload: { url: safeChartUrl, productId: rec.productId },
-                  })
-                }
-              >
-                查看商家尺码表
-                <ArrowUpRight size={12} />
-              </a>
-            ) : (
-              <button
-                type="button"
-                className="gen-btn"
-                onClick={() =>
-                  emit({
-                    id: 'ask_lumi',
-                    label: '补传尺码表截图',
-                    variant: 'secondary',
-                    targetRef: rec.productId,
-                    payload: {
-                      productId: rec.productId,
-                      prompt: `我想补充上传「${rec.productTitle}」的商家尺码表截图来重新计算尺码。`,
-                    },
-                  })
-                }
-              >
-                <Upload size={13} />
-                补传尺码表
-              </button>
-            )}
+            <button type="button" className="gen-btn gen-btn--primary" onClick={() => emit({
+              id: 'check_size', label: '查看尺码', targetRef: rec.productId,
+              payload: { productId: rec.productId },
+            })}><Ruler size={13} /> 查看尺码</button>
           </>
         ) : undefined
       }
@@ -193,7 +95,7 @@ export function SizeCard({
         rec && (
           <>
             <span>{sanitizePlainText(rec.caveat, 120)}</span>
-            <span>单位：cm（成衣平铺/围度独立换算）</span>
+            <span>单位：cm</span>
           </>
         )
       }
@@ -216,7 +118,8 @@ export function SizeCard({
                     </strong>
                   </>
                 ) : (
-                  '暂未绑定参考衣，建议在个人尺码档案中添加 1 件最合身衣物。'
+                  shoes ? '鞋内长可与身体档案中的脚长比对。'
+                    : '可在个人尺码档案中添加最合身的参考衣。'
                 )}
               </div>
               {rec.adjacentSizes.length > 0 && (
@@ -265,10 +168,7 @@ export function SizeCard({
               <thead>
                 <tr>
                   <th>尺码</th>
-                  <th>胸围</th>
-                  <th>衣长</th>
-                  <th>肩宽</th>
-                  {rows.some((r) => r.sleeveCm != null) && <th>袖长</th>}
+                  {columns.map(({ key, label }) => <th key={key}>{label}</th>)}
                 </tr>
               </thead>
               <tbody>
@@ -297,12 +197,7 @@ export function SizeCard({
                           </span>
                         )}
                       </td>
-                      <td>{formatMeasureCm(row.chestCm)}</td>
-                      <td>{formatMeasureCm(row.lengthCm)}</td>
-                      <td>{formatMeasureCm(row.shoulderCm)}</td>
-                      {rows.some((r) => r.sleeveCm != null) && (
-                        <td>{formatMeasureCm(row.sleeveCm)}</td>
-                      )}
+                      {columns.map(({ key }) => <td key={key}>{formatMeasureCm(row[key])}</td>)}
                     </tr>
                   );
                 })}
@@ -320,35 +215,7 @@ export function SizeCard({
             </div>
           )}
 
-          {/* Post-Purchase Fit Feedback Chips */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span className="gen-card-kicker">
-              购后合身反馈（帮助校准下次推荐）
-              {feedbackSent && (
-                <span style={{ color: 'var(--gen-sage)', marginLeft: 4 }}>
-                  <Check size={11} style={{ verticalAlign: 'middle' }} /> 已记录
-                </span>
-              )}
-            </span>
-            <div className="gen-feedback-chips" role="group" aria-label="合身反馈标签">
-              {QUICK_FEEDBACK_TAGS.map((tag) => {
-                const active = selectedTags.includes(tag);
-                return (
-                  <button
-                    key={tag}
-                    type="button"
-                    aria-pressed={active}
-                    className={`gen-btn gen-btn--sm ${
-                      active ? 'gen-btn--active' : 'gen-btn--soft'
-                    }`}
-                    onClick={() => toggleFeedback(tag)}
-                  >
-                    {FIT_FEEDBACK_LABELS[tag]}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+
         </>
       )}
     </CardChrome>

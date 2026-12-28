@@ -31,6 +31,8 @@ import { PROMPT_VERSION } from '../../packages/seedream/index.mjs';
 import { publicAgentEvent } from '../../packages/qoder/public-events.mjs';
 import { registerInspirationRoutes } from '../../packages/inspiration/routes.mjs';
 import { registerMuse2Routes } from './muse2-routes.mjs';
+import { registerProductReference } from './product-reference.mjs';
+import { registerAutoSizeChart } from './auto-size-chart.mjs';
 
 function garmentDetails(b) {
   return [
@@ -1060,6 +1062,8 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
     ),
   );
   route('GET', '/products', async () => ({ data: [], next_cursor: null }));
+  registerProductReference({ route, pool });
+  registerAutoSizeChart({ route, pool, config });
   registerInspirationRoutes({ route, pool, config, idempotent, validate });
   registerMuse2Routes({
     route,

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { productDetailPath, productImagePath } from '../product-links';
 import { ImageOff, Sparkles, ArrowUpRight } from 'lucide-react';
 import {
   productPriceLabels,
@@ -9,13 +10,14 @@ import {
 import './agent-inspiration.css';
 function safeImage(value: unknown) {
   if (typeof value !== 'string') return '';
+  if (/^\/api\/v1\/product-reference\/\d{5,20}\/image\/[0-2]$/.test(value)) return value;
   try {
     const u = new URL(value);
     return u.protocol === 'https:' &&
       !u.username &&
       !u.password &&
       !u.port &&
-      ['alicdn.com', 'taobaocdn.com'].some(
+      ['alicdn.com', 'taobaocdn.com', 'tbcdn.cn'].some(
         (d) => u.hostname === d || u.hostname.endsWith('.' + d),
       )
       ? u.href
@@ -24,7 +26,7 @@ function safeImage(value: unknown) {
     return '';
   }
 }
-function read(output: unknown): ProductSearchResult | null {
+export function readProductSearch(output: unknown): ProductSearchResult | null {
   try {
     const text = Array.isArray(output)
       ? output
@@ -56,13 +58,13 @@ function read(output: unknown): ProductSearchResult | null {
     return null;
   }
 }
-function ProductCard({
+export function ProductCard({
   product,
-  onImage,
+  description,
   onUse,
 }: {
   product: ProductReference;
-  onImage: (url: string, alt: string) => void;
+  description?: ReactNode;
   onUse: (text: string) => void;
 }) {
   const [failed, setFailed] = useState(false),
@@ -73,15 +75,16 @@ function ProductCard({
     product.price >= 0 &&
     product.currency === 'CNY';
   return (
-    <article className="ai-inspiration-card ai-product-card">
+    <article className={description ? "ai-inspiration-card ai-product-card shopping-reply-item" : "ai-inspiration-card ai-product-card"}>
+      {description}
       {url && !failed ? (
         <button
           className="ai-inspiration-image"
           aria-label={`查看商品图片：${product.title}`}
-          onClick={() => onImage(url, product.title)}
+          onClick={() => window.open(productDetailPath(product.id), '_blank', 'noopener,noreferrer')}
         >
           <img
-            src={url}
+            src={productImagePath(product.id)}
             alt={product.title}
             loading="lazy"
             referrerPolicy="no-referrer"
@@ -94,8 +97,8 @@ function ProductCard({
           图片暂不可用
         </div>
       )}
-      <h4>{product.title || '淘宝商品'}</h4>
-      <div className="ai-product-price">
+      {!description && <h4>{product.title || '淘宝商品'}</h4>}
+      {!description && <div className="ai-product-price">
         <small>
           {priced
             ? productPriceLabels[
@@ -104,18 +107,18 @@ function ProductCard({
             : '价格未返回'}
         </small>
         {priced && <strong>¥{product.price!.toFixed(2)}</strong>}
-      </div>
+      </div>}
       {product.listed_price_in_range === false && (
         <p className="ai-product-budget">参考价超出预算范围</p>
       )}
-      <p className="ai-product-shop">{product.shop_name || '店铺信息未返回'}</p>
+      {!description && <p className="ai-product-shop">{product.shop_name || '店铺信息未返回'}</p>}
       <a
-        href={product.url}
+        href={productDetailPath(product.id)}
         target="_blank"
         rel="noopener noreferrer"
         referrerPolicy="no-referrer"
       >
-        查看{product.is_tmall ? '天猫' : '淘宝'}商品
+        去淘宝查看商品
         <ArrowUpRight size={12} />
       </a>
       <button
@@ -134,10 +137,10 @@ export default function AgentProductCards({
   onUse,
 }: {
   output: unknown;
-  onImage: (url: string, alt: string) => void;
+  onImage?: (url: string, alt: string) => void;
   onUse: (text: string) => void;
 }) {
-  const result = read(output);
+  const result = readProductSearch(output);
   if (!result) return null;
   return (
     <section className="ai-product-results" aria-label="Lumi 找到的淘宝商品">
@@ -147,7 +150,6 @@ export default function AgentProductCards({
             <ProductCard
               key={product.id}
               product={product}
-              onImage={onImage}
               onUse={onUse}
             />
           ))}

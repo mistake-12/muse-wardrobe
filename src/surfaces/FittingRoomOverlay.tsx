@@ -260,8 +260,7 @@ export function FittingRoomOverlay({
 
   const activeProductForSize =
     cleanProducts.find((p) => p.id === activeMirrorItem?.id) ||
-    targetProduct ||
-    cleanProducts[0];
+    (activeMirrorItem ? undefined : targetProduct ?? undefined);
 
   const handleSelectMirrorGarment = async (item: SwitchableGarment) => {
     setActiveMirrorItemId(item.id);

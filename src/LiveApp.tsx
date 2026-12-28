@@ -6,7 +6,6 @@ import {
   ImagePlus,
   LoaderCircle,
   Plus,
-  Ruler,
   Video,
 } from 'lucide-react';
 import WardrobePicker from './components/WardrobePicker';
@@ -35,7 +34,7 @@ import {
   type Scene,
   type Task,
 } from './api/client';
-import { createMuse2Client } from './api/muse2Client';
+import { adaptBackendProduct, createMuse2Client } from './api/muse2Client';
 import {
   draftBody,
   draftContent,
@@ -58,7 +57,6 @@ import {
 } from './data';
 import type {
   DiscoverFeedItem,
-  FitFeedbackTag,
   FitProfile,
   FittingRoomMode,
   GarmentLifecycleState,
@@ -93,6 +91,7 @@ import { WardrobeHub } from './surfaces/WardrobeHub';
 import { ProfileHub } from './surfaces/ProfileHub';
 import { FittingRoomOverlay } from './surfaces/FittingRoomOverlay';
 import { SizeConsultantModal } from './surfaces/SizeConsultantModal';
+import { ownedFeedbackChart, openSizeConsultantState, type SizeConsultantOpenOptions, type SizeConsultantState } from './surfaces/size-entry.ts';
 import { ProductAfterBuyingSheet } from './surfaces/ProductAfterBuyingSheet';
 import './live.css';
 import './surfaces/surfaces.css';
@@ -159,6 +158,12 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
     () => createMuse2Client({ api, capabilities }),
     [api, capabilities],
   );
+
+  const recommendSizeForModal = useCallback(async (
+    profile: Parameters<typeof muse2Client.recommendSize>[0],
+    product: Parameters<typeof muse2Client.recommendSize>[1],
+    chart?: Parameters<typeof muse2Client.recommendSize>[2], refresh?: boolean,
+  ) => (await muse2Client.recommendSize(profile, product, chart, refresh)).data, [muse2Client]);
 
   const [page, setPage] = useState<Page>(() =>
     normalizeScreen(
@@ -234,10 +239,9 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
     product?: MuseProduct | null;
     outfit?: MuseOutfit | null;
   }>({ open: false, mode: 'photo' });
-  const [sizeModal, setSizeModal] = useState<{
-    open: boolean;
-    product?: MuseProduct | null;
-  }>({ open: false });
+  const [sizeModal, setSizeModal] = useState<SizeConsultantState>({ open: false });
+  const openSizeConsultant = (product?: MuseProduct, options?: SizeConsultantOpenOptions) =>
+    setSizeModal(openSizeConsultantState(product, options));
   const [afterBuyingSheet, setAfterBuyingSheet] = useState<{
     open: boolean;
     product: MuseProduct | null;
@@ -347,7 +351,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           for (const item of disc.data.items) {
             if (item.product) liveProducts.set(item.product.id, item.product);
           }
-          if (liveProducts.size > 0) setProducts([...liveProducts.values()]);
+          if (liveProducts.size > 0) setProducts([...createInitialProducts().slice(0, 2), ...[...liveProducts.values()].filter((p) => !['830948926355', '1080652879579'].includes(p.externalId))]);
         }
       }
       setDiscoverProv(disc.provenance);
@@ -1317,7 +1321,6 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           }}
           onOpenProductGain={(product) => setAfterBuyingSheet({ open: true, product })}
           onOpenFittingRoom={(product) => openFittingRoom({ mode: 'realtime', product })}
-          onOpenSizeConsultant={(product) => setSizeModal({ open: true, product })}
           onAskLumi={askLumi}
           onReplicateWardrobe={(item) =>
             askLumi(`请用我云端衣橱里已有的单品复刻《${item.inspiration?.title || '穿搭参考'}》`)
@@ -1348,7 +1351,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           initialPrompt={initialPrompt}
           onPromptConsumed={() => setInitialPrompt('')}
           onOpenFittingRoom={openFittingRoom}
-          onOpenSizeConsultant={(product) => setSizeModal({ open: true, product: product || products[0] })}
+          onOpenSizeConsultant={openSizeConsultant}
           onOpenProductGain={(product) => setAfterBuyingSheet({ open: true, product })}
           onAdoptOutfit={() => void confirm()}
           onMemoryAction={(id, action, st) => void handleLiveMemoryAction(id, action, st)}
@@ -1363,11 +1366,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             setSchedules((prev) => prev.map((s) => (s.id === sched.id ? res.data.schedule : s)));
             notify(res.data.runSummary);
           }}
-          onSubmitFitFeedback={async (entry) => {
-            const res = await muse2Client.submitFitFeedback(fitProfile, entry);
-            setFitProfile(res.data);
-            notify('合身反馈已回写尺码档案');
-          }}
+
           onNotify={notify}
         />
       );
@@ -1379,6 +1378,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           products={products}
           diagnosis={diagnosis}
           referenceGarmentCount={fitProfile.referenceGarments.length}
+          onRecordFitFeedback={(garment) => openSizeConsultant(adaptBackendProduct({id:garment.id,externalId:garment.id,title:garment.name,category:garment.category}), {feedback:true,suggestedSize:garment.labelSize,ownedChart:ownedFeedbackChart(garment)})}
           provenance="live"
           onAddSingle={() => {
             setUploadError('');
@@ -1412,7 +1412,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             const target = rawItems.find((x) => x.id === g.id);
             if (target) pick(target.category);
           }}
-          onOpenSizeConsultant={() => setSizeModal({ open: true, product: products[0] })}
+          onOpenSizeArchive={() => setSizeModal({ open: true, archiveOnly: true })}
           onOpenProductGain={(product) => setAfterBuyingSheet({ open: true, product })}
           onAskLumi={askLumi}
         />
@@ -1517,7 +1517,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             setSchedules((prev) => [res.data, ...prev]);
             notify(`已创建主动任务：${res.data.title}`);
           }}
-          onOpenSizeConsultant={() => setSizeModal({ open: true, product: products[0] })}
+          onOpenSizeArchive={() => setSizeModal({ open: true, archiveOnly: true })}
           onOpenFittingRoom={(product) => openFittingRoom({ mode: 'photo', product })}
           onOpenProductGain={(product) => setAfterBuyingSheet({ open: true, product })}
           onAskLumi={askLumi}
@@ -1580,7 +1580,6 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
         onRestoreScene={restore}
         onInspiration={() => navigate('discover')}
         onAskLumi={askLumi}
-        onOpenSizeConsultant={() => setSizeModal({ open: true, product: products[0] })}
         onAdoptBriefingOutfit={() => void confirm()}
         onSubmitWearFeedback={(id, label) => {
           setRecordedWearFeedback((prev) => (prev.includes(id) ? prev : [...prev, id]));
@@ -1666,15 +1665,6 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           >
             <Video size={13} />
             试衣间
-          </button>
-          <button
-            type="button"
-            className="m2-btn sm secondary"
-            style={{ flex: 1 }}
-            onClick={() => setSizeModal({ open: true, product: products[0] })}
-          >
-            <Ruler size={13} />
-            尺码顾问
           </button>
         </div>
       </aside>
@@ -1935,7 +1925,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             }}
             onOpenSizeConsultant={(product) => {
               setFittingRoom((prev) => ({ ...prev, open: false }));
-              setSizeModal({ open: true, product: product || products[0] });
+              openSizeConsultant(product);
             }}
             onAskLumi={(prompt) => {
               setFittingRoom((prev) => ({ ...prev, open: false }));
@@ -1950,10 +1940,18 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
 
           {/* Global Shared Workspace 2: Personal Size Consultant */}
           <SizeConsultantModal
+            key={me.id}
+            reviewedChartStorageKey={prefix + ':reviewed-size-charts-v1'}
             open={sizeModal.open}
+            archiveOnly={sizeModal.archiveOnly}
             fitProfile={fitProfile}
             products={products}
             initialProduct={sizeModal.product}
+            initialFeedback={sizeModal.options?.feedback}
+            initialSuggestedSize={sizeModal.options?.suggestedSize}
+            ownedChart={sizeModal.options?.ownedChart}
+            onRecommend={recommendSizeForModal}
+            onImportReference={(url) => muse2Client.importReferenceSizeChart(url)}
             onClose={() => setSizeModal({ open: false })}
             onSaveBody={async (m, p) => {
               const res = await muse2Client.saveBodyMeasurements(fitProfile, m, p);
@@ -1963,7 +1961,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             onAddReference={async (ref) => {
               const res = await muse2Client.addReferenceGarment(fitProfile, ref);
               setFitProfile(res.data);
-              notify(`已新增最合身参考衣：${ref.name}`);
+              notify(`已保存参考衣：${ref.name}`);
             }}
             onSubmitFitFeedback={async (entry) => {
               const res = await muse2Client.submitFitFeedback(fitProfile, entry);
@@ -1987,7 +1985,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             }}
             onCheckSize={(product) => {
               setAfterBuyingSheet({ open: false, product: null });
-              setSizeModal({ open: true, product });
+              openSizeConsultant(product);
             }}
             onAddToVirtualCart={(product) => {
               setVirtualCart((prev) =>

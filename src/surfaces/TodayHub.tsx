@@ -78,7 +78,6 @@ export interface TodayHubProps {
   onRestoreScene: () => void;
   onInspiration: () => void;
   onAskLumi: (prompt?: string) => void;
-  onOpenSizeConsultant: () => void;
   onAdoptBriefingOutfit: (target: MuseOutfit) => void;
   onSubmitWearFeedback: (feedbackId: string, label: string) => void;
   recordedFeedbackIds: string[];

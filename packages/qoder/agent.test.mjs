@@ -7,7 +7,7 @@ const skillBinding = {
   skill_id: "skill_fixture",
   version: "1234567890",
 };
-test("Agent requires immutable Skill binding and keeps all six business tools", () => {
+test("Agent requires immutable Skill binding and keeps all seven business tools", () => {
   const a = agentDefinition("auto", { skillBinding });
   assert.deepEqual(a.tools[0].enabled_tools, basicTools);
   assert.ok(
@@ -24,6 +24,7 @@ test("Agent requires immutable Skill binding and keeps all six business tools", 
       "get_style_definition",
       "search_inspirations",
       "read_inspiration_note",
+      "get_product_detail",
     ],
   );
   assert.deepEqual(a.skills, [skillBinding]);
