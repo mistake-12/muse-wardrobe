@@ -1158,7 +1158,7 @@ function registerProfiles(register, config) {
     return m;
   });
   async function editMemory({ db, owner, id, b }) {
-    await profile(db, owner, 'style_profiles', true);
+    const current = await profile(db, owner, 'style_profiles', true);
     const row = await one(
       db,
       'SELECT * FROM memory_entries WHERE id=$1 AND owner_id=$2 FOR UPDATE',
@@ -1201,8 +1201,11 @@ function registerProfiles(register, config) {
         m.expires_at,
       ],
     );
+    // Pending suggestions never contributed to the confirmed portrait. Initial
+    // axes and quiz scores also exist independently of memory consolidation.
+    const invalidate = m.revoked_at && old.status === 'active' && current.last_dream_at;
     await db.query(
-      `UPDATE style_profiles SET revision=revision+1,updated_at=now()${m.revoked_at ? ",style_dna='[]',common_formulas='[]',signature_garments='[]',representative_palette='[]',last_dream_at=NULL" : ''} WHERE owner_id=$1`,
+      `UPDATE style_profiles SET revision=revision+1,updated_at=now()${invalidate ? ",style_dna='[]',common_formulas='[]',signature_garments='[]',representative_palette='[]',last_dream_at=NULL" : ''} WHERE owner_id=$1`,
       [owner],
     );
     return m;

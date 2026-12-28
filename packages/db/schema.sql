@@ -1,6 +1,7 @@
 CREATE TABLE IF NOT EXISTS users (
  id uuid PRIMARY KEY, identity_subject text NOT NULL UNIQUE, display_name text NOT NULL DEFAULT '开发用户', timezone text NOT NULL DEFAULT 'Asia/Shanghai', deleting boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_initialized_at timestamptz;
 CREATE TABLE IF NOT EXISTS auth_sessions (
  id text PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id), csrf_token text NOT NULL, expires_at timestamptz NOT NULL
 );
@@ -132,6 +133,7 @@ CREATE TABLE IF NOT EXISTS style_profiles (
  signature_garments jsonb NOT NULL DEFAULT '[]', common_formulas jsonb NOT NULL DEFAULT '[]',
  growth_plan jsonb, last_dream_at timestamptz, updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE style_profiles ADD COLUMN IF NOT EXISTS seasonal_report jsonb;
 CREATE TABLE IF NOT EXISTS memory_entries (
  id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  layer text NOT NULL, kind text NOT NULL, scope text NOT NULL, status text NOT NULL, statement text NOT NULL,

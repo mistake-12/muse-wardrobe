@@ -12681,6 +12681,10 @@
               "type": "string"
             }
           },
+          "seasonal_report": {
+            "type": ["object", "null"],
+            "description": "当前用户保存的季节穿搭报告"
+          },
           "growth_plan": {
             "anyOf": [
               {

@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import { initializeProfile } from '../../packages/db/profile-defaults.mjs';
 import { adjustDrafts, lockWardrobe } from './wardrobe-adjustments.mjs';
 import cookie from '@fastify/cookie';
 import Ajv2020 from 'ajv/dist/2020.js';
@@ -263,26 +264,29 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
     size_consultant: config.sizeConsultantEnabled !== false,
     scheduler: Boolean(config.schedulerEnabled),
   }));
-  route('GET', '/me', async (req) => ({
-    id: req.user.id,
-    display_name: req.user.display_name,
-    timezone: req.user.timezone,
-    csrf_token: req.session.csrf_token,
-    quota: {
-      styling_remaining: await remaining(
-        pool,
-        req.user.id,
-        'styling',
-        config.dailyTaskLimit ?? 50,
-      ),
-      tryon_remaining: await remaining(
-        pool,
-        req.user.id,
-        'tryon',
-        config.dailyTaskLimit ?? 50,
-      ),
-    },
-  }));
+  route('GET', '/me', async (req) => {
+    await transaction(pool, db => initializeProfile(db, req.user.id));
+    return {
+      id: req.user.id,
+      display_name: req.user.display_name,
+      timezone: req.user.timezone,
+      csrf_token: req.session.csrf_token,
+      quota: {
+        styling_remaining: await remaining(
+          pool,
+          req.user.id,
+          'styling',
+          config.dailyTaskLimit ?? 50,
+        ),
+        tryon_remaining: await remaining(
+          pool,
+          req.user.id,
+          'tryon',
+          config.dailyTaskLimit ?? 50,
+        ),
+      },
+    };
+  });
   route('GET', '/auth/login', async () =>
     fail(
       503,

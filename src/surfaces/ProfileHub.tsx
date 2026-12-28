@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
+import initialStyle from '../../packages/domain/initial-style.json' with { type: 'json' };
 import {
   ArrowRight,
   Bell,
@@ -49,6 +50,16 @@ import { MuseSheet } from './MuseSheet.tsx';
 
 type ProfileSection = 'dna' | 'memory' | 'reports' | 'schedules';
 
+const initialMemories = initialStyle.profile.memories.filter(m => m.status === 'active');
+
+function initialSection(): ProfileSection {
+  if (typeof window === 'undefined') return 'dna';
+  const query = new URLSearchParams(window.location.search);
+  if (query.get('tab') === 'body' || query.get('screen') === 'body') return 'dna';
+  const section = query.get('section');
+  return section === 'memory' || section === 'reports' || section === 'schedules' ? section : 'dna';
+}
+
 type MemoryClusterId = 'scene' | 'palette_material' | 'silhouette_style' | 'wear_fit';
 
 const CATEGORY_META: Array<{ key: GarmentCategory; label: string; idealMin: number }> = [
@@ -96,6 +107,7 @@ function classifyMemoryCluster(mem: MemoryEntry): MemoryClusterId {
 }
 
 function sourceTagLabel(mem: MemoryEntry): string {
+  if (mem.evidenceRefs?.some(ref => ref.startsWith('profile:initial:'))) return '初始穿搭偏好';
   const src = `${mem.id} ${mem.evidenceSummary || ''}`;
   if (/closet|garment|衣橱/.test(src)) return '来自衣橱结构';
   if (/quiz|测试/.test(src)) return '来自风格测试';
@@ -254,6 +266,7 @@ export interface ProfileHubProps {
   onAskLumi: (prompt: string) => void;
   accountSlot?: ReactNode;
   stylingSlot?: ReactNode;
+  editingBody?: boolean;
 }
 
 export function ProfileHub({
@@ -282,8 +295,9 @@ export function ProfileHub({
   onAskLumi,
   accountSlot,
   stylingSlot,
+  editingBody,
 }: ProfileHubProps) {
-  const [section, setSection] = useState<ProfileSection>('dna');
+  const [section, setSection] = useState<ProfileSection>(initialSection);
   const [quizOpen, setQuizOpen] = useState(false);
   const [quizCards] = useState(() => createStyleQuizCards());
   const [quizIndex, setQuizIndex] = useState(0);
@@ -302,13 +316,21 @@ export function ProfileHub({
   const [shareCopied, setShareCopied] = useState(false);
   const [friendVote, setFriendVote] = useState<'a' | 'b' | null>(null);
 
-  const activeMemories = styleProfile.memories.filter((m) => m.status !== 'revoked');
+  const activeMemories = styleProfile.memories.filter((m) =>
+    m.status !== 'revoked' && m.scope !== 'session_only' && (!m.expiresAt || Date.parse(m.expiresAt) > Date.now()),
+  );
   const pendingMemories = activeMemories.filter(
     (m) => m.status === 'pending_confirmation' || (m.kind === 'inferred' && m.status !== 'active'),
   );
   const confirmedMemories = activeMemories.filter(
     (m) => m.status !== 'pending_confirmation' && (m.kind === 'explicit' || m.status === 'active'),
   );
+
+  const initialPortrait = confirmedMemories.length === initialMemories.length &&
+    initialMemories.every(entry => confirmedMemories.some(m => m.statement === entry.statement));
+  const primaryStyle = [...styleProfile.styleDna].sort((a, b) => b.score - a.score)[0];
+  const styleTitle = styleProfile.baseProfile.commuteStyle ||
+    (primaryStyle?.id === 'minimal_commute' ? initialStyle.profile.baseProfile.commuteStyle : primaryStyle?.label);
 
   // Real wardrobe analytics derived from actual garments
   const wardrobeStats = useMemo(() => {
@@ -371,6 +393,10 @@ export function ProfileHub({
       topWorn,
     };
   }, [garments]);
+
+  const reportColors = wardrobeStats.palette.length
+    ? wardrobeStats.palette
+    : styleProfile.representativePalette.map(sw => ({ ...sw, count: 1 }));
 
   const memoryClusters = useMemo(() => {
     const defs: Array<{
@@ -538,6 +564,9 @@ export function ProfileHub({
             onClick={() => {
               if (id !== 'dna') onLeaveBody?.();
               setSection(id);
+              const url = new URL(window.location.href);
+              url.searchParams.set('section', id);
+              history.replaceState(history.state, '', url);
             }}
           >
             {label}
@@ -548,13 +577,13 @@ export function ProfileHub({
       {/* SECTION 1: Style DNA + Real Wardrobe Palette + Friend Share */}
       {section === 'dna' && (
         <>
-          {stylingSlot}
+          {editingBody && stylingSlot}
           <section className="m2-card featured" aria-label="个人风格画像">
             <div className="m2-card-head">
               <div>
                 <span className="m2-eyebrow">你的核心风格</span>
                 <h2 style={{ fontFamily: 'var(--m2-serif)', fontSize: 19, marginTop: 3 }}>
-                  {styleProfile.baseProfile.commuteStyle || [...styleProfile.styleDna].sort((a, b) => b.score - a.score)[0]?.label || '探索你的风格'}
+                  {styleTitle || '探索你的风格'}
                 </h2>
               </div>
               <button
@@ -621,6 +650,7 @@ export function ProfileHub({
             </div>}
           </section>
 
+          {!editingBody && stylingSlot}
           {shareCard && <section className="m2-card paper" aria-label="好友帮选穿搭分享卡">
             <div className="m2-card-head">
               <div>
@@ -705,15 +735,17 @@ export function ProfileHub({
             </div>
 
             <p className="m2-dossier-portrait">
-              常驻{styleProfile.baseProfile.city || '上海'}的<strong>极简松弛通勤派</strong>。日常偏爱燕麦米、暖灰褐与焦糖棕等低饱和中性色，看重羊毛、纯棉与植鞣牛皮的亲肤垂感；职场以微廓形西装配高腰长裤保持利落，周末偏爱柔和针织叠穿，避开紧绷包身与大面积荧光色。
+              {initialPortrait ? (
+                <>常驻{styleProfile.baseProfile.city || initialStyle.profile.baseProfile.city}的<strong>极简松弛通勤派</strong>。日常偏爱燕麦米、暖灰褐与焦糖棕等低饱和中性色，看重羊毛、纯棉与植鞣牛皮的亲肤垂感。职场以微廓形西装配高腰长裤保持利落，周末偏爱柔和针织叠穿，避开紧绷包身与大面积荧光色。</>
+              ) : confirmedMemories.slice(0, 2).map(memory => memory.statement).join(' ') ||
+                '还没有确认过的穿搭偏好。告诉 Lumi 你常穿的搭配，或在下方补充一条记忆。'}
             </p>
 
             <div className="m2-dossier-traits">
-              <span>极简松弛通勤</span>
-              <span>低饱和大地色</span>
-              <span>羊毛 · 纯棉 · 植鞣皮</span>
-              <span>微廓形垂感</span>
-              <span>雨天避麂皮</span>
+              {initialPortrait ? ['极简松弛通勤', '低饱和大地色', '羊毛 · 纯棉 · 植鞣皮', '微廓形垂感', '雨天避麂皮']
+                .map(tag => <span key={tag}>{tag}</span>) : memoryClusters.filter((cluster) => cluster.items.length > 0).map((cluster) => (
+                <span key={cluster.id}>{cluster.title} · {cluster.items.length}</span>
+              ))}
             </div>
 
             {dossierOpen && (
@@ -964,7 +996,7 @@ export function ProfileHub({
                   <h3>{styleProfile.seasonalReport.seasonLabel}</h3>
                 </div>
                 <span className="m2-badge sage">
-                  共 {wardrobeStats.total || garmentCount} 件在穿
+                  {wardrobeStats.total || garmentCount ? `共 ${wardrobeStats.total || garmentCount} 件在穿` : '季节档案'}
                 </span>
               </div>
 
@@ -994,17 +1026,17 @@ export function ProfileHub({
               </div>
 
               {/* Real Wardrobe Proportional Color DNA Strip */}
-              {wardrobeStats.palette.length > 0 && (
+              {reportColors.length > 0 && (
                 <div className="m2-viz-block">
                   <div className="m2-viz-block-head">
-                    <span>衣橱色彩比例</span>
-                    <small>中性色占比高 · 易叠穿</small>
+                    <span>{wardrobeStats.palette.length ? '衣橱色彩比例' : '风格代表色'}</span>
+                    <small>{wardrobeStats.palette.length ? '按单品颜色统计' : '来自风格档案'}</small>
                   </div>
-                  <div className="m2-color-stack-bar" aria-label="衣橱色彩占比分布">
-                    {wardrobeStats.palette.map((c) => (
+                  <div className="m2-color-stack-bar" aria-label={wardrobeStats.palette.length ? '衣橱色彩占比分布' : '风格色盘'}>
+                    {reportColors.map((c) => (
                       <div
                         key={c.name}
-                        title={`${c.name} (${c.count}件)`}
+                        title={wardrobeStats.palette.length ? `${c.name} (${c.count}件)` : c.name}
                         style={{
                           flex: c.count,
                           background: c.hex,
@@ -1013,7 +1045,7 @@ export function ProfileHub({
                     ))}
                   </div>
                   <div className="m2-color-legend">
-                    {wardrobeStats.palette.slice(0, 5).map((c) => (
+                    {reportColors.slice(0, 5).map((c) => (
                       <span key={c.name}>
                         <i style={{ background: c.hex }} />
                         {c.name}
@@ -1060,18 +1092,18 @@ export function ProfileHub({
                   <small>穿得最多的单品</small>
                 </div>
                 <div className="m2-top-worn-list">
-                  {(wardrobeStats.topWorn.length > 0
+                  {(!styleProfile.seasonalReport.topGarments.length
                     ? wardrobeStats.topWorn.map((g) => ({
                         id: g.id,
                         name: g.name,
-                        count: g.wearCount || 5,
+                        count: g.wearCount || 0,
                         imageUrl: g.imageUrl,
                       }))
                     : styleProfile.seasonalReport.topGarments.map((g) => ({
                         id: g.garmentId,
                         name: g.name,
                         count: g.wearCount,
-                        imageUrl: garments.find((x) => x.id === g.garmentId || x.name === g.name)?.imageUrl,
+                        imageUrl: g.imageUrl || garments.find((x) => x.id === g.garmentId || x.name === g.name)?.imageUrl,
                       }))
                   ).map((item, idx, arr) => {
                     const maxCount = Math.max(1, ...arr.map((x) => x.count));
@@ -1219,7 +1251,8 @@ export function ProfileHub({
                 <div>
                   <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 4 }}>
                     <span className={`m2-badge ${sched.paused ? '' : sched.kind === 'long_term_delegation' ? 'wine' : 'sage'}`}>
-                      {sched.paused ? '已暂停' : sched.cadenceLabel}
+                      {sched.cadenceLabel?.startsWith('daily')
+                        ? '每天 ' + sched.cronOrRule : sched.cadenceLabel || sched.cronOrRule}
                     </span>
                     {sched.budgetCapFen !== null && sched.budgetCapFen !== undefined && sched.budgetCapFen > 0 && (
                       <span className="m2-badge m2-tabular">
@@ -1282,6 +1315,7 @@ export function ProfileHub({
                 <button
                   type="button"
                   className="m2-btn sm secondary"
+                  disabled={sched.paused}
                   onClick={() => onRunScheduleNow(sched)}
                 >
                   <CalendarClock size={12} />

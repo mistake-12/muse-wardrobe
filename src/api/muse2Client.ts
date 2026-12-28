@@ -952,10 +952,10 @@ export function createMuse2Client(options: {
         async () => {
           const raw = await api!.get<unknown>('/schedules');
           const res = normalizeSnakeToCamel<{ data?: ProactiveSchedule[] }>(raw);
-          if (!Array.isArray(res?.data) || !res.data.length) throw new Error('schedules_fallback');
+          if (!Array.isArray(res?.data)) throw new Error('schedules_fallback');
           return res.data;
         },
-        () => createInitialSchedules(demoProducts),
+        () => isLive ? [] : createInitialSchedules(demoProducts),
         '主动服务与长期委托示例数据',
       );
     },

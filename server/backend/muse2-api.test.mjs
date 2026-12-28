@@ -625,7 +625,18 @@ test('MUSE 2.0 offline contract and persistence', async (t) => {
     'style DNA, evidence, explicit promotion, revocation, reports and Dream',
     async () => {
       const path = '/style-profile';
-      assert.deepEqual((await a('GET', path)).memories, []);
+      const initial = await a('GET', path);
+      assert.equal(initial.style_dna.length, 5);
+      assert.equal(initial.representative_palette.length, 5);
+      assert.equal(initial.common_formulas.length, 2);
+      assert.equal(initial.seasonal_report.outfits_worn_count, 34);
+      assert.equal(initial.seasonal_report.wardrobe_utilization_rate, 0.78);
+      assert.equal(initial.growth_plan.milestones.length, 4);
+      assert.equal(initial.memories.filter(m => m.status === 'active').length, 12);
+      assert.equal(initial.memories.filter(m => m.status === 'pending_confirmation').length, 2);
+      const otherInitial = await other('GET', path);
+      assert.deepEqual(otherInitial.memories.map(m => m.statement), initial.memories.map(m => m.statement));
+      assert.ok(otherInitial.memories.every(m => !initial.memories.some(x => x.id === m.id)));
       const input = {
         layer: 'inferred_cognition',
         kind: 'inferred',
@@ -643,7 +654,7 @@ test('MUSE 2.0 offline contract and persistence', async (t) => {
       assert.equal(promoted.confidence, 1);
       await a('PATCH', url, { kind: 'inferred' }, 400);
       await a('DELETE', url);
-      assert.equal((await a('GET', path)).memories.length, 0);
+      assert.deepEqual((await a('GET', path)).memories, initial.memories);
       const row = (
         await pool.query('SELECT * FROM memory_entries WHERE id=$1', [
           memory.id,
@@ -704,7 +715,9 @@ test('MUSE 2.0 offline contract and persistence', async (t) => {
       const s = await a('POST', '/schedules', body);
       assert.ok(s.next_run_at);
       const path = '/schedules/' + s.id;
-      assert.equal((await a('GET', '/schedules')).data.length, 1);
+      const presets = (await a('GET', '/schedules')).data.filter(row => row.id !== s.id);
+      assert.equal(presets.length, 6);
+      assert.ok(presets.every(row => row.paused && !row.next_run_at && !row.last_run_at));
       const patch = { expected_revision: 0, paused: true };
       await other('PATCH', path, patch, 404);
       await other('GET', path + '/runs', undefined, 404);
@@ -718,7 +731,7 @@ test('MUSE 2.0 offline contract and persistence', async (t) => {
       assert.equal(history.data[0].task_id, run.task_id);
       assert.equal(history.data[0].status, 'succeeded');
       await a('DELETE', path);
-      assert.equal((await a('GET', '/schedules')).data.length, 0);
+      assert.deepEqual((await a('GET', '/schedules')).data, presets);
     },
   );
   await t.test(
@@ -816,6 +829,37 @@ test('MUSE 2.0 offline contract and persistence', async (t) => {
       }
     },
   );
+  await t.test('first sign-in is durable, private and starts no jobs', async () => {
+    const user = await login(uid(13));
+    const profile = await user('GET', '/style-profile');
+    const reminders = (await user('GET', '/schedules')).data;
+    assert.equal(reminders.length, 6);
+    const remove = profile.memories[0];
+    const edit = profile.memories[1];
+    await user('DELETE', '/style-profile/memories/' + remove.id);
+    const pending = profile.memories.find(entry => entry.status === 'pending_confirmation');
+    await user('DELETE', '/style-profile/memories/' + pending.id);
+    await user('PATCH', '/style-profile/memories/' + edit.id, { statement: '喜欢深蓝色' });
+    for (const row of reminders) {
+      const path = '/schedules/' + row.id;
+      const enabled = await user('PATCH', path, { expected_revision: row.revision, paused: false });
+      assert.ok(enabled.next_run_at);
+      const paused = await user('PATCH', path, { expected_revision: enabled.revision, paused: true });
+      assert.equal(paused.next_run_at, null);
+    }
+    await user('DELETE', '/schedules/' + reminders[0].id);
+    const again = await login(uid(13));
+    const after = await again('GET', '/style-profile');
+    assert.equal(after.memories.length, 12);
+    assert.deepEqual(after.style_dna, profile.style_dna);
+    assert.deepEqual(after.representative_palette, profile.representative_palette);
+    assert.deepEqual(after.growth_plan, profile.growth_plan);
+    assert.ok(!after.memories.some(m => m.id === pending.id));
+    assert.ok(!after.memories.some(m => m.id === remove.id));
+    assert.equal(after.memories.find(m => m.id === edit.id).statement, '喜欢深蓝色');
+    assert.equal((await again('GET', '/schedules')).data.length, 5);
+    assert.equal((await other('GET', '/schedules')).data.length, 6);
+  });
   await t.test('personal styling is revisioned, owner-scoped and resettable without erasing memories', async () => {
     const path = '/style-profile/styling';
     const before = await a('GET', '/style-profile');

@@ -84,7 +84,6 @@ import {
   createInitialDiscoverFeed,
   createInitialFitProfile,
   createInitialProducts,
-  createInitialSchedules,
   createInitialStyleProfile,
   createInitialVirtualCart,
   createTodayBriefing,
@@ -235,9 +234,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
   });
   const [careId, setCareId] = useState(() => new URLSearchParams(location.search).get('item') ?? undefined);
   const savingWardrobe = useRef(false);
-  const [schedules, setSchedules] = useState<ProactiveSchedule[]>(() =>
-    createInitialSchedules(createInitialProducts()),
-  );
+  const [schedules, setSchedules] = useState<ProactiveSchedule[]>([]);
   const [virtualCart, setVirtualCart] = useState<VirtualCartItem[]>(() =>
     createInitialVirtualCart(undefined, createInitialProducts()),
   );
@@ -612,6 +609,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
     localWrite(`${prefix}:page`, page);
     const url = new URL(location.href);
     url.searchParams.set('screen', page);
+    if (page !== 'profile' || panel === 'body') url.searchParams.delete('section');
     if (url.searchParams.has('scene')) url.searchParams.set('scene', scene);
     if (panel) url.searchParams.set('tab', panel);
     else url.searchParams.delete('tab');
@@ -1317,7 +1315,8 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
     action: 'confirm' | 'dismiss' | 'correct',
     statement?: string,
   ) => {
-    await muse2Client.updateMemoryStatus(memoryId, action, statement);
+    const result = await muse2Client.updateMemoryStatus(memoryId, action, statement);
+    if (result.provenance !== 'live') return notify('记忆未更新，请稍后重试。');
     setStyleProfile((prev) => ({
       ...prev,
       revision: prev.revision + 1,
@@ -1624,6 +1623,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
       return (
         <ProfileHub
           displayName={me.display_name}
+          editingBody={panel === 'body'}
           onLeaveBody={() => setPanel(null)}
           stylingSlot={<PersonalStyling
             profile={styleProfile}

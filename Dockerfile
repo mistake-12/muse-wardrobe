@@ -5,6 +5,7 @@ RUN npm ci
 COPY index.html tsconfig*.json vite.config.ts ./
 COPY src ./src
 COPY packages/inspiration/styles.json ./packages/inspiration/styles.json
+COPY packages/domain/initial-style.json packages/domain/personal-style.* packages/domain/wardrobe-fit.* ./packages/domain/
 COPY public ./public
 RUN npm run build
 

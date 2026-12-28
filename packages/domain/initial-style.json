@@ -1,0 +1,495 @@
+{
+  "profile": {
+    "baseProfile": {
+      "city": "上海",
+      "primaryScenes": [
+        "轻松日常",
+        "客户汇报",
+        "周末漫步"
+      ],
+      "commuteStyle": "极简松弛通勤",
+      "budgetMinFen": 15000,
+      "budgetMaxFen": 50000
+    },
+    "memories": [
+      {
+        "id": "mem-exp-1",
+        "layer": "base_profile",
+        "kind": "explicit",
+        "scope": "persistent",
+        "status": "active",
+        "statement": "常驻上海，工作日以写字楼通勤与客户提案为主，周末偏爱逛展、咖啡馆与城市漫步。",
+        "evidenceRefs": [
+          "user_onboarding"
+        ],
+        "evidenceSummary": "日常场景",
+        "confidence": 1,
+        "observedAt": "2026-09-12T08:00:00Z"
+      },
+      {
+        "id": "mem-exp-2",
+        "layer": "base_profile",
+        "kind": "explicit",
+        "scope": "persistent",
+        "status": "active",
+        "statement": "客户汇报偏好「精纺西装 + 垂感长裤」保持利落专业，日常上班习惯用软糯针织柔化正式感。",
+        "evidenceRefs": [
+          "scene_commute"
+        ],
+        "evidenceSummary": "日常场景",
+        "confidence": 1,
+        "observedAt": "2026-09-18T09:20:00Z"
+      },
+      {
+        "id": "mem-exp-3",
+        "layer": "base_profile",
+        "kind": "explicit",
+        "scope": "persistent",
+        "status": "active",
+        "statement": "跨天出差与换季优先「一衣多穿」胶囊搭配，希望核心外套能无缝衔接 3 套以上场合造型。",
+        "evidenceRefs": [
+          "capsule_pref"
+        ],
+        "evidenceSummary": "日常场景",
+        "confidence": 1,
+        "observedAt": "2026-09-25T11:00:00Z"
+      },
+      {
+        "id": "mem-exp-4",
+        "layer": "explicit_preference",
+        "kind": "explicit",
+        "scope": "persistent",
+        "status": "active",
+        "statement": "偏爱燕麦米、暖灰褐、象牙白与焦糖棕等低饱和中性色，偶尔用小面积樱桃红或浅紫提气色。",
+        "evidenceRefs": [
+          "palette_pref"
+        ],
+        "evidenceSummary": "色彩材质",
+        "confidence": 1,
+        "observedAt": "2026-09-20T10:15:00Z"
+      },
+      {
+        "id": "mem-exp-5",
+        "layer": "explicit_preference",
+        "kind": "explicit",
+        "scope": "persistent",
+        "status": "active",
+        "statement": "排斥大面积荧光色与浮夸亮片，更偏爱耐看克制的同色系深浅叠穿。",
+        "evidenceRefs": [
+          "color_boundary"
+        ],
+        "evidenceSummary": "色彩材质",
+        "confidence": 1,
+        "observedAt": "2026-09-22T14:30:00Z"
+      },
+      {
+        "id": "mem-exp-6",
+        "layer": "explicit_preference",
+        "kind": "explicit",
+        "scope": "persistent",
+        "status": "active",
+        "statement": "注重亲肤与垂坠质感，优先精纺羊毛、美利奴羊绒、高支纯棉与植鞣牛皮，避开易起静电化纤。",
+        "evidenceRefs": [
+          "material_pref"
+        ],
+        "evidenceSummary": "色彩材质",
+        "confidence": 1,
+        "observedAt": "2026-09-28T16:10:00Z"
+      },
+      {
+        "id": "mem-exp-7",
+        "layer": "explicit_preference",
+        "kind": "explicit",
+        "scope": "persistent",
+        "status": "active",
+        "statement": "核心版型偏好「微廓形垫肩外套 + 高腰垂感长裤」，兼顾显高比例与松弛活动余量。",
+        "evidenceRefs": [
+          "silhouette_pref"
+        ],
+        "evidenceSummary": "版型风格",
+        "confidence": 1,
+        "observedAt": "2026-10-03T10:00:00Z"
+      },
+      {
+        "id": "mem-exp-8",
+        "layer": "explicit_preference",
+        "kind": "explicit",
+        "scope": "persistent",
+        "status": "active",
+        "statement": "不喜欢紧绷包身、超短露腰或过于拖沓的版型，领口偏好干净圆领与修饰颈线的 V 领。",
+        "evidenceRefs": [
+          "fit_boundary"
+        ],
+        "evidenceSummary": "版型风格",
+        "confidence": 1,
+        "observedAt": "2026-10-06T12:40:00Z"
+      },
+      {
+        "id": "mem-exp-9",
+        "layer": "behavioral_memory",
+        "kind": "explicit",
+        "scope": "persistent",
+        "status": "active",
+        "statement": "添置新单品时看重衣橱复用率，至少能与现有 3 件以上衣物自然组合才会考虑入手。",
+        "evidenceRefs": [
+          "wardrobe_gain_habit"
+        ],
+        "evidenceSummary": "选品习惯",
+        "confidence": 1,
+        "observedAt": "2026-10-10T18:00:00Z"
+      },
+      {
+        "id": "mem-exp-10",
+        "layer": "wear_feedback",
+        "kind": "explicit",
+        "scope": "persistent",
+        "status": "active",
+        "statement": "降雨概率 ≥50% 时自动避开麂皮鞋与浅色拖地裤，优先炭黑粗跟短靴与防泼水植鞣皮包。",
+        "evidenceRefs": [
+          "wear_fb_1015"
+        ],
+        "evidenceSummary": "实穿经验",
+        "confidence": 1,
+        "observedAt": "2026-10-15T19:30:00Z"
+      },
+      {
+        "id": "mem-exp-11",
+        "layer": "wear_feedback",
+        "kind": "explicit",
+        "scope": "persistent",
+        "status": "active",
+        "statement": "日常步行较多，鞋履优先鞋头秀气不挤脚、3–4cm 稳妥低跟，光面乐福鞋与方头短靴最常穿。",
+        "evidenceRefs": [
+          "shoe_comfort"
+        ],
+        "evidenceSummary": "实穿经验",
+        "confidence": 1,
+        "observedAt": "2026-10-16T20:15:00Z"
+      },
+      {
+        "id": "mem-exp-12",
+        "layer": "wear_feedback",
+        "kind": "explicit",
+        "scope": "persistent",
+        "status": "active",
+        "statement": "外套肩宽偏好微落肩 1–2cm 便于叠穿针织内搭，常规上装 M 码与高腰直筒裤版型最合身。",
+        "evidenceRefs": [
+          "fit_size_anchor"
+        ],
+        "evidenceSummary": "合身经验",
+        "confidence": 1,
+        "observedAt": "2026-10-17T09:45:00Z"
+      },
+      {
+        "id": "mem-inf-1",
+        "layer": "behavioral_memory",
+        "kind": "inferred",
+        "scope": "seasonal",
+        "status": "pending_confirmation",
+        "statement": "近期在社区连续收藏多套深棕/焦糖色短外套，似乎正想从浅米燕麦过渡到更有秋冬层次的深暖棕调。",
+        "evidenceRefs": [
+          "fav_note_01",
+          "click_prod_leather"
+        ],
+        "evidenceSummary": "来自近期收藏趋势",
+        "confidence": 0.84,
+        "observedAt": "2026-10-18T21:10:00Z"
+      },
+      {
+        "id": "mem-inf-2",
+        "layer": "inferred_cognition",
+        "kind": "inferred",
+        "scope": "seasonal",
+        "status": "pending_confirmation",
+        "statement": "虽然欣赏山系机能外套的视觉氛围，但实际穿着更偏向「垂感西裤 + 利落短外套」的城市克制混搭。",
+        "evidenceRefs": [
+          "adopt_trouser_mix"
+        ],
+        "evidenceSummary": "来自近期搭配偏好",
+        "confidence": 0.78,
+        "observedAt": "2026-10-19T14:20:00Z"
+      }
+    ],
+    "styleDna": [
+      {
+        "id": "minimal_commute",
+        "label": "极简通勤",
+        "score": 82
+      },
+      {
+        "id": "japanese_casual",
+        "label": "日系休闲",
+        "score": 71
+      },
+      {
+        "id": "urban_tech",
+        "label": "都市机能",
+        "score": 68
+      },
+      {
+        "id": "vintage",
+        "label": "美式复古",
+        "score": 45
+      },
+      {
+        "id": "mountain",
+        "label": "山系户外",
+        "score": 36
+      }
+    ],
+    "representativePalette": [
+      {
+        "name": "燕麦米",
+        "hex": "#dfd7c8"
+      },
+      {
+        "name": "深炭灰",
+        "hex": "#383a3f"
+      },
+      {
+        "name": "浓咖棕",
+        "hex": "#5c4134"
+      },
+      {
+        "name": "柔雾白",
+        "hex": "#f4f2ee"
+      },
+      {
+        "name": "酒红点缀",
+        "hex": "#7b283c"
+      }
+    ],
+    "signatureGarments": [
+      "燕麦色羊毛混纺西装",
+      "垂感高腰阔腿西裤",
+      "半月形浓咖肩背包"
+    ],
+    "commonFormulas": [
+      "短/中长挺括外套 + 宽松垂坠裤装",
+      "中性底色 + 1 处小面积樱桃红/条纹提亮"
+    ],
+    "seasonalReport": {
+      "id": "report-2026-autumn",
+      "seasonLabel": "2026 秋季穿搭报告",
+      "summary": "你在本季稳步收敛到「极简通勤 × 柔和松弛」路线，衣橱利用率达到 78%，高腰垂感裤装是全季最稳的风格支点。",
+      "outfitsWornCount": 34,
+      "wardrobeUtilizationRate": 0.78,
+      "topGarments": [
+        {
+          "garmentId": "bag",
+          "name": "半月形浓咖肩背包",
+          "wearCount": 27,
+          "imageUrl": "/assets/garments/bag.png"
+        },
+        {
+          "garmentId": "tee",
+          "name": "柔白圆领针织衫",
+          "wearCount": 24,
+          "imageUrl": "/assets/garments/tee.png"
+        },
+        {
+          "garmentId": "trouser",
+          "name": "垂感高腰阔腿西裤",
+          "wearCount": 21,
+          "imageUrl": "/assets/garments/trouser.png"
+        },
+        {
+          "garmentId": "shoe",
+          "name": "经典棕色光面乐福鞋",
+          "wearCount": 19,
+          "imageUrl": "/assets/garments/shoe.png"
+        },
+        {
+          "garmentId": "jeans",
+          "name": "复古直筒牛仔裤",
+          "wearCount": 18,
+          "imageUrl": "/assets/garments/jeans.png"
+        }
+      ],
+      "unwornPurchases": [
+        {
+          "garmentId": "mint-pants",
+          "name": "薄荷绿直筒长裤",
+          "daysSinceAdded": 51
+        },
+        {
+          "garmentId": "winter-scarf-owned",
+          "name": "浅灰羊绒混纺围巾（待入冬）",
+          "daysSinceAdded": 29
+        }
+      ],
+      "highestValueGarment": {
+        "garmentId": "trouser",
+        "name": "垂感高腰阔腿西裤",
+        "combinationsCount": 14,
+        "note": "单次穿着成本已降至 ¥25.2，横跨汇报、日常、周末 3 大场景。"
+      },
+      "bestExperiment": "用樱桃红圆领针织替代白内搭穿在燕麦西装里，收到了 2 次正向舒适度反馈。",
+      "nextSeasonKeepIds": [
+        "oat",
+        "trouser",
+        "tee",
+        "shoe",
+        "bag"
+      ],
+      "nextSeasonGaps": [
+        "防雨黑色切尔西短靴",
+        "深棕色短款植鞣感皮夹克（预算 ≤¥500）",
+        "细条纹叠穿衬衫"
+      ],
+      "coverageNote": "统计基于已记录的 34 次实穿与 12 件衣橱单品，未录入线下穿着不计入。",
+      "generatedAt": "2026-10-19T21:00:00+08:00"
+    },
+    "growthPlan": {
+      "id": "growth-plan-2026q4",
+      "title": "3 个月个人风格成长计划",
+      "fromStyle": "安全中性基础款",
+      "targetStyle": "有层次与松弛辨识度的都市极简",
+      "durationMonths": 3,
+      "currentPhaseIndex": 1,
+      "milestones": [
+        {
+          "id": "ms-1",
+          "phaseLabel": "第 1–2 周 · 廓形定调",
+          "goal": "固定「短/中长挺括外套 + 宽松垂坠裤装」的高复用比例公式",
+          "focusElement": "上下松紧比例",
+          "completed": true,
+          "evidenceNote": "已连续 4 次采纳燕麦西装 + 垂感阔腿西裤组合"
+        },
+        {
+          "id": "ms-2",
+          "phaseLabel": "第 3–4 周 · 材质与小面积亮色",
+          "goal": "每周尝试 1 次「中性基底 + 1 个暖调/樱桃红重点色」或条纹领口叠穿",
+          "focusElement": "焦点色与领口层次",
+          "completed": false,
+          "evidenceNote": "本周已完成樱桃红内搭 1/2 次"
+        },
+        {
+          "id": "ms-3",
+          "phaseLabel": "第 2 个月 · 补齐关键缺口",
+          "goal": "用 ≤¥500 预算引入深棕皮夹克或防雨短靴，将可穿组合提升至 24+ 套",
+          "focusElement": "高衣橱增益补缺",
+          "completed": false
+        },
+        {
+          "id": "ms-4",
+          "phaseLabel": "第 3 个月 · 跨风格微实验",
+          "goal": "用已有垂感西裤融合 1 次山系轻机能或克制新中式留白，沉淀专属 Style DNA",
+          "focusElement": "个人风格签名感",
+          "completed": false
+        }
+      ],
+      "createdAt": "2026-10-01T00:00:00Z",
+      "updatedAt": "2026-10-19T21:00:00Z"
+    }
+  },
+  "schedules": [
+    {
+      "id": "sched-daily-0700",
+      "kind": "daily_outfit",
+      "title": "每日 07:00 穿搭助理",
+      "goal": "结合当日气温降雨、日程与衣橱可穿状态，推送主推 + 备选纯衣橱方案",
+      "cadenceLabel": "每天 07:00",
+      "cronOrRule": "07:00",
+      "timezone": "Asia/Shanghai",
+      "budgetCapFen": 0,
+      "constraints": [
+        "仅使用可穿已有单品",
+        "降水概率≥50% 禁用麂皮材质",
+        "避开近 3 天完全重复组合"
+      ],
+      "channel": "in_app",
+      "paused": true,
+      "nextRunAt": null,
+      "revision": 0
+    },
+    {
+      "id": "sched-delegation-leather",
+      "kind": "long_term_delegation",
+      "title": "长期委托 · ≤¥500 深棕色皮衣",
+      "goal": "持续检索 ≤¥500 深棕色短款皮衣，确认可搭现有炭灰阔腿西裤且尺码匹配后再通知",
+      "cadenceLabel": "每 48 小时巡检",
+      "cronOrRule": "every_48h",
+      "timezone": "Asia/Shanghai",
+      "budgetCapFen": 50000,
+      "constraints": [
+        "预算上限 ≤ ¥500",
+        "必须与「垂感高腰阔腿西裤」兼容",
+        "非重复款且含成衣尺码表"
+      ],
+      "channel": "in_app",
+      "paused": true,
+      "nextRunAt": null,
+      "revision": 0
+    },
+    {
+      "id": "sched-friday-buyer",
+      "kind": "weekly_buyer",
+      "title": "每周五 18:00 私人买手",
+      "goal": "汇总本周社区趋势与衣橱缺口：1 个风格焦点 + 最多 3 件高增益新品 + 1 件防重复提醒",
+      "cadenceLabel": "每周五 18:00",
+      "cronOrRule": "FRI 18:00",
+      "timezone": "Asia/Shanghai",
+      "budgetCapFen": 50000,
+      "constraints": [
+        "无高匹配新品则跳过不打扰",
+        "明确标出与衣橱重复的单品"
+      ],
+      "channel": "in_app",
+      "paused": true,
+      "nextRunAt": null,
+      "revision": 0
+    },
+    {
+      "id": "sched-weather-drop",
+      "kind": "weather_alert",
+      "title": "降温与换季衣橱提醒",
+      "goal": "连续 3 天最低温低于 10°C 时提醒取出已收纳的羊绒围巾与厚外套",
+      "cadenceLabel": "降温触发",
+      "cronOrRule": "08:00",
+      "timezone": "Asia/Shanghai",
+      "budgetCapFen": 0,
+      "constraints": [
+        "关联已收纳衣物列表"
+      ],
+      "channel": "in_app",
+      "paused": true,
+      "nextRunAt": null,
+      "revision": 0
+    },
+    {
+      "id": "sched-price-drop",
+      "kind": "price_drop",
+      "title": "心愿商品降价与补货盯盘",
+      "goal": "追踪心愿清单商品价格变动，触及目标价或 L 码补货时通知",
+      "cadenceLabel": "每日 12:00 检查",
+      "cronOrRule": "12:00",
+      "timezone": "Asia/Shanghai",
+      "budgetCapFen": 40000,
+      "constraints": [
+        "仅盯盘用户主动收藏商品"
+      ],
+      "channel": "in_app",
+      "paused": true,
+      "nextRunAt": null,
+      "revision": 0
+    },
+    {
+      "id": "sched-idle-care",
+      "kind": "idle_activation",
+      "title": "闲置激活与衣物护理提醒",
+      "goal": "对超过 45 天未穿的单品给出 2 套即刻穿法；对羊绒/麂皮推送养护提醒",
+      "cadenceLabel": "每周日 20:00",
+      "cronOrRule": "SUN 20:00",
+      "timezone": "Asia/Shanghai",
+      "budgetCapFen": 0,
+      "constraints": [
+        "优先盘活现有衣橱"
+      ],
+      "channel": "in_app",
+      "paused": true,
+      "nextRunAt": null,
+      "revision": 0
+    }
+  ]
+}
