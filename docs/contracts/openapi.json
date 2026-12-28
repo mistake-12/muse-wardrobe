@@ -9769,6 +9769,7 @@
                   },
                   "ends_at": { "type": ["string", "null"], "format": "date-time" },
                   "ends_on": { "type": "string", "format": "date" },
+                  "run_limit": { "type": "integer", "minimum": 1, "maximum": 366 },
                   "confirmed_by_user": {
                     "type": "boolean",
                     "const": true
@@ -13566,6 +13567,7 @@
       "ProactiveSchedule": {
         "type": "object",
         "properties": {
+          "run_limit": { "type": ["integer", "null"], "minimum": 1, "maximum": 366 },
           "confirmed_at": { "type": ["string", "null"], "format": "date-time" },
           "ends_at": { "type": ["string", "null"], "format": "date-time" },
           "id": {
