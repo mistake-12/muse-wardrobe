@@ -194,6 +194,7 @@ async function task(
 }
 
 export function registerMuse2Routes({
+  queueMemory,
   route,
   pool,
   config,
@@ -502,7 +503,7 @@ export function registerMuse2Routes({
 
   registerLooks(register);
   registerMirror(register, config, media);
-  registerProfiles(register, config);
+  registerProfiles(register, config, queueMemory);
   registerWardrobe(register);
 }
 
@@ -990,7 +991,7 @@ async function addMemory(db, owner, input) {
   );
   return m;
 }
-function registerProfiles(register, config) {
+function registerProfiles(register, config, queueMemory) {
   register('GET', '/fit-profile', ({ db, owner }) =>
     profile(db, owner, 'fit_profiles'),
   );
@@ -1113,6 +1114,7 @@ function registerProfiles(register, config) {
       'UPDATE style_profiles SET revision=revision+1,updated_at=now() WHERE owner_id=$1',
       [owner],
     );
+    if(config.memoryEnabled && config.dreamHistoryIsolationVerified)await queueMemory(db,owner,'preferences');
     return m;
   });
   async function editMemory({ db, owner, id, b }) {
@@ -1163,6 +1165,7 @@ function registerProfiles(register, config) {
       `UPDATE style_profiles SET revision=revision+1,updated_at=now()${m.revoked_at ? ",style_dna='[]',common_formulas='[]',signature_garments='[]',representative_palette='[]',last_dream_at=NULL" : ''} WHERE owner_id=$1`,
       [owner],
     );
+    if(config.memoryEnabled && config.dreamHistoryIsolationVerified)await queueMemory(db,owner,'preferences');
     return m;
   }
   register('PATCH', '/style-profile/memories/{id}', editMemory);
@@ -1255,6 +1258,7 @@ function registerProfiles(register, config) {
       evidence_refs:[source,'report:' + report.version,...finding.evidence.slice(0,20).map((e)=>e.ref)],
     });
     await db.query('UPDATE style_profiles SET revision=revision+1,updated_at=now() WHERE owner_id=$1',[owner]);
+    if(config.memoryEnabled && config.dreamHistoryIsolationVerified)await queueMemory(db,owner,'preferences');
     return entry;
   });
   register(
@@ -1550,8 +1554,8 @@ function registerWardrobe(register) {
     return publicSchedule(
       await one(
         db,
-        `INSERT INTO schedules(id,owner_id,kind,title,goal,cadence_label,cron_or_rule,timezone,budget_cap_fen,constraints,channel,next_run_at,confirmed_at,ends_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now(),$13) RETURNING *`,
+        `INSERT INTO schedules(id,owner_id,kind,title,goal,cadence_label,cron_or_rule,timezone,budget_cap_fen,constraints,channel,next_run_at,confirmed_at,ends_at,run_limit)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now(),$13,$14) RETURNING *`,
         [
           randomUUID(),
           owner,
@@ -1566,6 +1570,7 @@ function registerWardrobe(register) {
           s.channel,
           next,
           s.ends_at ?? null,
+          s.run_limit ?? null,
         ],
       ),
     );

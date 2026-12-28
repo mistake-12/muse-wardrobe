@@ -1066,6 +1066,7 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
   route('GET', '/products', async () => ({ data: [], next_cursor: null }));
   registerInspirationRoutes({ route, pool, config, idempotent, validate });
   registerMuse2Routes({
+    queueMemory,
     route,
     pool,
     config,
