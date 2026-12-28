@@ -101,6 +101,7 @@ export function compareSizesAgainstReference({
   category,
   fitPreference = 'regular',
   calibration = {},
+  styleAdjustments = {},
 }) {
   const ref = normalizeReferenceGarment(referenceGarment);
   const chart = chartOf(sizeChart, category ?? ref.category);
@@ -113,18 +114,14 @@ export function compareSizesAgainstReference({
     calibration.ease_adjustments_cm ?? calibration,
     ref.shrinkage_cm,
   );
+  for (const key of dimensions) offsets[key] = round(offsets[key] + (styleAdjustments[key] ?? 0));
   return chart.rows.map((row) => {
     const candidate = comparable(row.measurements, dimensions);
     const comparison = compareGarmentToSizeRow(baseline, candidate, dimensions);
     const known = comparison.deltas.filter((d) => d.delta_cm != null);
-    let loss = 0,
-      totalWeight = 0;
-    for (const { key, delta_cm } of known) {
-      // Girth determines ease. Length, shoulder and sleeve track the reference unless calibrated.
-      const weight = girths.includes(key) ? 3 : key === 'shoulder' ? 2 : 1;
-      loss += weight * Math.abs(delta_cm - offsets[key]);
-      totalWeight += weight;
-    }
+    // Each observed dimension has equal weight in units of its fit tolerance.
+    const loss = known.reduce((sum, { key, delta_cm }) =>
+      sum + Math.abs(delta_cm - offsets[key]) / (girths.includes(key) ? 5 : key === 'foot_length' ? 0.5 : 4), 0);
     const main =
       known.find((d) => girths.includes(d.key)) ??
       known.find((d) => d.key === 'shoulder' || d.key === 'foot_length');
@@ -133,10 +130,25 @@ export function compareSizesAgainstReference({
       ...comparison,
       matched_dimensions: known.length,
       target_offsets_cm: offsets,
-      score: totalWeight ? Number((loss / totalWeight).toFixed(4)) : null,
-      expected_fit_feel: fitFeel(main?.delta_cm),
+      score: known.length ? Number(loss.toFixed(4)) : null,
+      expected_fit_feel: fitFeel(main ? main.delta_cm - (styleAdjustments[main.key] ?? 0) : null),
     };
   });
+}
+
+// Different garment styles commonly have different ease and length.
+function fitFamily(item = {}) {
+  const text = [item.garment_kind, item.title, item.name].filter(Boolean).join(' ');
+  if (/羽绒|棉服|puffer/i.test(text)) return 'puffer';
+  if (/卫衣|hoodie|sweatshirt/i.test(text)) return 'sweatshirt';
+  if (/衬衫|衬衣|\bshirt\b/i.test(text) && !/t-shirt/i.test(text)) return 'shirt';
+  if (/T恤|短袖|t-shirt|tee/i.test(text)) return 'tee';
+  if (/毛衣|针织衫|sweater|knitwear/i.test(text)) return 'knit';
+  if (/西装|西服|blazer/i.test(text)) return 'blazer';
+  if (/大衣|风衣|trench|overcoat/i.test(text)) return 'long-coat';
+  if (/短裤|shorts/i.test(text)) return 'shorts';
+  if (/长裤|牛仔裤|西裤|pants|trousers|jeans/i.test(text)) return 'trousers';
+  return null;
 }
 
 // Product heuristics in cm, independent of the wearer's additional fit preference.
@@ -167,6 +179,28 @@ function productFitRules(category, product = {}) {
     lengthRatio = /短裤|shorts/i.test(text) ? 0.27 : /七分|九分|cropped/i.test(text) ? 0.53 : 0.58;
   }
   return { allowances, lengthRatio };
+}
+
+// Typical full-girth allowances for comparing garments of different styles.
+const referenceEase = { shirt: 6, sweatshirt: 20, tee: 4, knit: 10, blazer: 10, puffer: 18, 'long-coat': 14, shorts: 4, trousers: 6 };
+function referenceStyleAdjustments(ref, product, category) {
+  const from = fitFamily(ref);
+  const to = fitFamily(product);
+  if (!from || !to || from === to) return {};
+  const source = productFitRules(category, ref);
+  const target = productFitRules(category, product);
+  const values = comparable(ref.measurements, coreDimensions(category, Object.keys(ref.measurements)));
+  const familyBonus = family => family === 'sweatshirt' && category === 'top' ? 3 : family === 'puffer' && category === 'coat' ? 4 : 0;
+  const adjustments = {};
+  for (const key of girths) {
+    if (values[key] == null || source.allowances[key] == null || target.allowances[key] == null) continue;
+    const change = referenceEase[to] - referenceEase[from] + target.allowances[key] - source.allowances[key] - familyBonus(to) + familyBonus(from);
+    adjustments[key] = Math.max(-16, Math.min(16, change));
+  }
+  if (values.length != null && source.lengthRatio && target.lengthRatio && source.lengthRatio !== target.lengthRatio) {
+    adjustments.length = round(numberOf(values.length) * (target.lengthRatio / source.lengthRatio - 1));
+  }
+  return adjustments;
 }
 
 function bodyTarget(body, category, shoeLengthBasis, product = {}) {
@@ -361,13 +395,13 @@ export function recommendSize({
     Object.entries(row.measurements).filter(([, value]) => value.measurement_type !== 'body_circumference').map(([key]) => key),
   ))];
   const primary = primaryDimensions(category, Object.keys(chart.measurement_type_by_key ?? {}));
-  let ref = selectBestReferenceGarment(profile, {
-    category,
-    referenceGarmentId,
-    preferredFit: preference,
-    comparableDimensions,
-    requiredAny: primary,
-  });
+  const referenceOptions = { category, referenceGarmentId, preferredFit: preference, comparableDimensions };
+  const productFamily = fitFamily(product);
+  const sameFamily = productFamily && profile.reference_garments.filter(garment => fitFamily(garment) === productFamily);
+  let ref = referenceGarmentId
+    ? selectBestReferenceGarment(profile, referenceOptions)
+    : (sameFamily?.length && selectBestReferenceGarment({ ...profile, reference_garments: sameFamily }, referenceOptions))
+      || selectBestReferenceGarment(profile, referenceOptions);
   const keys = Object.keys(chart.measurement_type_by_key ?? {});
   const inferred =
     coreDimensions(category, keys)[0] === 'waist'
@@ -379,7 +413,7 @@ export function recommendSize({
   const body = bodyTarget(archive, category ?? inferred, shoeLengthBasis, product);
   const auxiliaryRef = ref;
   if (ref && !referenceGarmentId &&
-    Object.keys(body.measurements).some(key => body.measurements[key] && comparableDimensions.includes(key) && girths.includes(key))) ref = null;
+    Object.keys(body.measurements).some(key => body.measurements[key] && comparableDimensions.includes(key) && (girths.includes(key) || key === 'foot_length'))) ref = null;
   const baseline = ref ?? body;
   if (ref) {
     const { id, garment_id, name, category, brand, label_size } = ref;
@@ -413,7 +447,12 @@ export function recommendSize({
   });
   if (bodyScores.length && Object.values(calibration).some(value => value !== 0)) bodyScores = bodyCandidateScores(...bodyScoreArgs, calibration);
   const dimensions = coreDimensions(category ?? baseline.category, Object.keys(baseline.measurements));
-  const baseOffsets = targetOffsets(dimensions, preference, {}, target.shrinkage_cm);
+  const referenceFamily = ref ? fitFamily(ref) : null;
+  const crossStyle = Boolean(ref && productFamily && referenceFamily && productFamily !== referenceFamily);
+  const styleAdjustments = ref && !bodyScores.length ? referenceStyleAdjustments(ref, product, category ?? inferred) : {};
+  const referencePreference = ref && !bodyScores.length && productFamily && referenceFamily && profile.fit_preference === 'unspecified' ? 'fitted' : preference;
+  const baseOffsets = targetOffsets(dimensions, referencePreference, {}, target.shrinkage_cm);
+  for (const key of dimensions) baseOffsets[key] = round(baseOffsets[key] + (styleAdjustments[key] ?? 0));
   const fieldName = (key) => key === 'foot_length' ? 'footLengthCm' : key + 'Cm';
   result.feedback_adjustments_cm = Object.fromEntries(Object.entries(calibration)
     .filter(([, value]) => value !== 0).map(([key, value]) => [fieldName(key), value]));
@@ -421,8 +460,9 @@ export function recommendSize({
     referenceGarment: target,
     sizeChart: chart,
     category,
-    fitPreference: preference,
+    fitPreference: referencePreference,
     calibration,
+    styleAdjustments,
   });
   result.base_target_cm = Object.fromEntries((result.comparisons[0]?.deltas ?? [])
     .filter((delta) => delta.reference_cm != null)
@@ -458,7 +498,7 @@ export function recommendSize({
     result.explanation = '根据人体测量值估算，所有可比尺码均低于该品类的最低放松量，建议确认更大尺码。';
     return result;
   }
-  const candidates = result.comparisons.filter(row => row.score != null && primaryCount(row) > 0);
+  const candidates = result.comparisons.filter(row => row.score != null && (ref || primaryCount(row) > 0));
   const primaryLabels = { chest: '胸围', waist: '腰围', hip: '臀围', foot_length: '脚长与商家鞋内长或建议脚长' };
   if (!candidates.length) {
     return { ...result, missing_primary_dimensions: primary, explanation: '关键尺寸不足，请补充' + primary.map(key => primaryLabels[key] ?? key).join('、') + '后再选码。' };
@@ -481,7 +521,7 @@ export function recommendSize({
   }
   // Prefer complete evidence. Within equal coverage lower mean error wins, then merchant order.
   const best = eligible.sort(
-    (a, b) => primaryCount(b) - primaryCount(a) || b.matched_dimensions - a.matched_dimensions || a.score - b.score,
+    (a, b) => (ref ? 0 : primaryCount(b) - primaryCount(a)) || b.matched_dimensions - a.matched_dimensions || a.score - b.score,
   )[0];
   if (!best) {
     return {
@@ -493,6 +533,16 @@ export function recommendSize({
   }
   result.missing_primary_dimensions = primary.filter(key => !best.deltas.some(delta => delta.key === key && delta.delta_cm != null));
   result.recommended_size = best.size;
+  if (ref) {
+    result.base_target_cm = Object.fromEntries(best.deltas.filter(delta => delta.delta_cm != null)
+      .map(({ key, reference_cm }) => [fieldName(key), round(reference_cm + baseOffsets[key])]));
+    if (crossStyle) {
+      const labels = { chest: '胸围', waist: '腰围', hip: '臀围', length: '长度' };
+      const adjustments = best.deltas.filter(({ key, delta_cm }) => delta_cm != null && styleAdjustments[key])
+        .map(({ key, reference_cm }) => labels[key] + ' ' + reference_cm + '→' + round(reference_cm + styleAdjustments[key]) + ' cm');
+      result.explanation = '参考衣与商品款式不同，已按版型经验调整目标尺寸' + (adjustments.length ? '（' + adjustments.join('、') + '）' : '') + '。结合其他可比尺寸估算，建议核对实际穿着效果。';
+    }
+  }
   result.expected_fit_feel = !ref && baseline.category === 'shoes'
     ? shoeLengthBasis === 'recommended_foot' ? '达到商家建议脚长' : '鞋内长达到估算留量'
     : best.expected_fit_feel;
@@ -503,7 +553,7 @@ export function recommendSize({
     : best.matched_dimensions >= 2
       ? 'medium'
       : 'low';
-  if (ref && !referenceGarmentId) result.confidence = 'low';
+  if (ref && (crossStyle || !referenceGarmentId)) result.confidence = 'low';
   return result;
 }
 

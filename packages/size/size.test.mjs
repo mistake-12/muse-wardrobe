@@ -333,6 +333,31 @@ test('merchant height and weight outweigh measured girths without making a physi
   assert.equal(tooSmall.recommended_size,'L');
 });
 
+test('missing body archive adjusts a sweatshirt reference for a shirt', () => {
+  const profile = {body_measurements:{},reference_garments:[
+    {id:'whim',name:'WHIM白色卫衣',category:'top',label_size:'XL',measurements:{chest:126,length:68,sleeve:63}},
+  ]};
+  const chart = {rows:[['M',104,71.5,61],['L',108,73,62],['XL',112,74.5,63],['2XL',116,76,64],['3XL',120,77.5,65]]
+    .map(([size,chest,length,sleeve])=>({size,measurements:{chest,length,sleeve}}))};
+  const product = {title:'350G重磅纯棉宽松衬衫',category:'top'};
+  const noBody = recommendSize({fitProfile:profile,product,sizeChart:chart});
+  assert.equal(noBody.recommended_size,'XL');
+  assert.equal(noBody.confidence,'low');
+  assert.deepEqual(noBody.base_target_cm,{chestCm:114,lengthCm:68,sleeveCm:63});
+  assert.equal(noBody.comparisons[2].deltas[0].reference_cm,126);
+  assert.match(noBody.explanation,/126→114/);
+  const sameStyle = recommendSize({fitProfile:{...profile,reference_garments:[...profile.reference_garments,
+    {name:'合身衬衫',category:'top',measurements:{chest:112,length:74.5,sleeve:63}}]},product,sizeChart:chart});
+  assert.equal(sameStyle.recommended_size,'XL');
+  assert.equal(sameStyle.reference_garment.name,'合身衬衫');
+  const onlyLength = recommendSize({fitProfile:{reference_garments:[{name:'合身衬衫',category:'top',measurements:{length:74.5}}]},product,sizeChart:chart});
+  assert.equal(onlyLength.recommended_size,'XL');
+  assert.deepEqual(onlyLength.base_target_cm,{lengthCm:74.5});
+  const withBody = recommendSize({fitProfile:{...profile,body_measurements:{height_cm:182,weight_kg:90}},product,sizeChart:chart});
+  assert.equal(withBody.recommended_size,'XL');
+  assert.equal(withBody.confidence,'low');
+});
+
 test('estimated body targets exclude oversized references and retain feedback calibration', () => {
   const rows = [['M',104,71.5,61],['L',108,73,62],['XL',112,74.5,63],['2XL',116,76,64],['3XL',120,77.5,65]]
     .map(([size,chest,length,sleeve])=>({size,chest,length,sleeve}));

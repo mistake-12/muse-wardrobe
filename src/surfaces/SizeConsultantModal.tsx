@@ -512,7 +512,7 @@ export function SizeConsultantModal({
                 <h3 style={{ fontSize: 20, fontFamily: 'var(--m2-serif)', marginTop: 3 }}>
                   {recommendation.recommendedSize
                     ? `建议选择 ${recommendation.recommendedSize} 码`
-                    : recommendation.sizeMatrix.length ? '可参考商家尺码，建议补充身体尺寸' : '待补充商家尺码表'}
+                    : recommendation.sizeMatrix.length ? (recommendation.expectedFitFeel === '待完善身体档案' ? '请先完善身体档案' : '可参考商家尺码，建议补充身体尺寸') : '待补充商家尺码表'}
                 </h3>
               </div>
               <span
