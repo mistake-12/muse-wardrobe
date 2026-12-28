@@ -25,9 +25,10 @@ export function recommendSize(options: {
     }>;
     fit_feedback?: Feedback[];
   };
+  product?: { title?: string; category?: string; id?: string };
   category?: string;
   shoeLengthBasis?: 'inner_length' | 'recommended_foot';
-  sizeChart: { rows: Array<{ size: string; measurements: Record<string, number> }> };
+  sizeChart: { rows: Array<{ size: string; measurements: Record<string, number>; suggestedBody?: { heightCm?: [number, number]; weightKg?: [number, number] } }> };
 }): {
   recommended_size: string | null;
   reference_garment: { id: string; name: string; label_size: string | null } | null;

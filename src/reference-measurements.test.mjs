@@ -7,5 +7,5 @@ assert.equal(reviewedReference(reviewed).measurementsCm.chest,124);assert.equal(
 const wire={id:'test',category:'top',measurements_cm:ref.measurementsCm,measurement_review:reviewed.measurementReview};const n=normalizeReferenceGarment(wire);assert.equal(n.measurements.chest.value_cm,124);assert.equal(n.measurements.shoulder,undefined);
 const profile={...createInitialFitProfile(),referenceGarments:[reviewed],fitPreference:'regular'};
 const chart={productId:'test',source:'ocr_image',rows:[{sizeLabel:'M',chestCm:110,shoulderCm:43,lengthCm:68,sleeveCm:59},{sizeLabel:'L',chestCm:114,shoulderCm:44,lengthCm:71,sleeveCm:60}]};
-const result=computeSizeRecommendation(profile,createInitialProducts()[0],chart);assert.equal(result.recommendedSize,null);assert.notEqual(result.confidence,'high');
-console.log('PASS raw values preserved, flat conversion, single shoulder excluded, legacy suspicious values, frontend/backend agreement, unsuitable candidates withheld');
+const result=computeSizeRecommendation(profile,createInitialProducts()[0],chart);assert.equal(result.recommendedSize,'M');assert.equal(result.confidence,'low');assert.equal(result.baseTargetCm.chestCm,undefined);assert.equal(result.baseTargetCm.shoulderCm,41);
+console.log('PASS raw values preserved, flat conversion, single shoulder excluded, legacy suspicious values, frontend/backend agreement, body-led fallback ignores unverified girths');

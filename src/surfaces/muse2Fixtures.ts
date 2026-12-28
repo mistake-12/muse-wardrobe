@@ -2022,24 +2022,6 @@ export function getDefaultSizeChartForProduct(product: MuseProduct): ProductSize
   };
 }
 
-// Compare merchant advice only when centimeter-based fitting has no usable baseline.
-function recommendByBodyGuidance(rows: ProductSizeRow[], body: FitProfile['bodyMeasurements']) {
-  const candidates = rows.flatMap((row) => {
-    const distances = (['heightCm', 'weightKg'] as const).flatMap(key => {
-      const range = row.suggestedBody?.[key];
-      const value = body[key];
-      if (!range || !value || range.length !== 2 || !range.every(Number.isFinite) || range[0] > range[1]) return [];
-      const [min, max] = range;
-      return [Math.max(min - value, value - max, 0) / Math.max(max - min, 1)];
-    });
-    if (!distances.length || distances.every(distance => distance > 0)) return [];
-    return [{ row, coverage: distances.length, distance: distances.reduce((sum, value) => sum + value, 0) }];
-  });
-  candidates.sort((a, b) => b.coverage - a.coverage || a.distance - b.distance);
-  if (candidates.length > 1 && candidates[0].coverage === candidates[1].coverage && candidates[0].distance === candidates[1].distance) return undefined;
-  return candidates[0]?.row;
-}
-
 function sizeDomainProfile(fitProfile: FitProfile, references = fitProfile.referenceGarments.map(reviewedReference)) {
   return {
     revision: fitProfile.revision,
@@ -2128,11 +2110,12 @@ export function computeSizeRecommendation(
     .map(reviewedReference).filter((ref) => ref.category === category)
     .sort((a,b) => (b.measuredAt ?? '').localeCompare(a.measuredAt ?? ''));
   const result = recommendSize({
-    category, shoeLengthBasis: normalized?.footGuidance ? 'recommended_foot' : 'inner_length',
+    product, category, shoeLengthBasis: normalized?.footGuidance ? 'recommended_foot' : 'inner_length',
     fitProfile: sizeDomainProfile(fitProfile, references),
     sizeChart: {
       rows: sizeMatrix.map((row) => ({
         size: row.sizeLabel,
+        suggestedBody: row.suggestedBody,
         measurements: Object.fromEntries(Object.entries(fields)
           .filter(([dimension, key]) => row[key] != null && ((category === 'shoes') === (dimension === 'foot_length')))
           .map(([dimension, key]) => [dimension, row[key] as number])),
@@ -2149,15 +2132,11 @@ export function computeSizeRecommendation(
     chest: 16, waist: 12, shoulder: 6, length: 12, sleeve: 10, hip: 16, inseam: 10, foot_length: 3,
   };
   const conflicts = reference ? deltas.filter((delta) => delta.deltaCm != null && Math.abs(delta.deltaCm) > reviewLimits[delta.key]) : [];
-  const guidanceMatch = category !== 'shoes' &&
-    (result.basis === 'reference_garment' || (!result.recommended_size &&
-      (result.missing_primary_dimensions?.length || !Object.keys(result.base_target_cm ?? {}).length)))
-    ? recommendByBodyGuidance(sizeMatrix, fitProfile.bodyMeasurements) : undefined;
-  const recommendedSize = guidanceMatch?.sizeLabel ?? result.recommended_size ?? null;
+  const recommendedSize = result.recommended_size;
   const idx = sizeMatrix.findIndex((row) => row.sizeLabel === recommendedSize);
   const known = deltas.filter((delta) => delta.deltaCm != null).length;
   const confidence = !recommendedSize ? 'insufficient_data'
-    : conflicts.length || guidanceMatch || result.confidence === 'low' ? 'low'
+    : conflicts.length || result.confidence === 'low' ? 'low'
     : reference && known >= 3 && reference.measurementReview?.sourceKind === 'measured' && merchantChart?.source !== 'ocr_image' ? 'high'
     : 'medium';
   const shoeMissing = [
@@ -2173,9 +2152,9 @@ export function computeSizeRecommendation(
     ...context, recommendedSize,
     adjacentSizes: idx < 0 ? [] : [sizeMatrix[idx - 1]?.sizeLabel, sizeMatrix[idx + 1]?.sizeLabel].filter((size): size is string => Boolean(size)),
     referenceGarmentName: reference?.name ?? null, referenceGarmentSize: reference?.labelSize ?? null,
-    deltas: guidanceMatch && guidanceMatch.sizeLabel !== result.recommended_size ? [] : deltas, expectedFitFeel: conflicts.length ? '尺寸差异较大，请先核对' : guidanceMatch ? '商家身高体重参考' : result.expected_fit_feel ?? '待核对尺寸',
+    deltas, expectedFitFeel: result.expected_fit_feel ?? '待核对尺寸',
     confidence, confidenceLabel: confidence === 'high' ? '较高' : confidence === 'medium' ? '中等' : confidence === 'low' ? '较低' : '数据不足',
-    missingFields, caveat: guidanceMatch ? '按商家建议身高体重区间初步匹配，优先选择区间至少有一项匹配且综合偏差最小的尺码；补充可比尺寸后可进一步核对。' : conflicts.length ? '款式与参考衣尺寸差异较大，当前为初步建议，请结合面料和版型判断。'
+    missingFields, caveat: conflicts.length ? result.explanation + ' 参考衣款式尺寸差异较大。'
       : category === 'shoes' && shoeMissing.length ? '请补充' + shoeMissing.join('、') + '。'
       : result.explanation,
     baseTargetCm: result.base_target_cm, feedbackAdjustmentsCm: result.feedback_adjustments_cm,

@@ -95,7 +95,7 @@ test('Size Consultant compares garment-to-garment cm deltas, handles missing cha
 
   const coatRec = computeSizeRecommendation({...fitProfile, bodyMeasurements:{}}, leather);
   assert.equal(coatRec.recommendedSize, 'L');
-  assert.equal(coatRec.confidence, 'medium');
+  assert.equal(coatRec.confidence, 'low');
   assert.equal(coatRec.deltas.find((d) => d.key === 'chest')?.deltaText, '+2cm');
   assert.equal(coatRec.deltas.find((d) => d.key === 'length')?.deltaText, '+1cm');
   assert.equal(coatRec.deltas.find((d) => d.key === 'shoulder')?.deltaText, '相同');
@@ -151,7 +151,9 @@ test('Merchant measurement review blocks ambiguous values and applies verified c
     fieldMethods: { chestCm: 'unknown', shoulderCm: 'total' },
   };
   const pending = computeSizeRecommendation(fit, product, chart);
-  assert.equal(pending.recommendedSize, null);
+  assert.equal(pending.recommendedSize, 'L');
+  assert.equal(pending.confidence, 'low');
+  assert.equal(pending.sizeMatrix[0].chestCm, undefined);
   assert.ok(pending.pendingReview.some(item => item.includes('胸围')));
   const verified = { ...chart, fieldMethods: {...chart.fieldMethods,chestCm:'flat'}, rows: chart.rows.map(row => ({...row,reviewFields:[]})) };
   const result = computeSizeRecommendation(fit, product, verified);
@@ -202,7 +204,9 @@ test('Merchant height and weight guidance, confirmed half-width and delayed feed
   assert.equal(completeFeedbackFromChart(filled.fitFeedback[0],verified),undefined);
   assert.deepEqual(computeSizeRecommendation(filled,product,standard).feedbackAdjustmentsCm,{});
   const ref = {id:'simulated-ref',name:'模拟参考衣',category:'top',labelSize:'L',measurementsCm:{chest:84,length:66}};
-  const completed = completeLocalFeedbackTargets({...filled,referenceGarments:[ref]});
+  const deferred = completeLocalFeedbackTargets({...filled,referenceGarments:[ref]});
+  assert.equal(deferred.fitFeedback[0].baseTargetCm?.chestCm,undefined);
+  const completed = completeLocalFeedbackTargets({...deferred,bodyMeasurements:{...fit.bodyMeasurements,chestCm:78}});
   assert.equal(completed.fitFeedback[0].baseTargetCm.chestCm,84);
   assert.equal(computeSizeRecommendation(completed,product,standard).feedbackAdjustmentsCm.chestCm,0.1);
   const revoked = applyFitFeedbackToProfile(completed,{...input,feedbackId:completed.fitFeedback[0].id,revoke:true,tags:[]});

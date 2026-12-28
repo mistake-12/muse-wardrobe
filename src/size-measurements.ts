@@ -43,7 +43,7 @@ export function sizeColumns(category?: string | null, rows: ProductSizeRow[] = [
   if (category === 'bottom' || (!category && rows.some((row) => row.waistCm != null || row.hipCm != null))) {
     return bottoms;
   }
-  return tops;
+  return [...tops.slice(0,1), ...bottoms.slice(0,2).filter(column => rows.some(row => row[column.key] != null)), ...tops.slice(1)];
 }
 
 export const GIRTH_KEYS: ChartMeasureKey[] = ['chestCm', 'waistCm', 'hipCm'];

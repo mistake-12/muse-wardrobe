@@ -29,7 +29,7 @@ export function coreDimensions(category, keys = []) {
   ) {
     return ['waist', 'hip', 'length'];
   }
-  return ['chest', 'length', 'shoulder', 'sleeve'];
+  return ['chest', ...['waist', 'hip'].filter(key => keys.includes(key)), 'length', 'shoulder', 'sleeve'];
 }
 
 export function primaryDimensions(category, keys = []) {
