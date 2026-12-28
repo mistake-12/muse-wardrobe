@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { createApp } from '../../apps/api/app.mjs';
+import { digest } from '../../packages/db/index.mjs';
 import {
   JustOneApiService,
   createOfflineJustOneApiClient,
@@ -76,6 +77,7 @@ function fakePool() {
       if (sql.startsWith('SELECT pg_advisory_xact_lock')) return { rows: [] };
       const stmt = sql
         .replaceAll(' FOR UPDATE', '')
+        .replace("result->'data' @> $2::jsonb", "EXISTS (SELECT 1 FROM json_each(result, '$.data') WHERE json_extract(value, '$.id') = json_extract($2, '$[0].id'))")
         .replace(/::(int|text|uuid)\b/g, '')
         .replace(/now\(\)\+interval '7 days'/g, "'2099-01-01'")
         .replace("date_trunc('day',now())", "'2026-01-05'");
@@ -227,7 +229,7 @@ test('MUSE 2.0 offline contract and persistence', async (t) => {
           ? contract.components.schemas.Error
           : headers.accept === cardType
             ? contract.components.schemas.GenerativeCard
-            : op.responses[expected].content['application/json'].schema;
+            : op.responses[expected].content?.['application/json']?.schema;
       check(schema, json, label);
       return json;
     };
@@ -606,6 +608,25 @@ test('MUSE 2.0 offline contract and persistence', async (t) => {
       assert.equal((await other('GET', '/fit-profile')).revision, 0);
     },
   );
+  await t.test('reference size chart import validates links and reuses the owner cache', async () => {
+    const id = '834599731618';
+    const chart = { productId: id, chartRev: 1, unit: 'cm', source: 'ocr_image',
+      measurementMethod: 'garment_circumference', rows: [{ sizeLabel: 'XL', chestCm: 86, lengthCm: 66 }] };
+    await pool.query(
+      'INSERT INTO inspiration_cache(cache_key,data,expires_at) VALUES($1,$2,$3)',
+      [digest(['auto-size-ocr-v4', uid(1), id]), { chart, note: '已获取商家尺码表' }, '2099-01-01'],
+    );
+    const before = await a('GET', '/fit-profile');
+    const result = await a('POST', '/fit-profile/import-reference-chart', {
+      url: 'https://item.taobao.com/item.htm?id=' + id + '&spm=tracking',
+    });
+    assert.equal(result.productId, id);
+    assert.equal(result.sourceUrl, 'https://item.taobao.com/item.htm?id=' + id);
+    assert.equal(result.cached, true);
+    assert.deepEqual(result.chart, chart);
+    assert.deepEqual(await a('GET', '/fit-profile'), before);
+    await a('POST', '/fit-profile/import-reference-chart', { url: 'https://example.com/?id=' + id }, 400);
+  });
   await t.test(
     'style DNA, evidence, explicit promotion, revocation, reports and Dream',
     async () => {
@@ -809,7 +830,7 @@ test('MUSE 2.0 offline contract and persistence', async (t) => {
           .slice(Object.keys(contract.paths).indexOf('/today/briefing'))
           .includes(o.path),
       );
-      assert.equal(required.length, 42);
+      assert.equal(required.length, 43);
       assert.deepEqual(
         required
           .map((o) => o.method.toUpperCase() + ' ' + o.path)
