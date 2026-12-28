@@ -1,0 +1,177 @@
+/* Shared by the existing Today, wardrobe and profile surfaces. */
+.mw-care, .mw-body, .mw-closet-stats, .mw-summary, .mw-changes {
+  --mw-blue: var(--m2-wine);
+  --mw-line: #d9e6ff;
+  --mw-soft: #f3f7ff;
+  font-size: 13px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.mw-body button, .mw-care button, button.mw-summary, .mw-changes button { font-family: inherit; cursor: pointer; }
+.mw-care button:disabled, .mw-body button:disabled { opacity: .52; cursor: default; }
+.mw-body p, .mw-care p, .mw-body h2 { margin: 0; }
+.mw-care .mw-link, .mw-body .mw-link, .mw-swap-line button {
+  background: none; border: 0; display: inline-flex; align-items: center; gap: 2px;
+  color: var(--mw-blue); padding: 0; font-size: 12px; font-weight: 600;
+}
+.mw-hint, .mw-note, .mw-error, .mw-help {
+  display: flex; align-items: flex-start; gap: 5px; color: var(--m2-muted); font-size: 11.5px; line-height: 1.6;
+}
+.mw-hint svg, .mw-note svg, .mw-advice svg { flex: none; margin-top: 2px; color: var(--mw-blue); }
+.mw-note, .mw-note svg { color: var(--m2-sage); }
+.mw-error { color: #b52930; }
+.mw-main-action.m2-btn, .mw-fit-actions .m2-btn { min-height: 42px; font-size: 13px; }
+.m2-fit-seg.mw-closet-tabs button, .m2-fit-seg.mw-size-tabs button { padding-inline: 5px; min-height: 34px; }
+.m2-fit-seg.mw-closet-tabs button:nth-child(2) { flex-basis: 28px; }
+.mw-closet-stats {
+  display: grid; gap: 14px; margin-bottom: 16px; padding: 15px 12px 12px;
+  border: 1px solid var(--mw-line); border-radius: 20px; background: linear-gradient(135deg, var(--mw-soft), white);
+}
+.mw-closet-stats > div:first-child { display: flex; align-items: center; }
+.mw-closet-stats span {
+  flex: 1; display: flex; flex-direction: column-reverse; text-align: center;
+  color: var(--m2-muted); font-size: 11px;
+}
+.mw-closet-stats span + span { border-left: 1px solid var(--mw-line); }
+.mw-closet-stats strong { font-weight: 600; font-size: 19px; color: var(--m2-ink); }
+.mw-closet-stats span:nth-child(3) strong { color: var(--mw-blue); }
+.mw-closet-stats .m2-btn { padding-inline: 6px; }
+
+/* Keep both entry points inside the original outfit card. */
+.daily-look .daily-look-top > button.mw-today-care {
+  margin-left: auto; width: auto; height: 30px; min-height: 30px; border-radius: 99px;
+  color: var(--m2-wine); background: white; padding: 0 10px; font-size: 11px; gap: 4px;
+}
+.mw-changes { margin: 0 18px; padding-block: 8px; border-top: 1px solid #e6e6eb; }
+.mw-changes button {
+  display: flex; width: 100%; align-items: center; text-align: left; padding: 6px 0;
+  border: 0; background: transparent; color: var(--mw-blue); gap: 11px; line-height: 1.5;
+}
+.mw-changes button + button { border-top: 1px solid #e6e6eb; }
+.mw-changes span { flex: 1; }
+.mw-changes small, .mw-changes strong { display: block; overflow-wrap: anywhere; }
+.mw-changes small { font-size: 11px; color: var(--m2-muted); margin-top: 2px; }
+.mw-changes strong { font-size: 13px; color: var(--m2-ink); }
+.mw-swap {
+  border-radius: 16px; padding: 11px 12px; border: 1px solid var(--mw-line);
+  background: var(--mw-soft); display: grid; gap: 9px;
+}
+.mw-swap-line { display: flex; align-items: center; justify-content: space-between; gap: 4px; color: #455573; font-size: 11px; }
+.mw-swap-line button { flex: none; font-size: 11px; }
+.mw-swap-pieces {
+  display: grid; grid-template-columns: minmax(0,1fr) 16px minmax(0,1fr);
+  align-items: center; gap: 6px;
+}
+.mw-swap-pieces > svg { grid-area: 1 / 2; color: var(--mw-blue); }
+.mw-swap-pieces > div { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 500; overflow-wrap: anywhere; }
+.mw-swap-pieces .m2-thumb { flex: 0 0 38px; height: 42px; padding: 2px; border-radius: 9px; background: white; }
+
+/* Garment selection, washing notes and simulated store quotes. */
+.mw-care { display: grid; grid-template-columns: minmax(0, 1fr); gap: 13px; }
+.mw-garment-rail { position: relative; display: flex; gap: 7px; overflow-x: auto; scrollbar-width: none; }
+.mw-garment-rail::-webkit-scrollbar { display: none; }
+.mw-garment-rail button {
+  position: relative; width: 48px; height: 52px; flex: none; padding: 3px;
+  border: 1.5px solid transparent; border-radius: 13px; background: #f6f6f8;
+}
+.mw-garment-rail .m2-thumb { border-radius: 8px; background: transparent; }
+.mw-garment-rail button[aria-pressed=true] { background: var(--mw-soft); border-color: var(--mw-blue); }
+.mw-garment-rail button span {
+  position: absolute; bottom: 3px; right: 3px; width: 9px; height: 9px;
+  border-radius: 50%; background: #e89232; border: 1px solid white;
+}
+.mw-care-hero {
+  display: flex; align-items: center; gap: 15px; background: #f6f6f8; border-radius: 20px; padding: 12px 14px;
+}
+.mw-care-hero > .m2-thumb { flex: 0 0 37%; height: 110px; background: transparent; border-radius: 0; }
+.mw-care[data-store=true] { gap: 10px; }
+.mw-care[data-store=true] .mw-care-hero { padding: 9px 14px; }
+.mw-care[data-store=true] .mw-care-hero > .m2-thumb { height: 82px; }
+.mw-care-hero small, .mw-quote small { display: block; color: var(--m2-muted); font-size: 11.5px; font-weight: 400; }
+.mw-garment-name {
+  position: relative; display: flex; align-items: center; gap: 4px; font-size: 16px;
+  font-weight: 600; margin: 6px 0 4px; overflow-wrap: anywhere;
+}
+.mw-garment-name select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.mw-garment-name:focus-within { outline: 2px solid var(--mw-blue); }
+.mw-garment-name svg { flex: none; }
+.m2-fit-seg.mw-method { margin: 0; }
+.m2-fit-seg.mw-method button { min-height: 35px; }
+.mw-advice { display: grid; gap: 6px; padding: 0 3px; }
+.mw-advice > div { display: flex; gap: 8px; }
+.mw-advice p { font-size: 12px; line-height: 1.65; color: var(--m2-muted); margin-top: 3px; }
+.mw-quote, .mw-quote > div { display: grid; gap: 8px; }
+.mw-quote button {
+  display: flex; align-items: center; gap: 10px; background: white; color: var(--m2-ink);
+  border-radius: 15px; border: 1px solid var(--m2-line); padding: 10px 12px;
+  text-align: left; font-weight: 600; font-size: 13px;
+}
+.mw-quote button[aria-pressed=true] { border-color: #9cc1ff; background: var(--mw-soft); opacity: 1; }
+.mw-quote b { font-size: 16px; margin-left: auto; }
+.mw-quote small { display: flex; align-items: center; gap: 4px; margin-top: 3px; }
+.mw-radio { display: grid; place-items: center; width: 17px; height: 17px; border: 1px solid #cacbd0; border-radius: 50%; }
+.mw-quote [aria-pressed=true] .mw-radio { background: var(--mw-blue); color: white; border-color: var(--mw-blue); }
+
+/* The same measurement editor also fits the size consultant sheet. */
+.mw-mannequin { display: block; width: 100%; height: auto; }
+button.mw-summary, .mw-body {
+  padding: 14px; border-radius: 20px; border: 1px solid var(--mw-line);
+  color: var(--m2-ink); background: linear-gradient(140deg, #f5f9ff, white 82%);
+  text-align: left; width: 100%; margin-bottom: 14px;
+}
+button.mw-summary { display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 8px; }
+.mw-summary-art { flex: 0 0 25%; }
+.mw-summary-art svg { height: 96px; }
+.mw-summary-copy { flex: 1; min-width: 0; }
+.mw-summary-title { display: flex; justify-content: space-between; font-size: 16px; font-weight: 600; }
+.mw-summary-title > span { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--mw-blue); }
+.mw-summary-desc { display: block; margin-top: 6px; line-height: 1.65; font-size: 12px; color: var(--m2-muted); }
+.mw-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; font-size: 11px; color: var(--m2-muted); margin-top: 9px; }
+.mw-metrics b { color: var(--m2-ink); font-size: 12px; font-weight: 550; }
+.mw-body { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; }
+.mw-body-title, .mw-body h2, .mw-fit-actions { display: flex; align-items: center; gap: 8px; }
+.mw-body-title { justify-content: space-between; }
+.mw-body h2 { font-size: 16px; font-weight: 600; }
+.mw-body h2 svg { color: var(--mw-blue); }
+.mw-body-title button { padding: 4px; }
+.mw-body-grid { display: grid; grid-template-columns: 40% minmax(0,1fr); gap: 14px; }
+.mw-form {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding-block: 8px; background: linear-gradient(165deg, #edf4ff, #f1f5fb); border-radius: 15px;
+}
+.mw-form svg { height: 164px; }
+.mw-form small { color: #4b6488; font-size: 10px; line-height: 1.5; }
+.mw-body fieldset { min-width: 0; border: none; padding: 0; margin: 0; display: grid; gap: 5px; }
+.mw-body-grid fieldset > div { display: grid; gap: 2px; font-size: 12px; font-weight: 500; }
+.mw-body-grid fieldset > div > span { display: flex; align-items: center; justify-content: space-between; }
+.mw-body-grid fieldset > div > span > span { font-size: 11px; color: var(--m2-muted); font-weight: 400; }
+.mw-body-grid .is-active > span, .mw-body-grid .is-active input[type=number] { color: var(--mw-blue); }
+.mw-body-grid input[type=number] {
+  appearance: textfield; width: 46px; height: 25px; text-align: center; padding: 0;
+  font-size: 14px; font-weight: 600; border-radius: 8px; background: white;
+  border: 1px solid #d7e0ef; color: var(--m2-ink);
+}
+.mw-body input[type=number]::-webkit-inner-spin-button { appearance: none; }
+.mw-body input[type=number]:focus-visible { outline: 2px solid var(--mw-blue); }
+.mw-body input[type=range] { accent-color: var(--mw-blue); width: 100%; height: 19px; margin: 0; padding: 0; cursor: pointer; }
+.mw-extra { border-top: 1px solid #e9eef7; }
+.mw-extra summary { display: flex; align-items: center; justify-content: space-between; padding-top: 10px; font-size: 12px; cursor: pointer; }
+.mw-extra summary::-webkit-details-marker { display: none; }
+.mw-extra[open] summary svg { transform: rotate(180deg); }
+.mw-extra fieldset { padding-block: 8px; }
+.mw-extra label { display: flex; align-items: center; justify-content: space-between; font-size: 12px; }
+.mw-extra input, .mw-extra select { border-radius: 10px; background: white; border: 1px solid var(--m2-line); width: 53%; padding: 7px; font-size: 12px; }
+.mw-fit-actions .m2-btn { flex: 1; padding-inline: 5px; font-size: 12px; }
+.mw-body-title h2, .mw-body-title button { flex: none; }
+.mw-body-title .mw-note { font-size: 11px; line-height: 1.25; }
+@media (max-width: 385px) {
+  .mw-saved-hint { display: none; }
+  .m2-surface .m2-fit-seg[aria-label="我的风格中心分区"] button { padding-inline: 3px; }
+}
+@media (max-width: 370px) {
+  .mw-body, .mw-swap { padding: 10px; }
+  .mw-body-grid { gap: 10px; }
+  .mw-swap-pieces > div { flex-direction: column; }
+  .mw-metrics { font-size: 10px; }
+  .mw-fit-actions .m2-btn { gap: 3px; }
+}

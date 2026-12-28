@@ -60,6 +60,7 @@ ALTER TABLE garments
  ADD COLUMN IF NOT EXISTS purchase_price_fen integer,
  ADD COLUMN IF NOT EXISTS currency text NOT NULL DEFAULT 'CNY',
  ADD COLUMN IF NOT EXISTS care_alert text,
+ ADD COLUMN IF NOT EXISTS care_progress jsonb,
  ADD COLUMN IF NOT EXISTS tags jsonb NOT NULL DEFAULT '[]',
  ADD COLUMN IF NOT EXISTS is_reference_garment boolean NOT NULL DEFAULT false;
 ALTER TABLE tasks
@@ -198,3 +199,5 @@ CREATE TABLE IF NOT EXISTS forward_schedule_links (
  revision integer NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
  FOREIGN KEY(owner_id,schedule_id) REFERENCES schedules(owner_id,id) ON DELETE CASCADE
 );
+ALTER TABLE fit_profiles ADD COLUMN IF NOT EXISTS previous_body_measurements jsonb;
+ALTER TABLE outfit_drafts ADD COLUMN IF NOT EXISTS automatic_swaps jsonb NOT NULL DEFAULT '{}';

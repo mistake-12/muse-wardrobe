@@ -56,6 +56,8 @@ const DEFAULT_SCHEDULE_EXAMPLES = [
 
 export interface TodayHubProps {
   live: boolean;
+  onCare?: () => void;
+  changes?: ReactNode;
   provenance: DataProvenance;
   briefing: WeatherCardData;
   alternatives: MuseOutfit[];
@@ -89,6 +91,8 @@ export interface TodayHubProps {
 
 export function TodayHub({
   live,
+  onCare,
+  changes,
   weeklyCalendar,
   travelCapsule,
   outfit,
@@ -140,6 +144,8 @@ export function TodayHub({
       <div className="m2-preserved-today">
         <TodayHome
           live={live}
+          onCare={onCare}
+          changes={changes}
           outfit={outfit}
           items={items}
           scene={scene}

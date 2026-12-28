@@ -1392,7 +1392,7 @@ export function createTokyoTravelCapsule(): CalendarCardData {
 }
 
 export function computeWardrobeDiagnosis(garments: MuseGarment[]): WardrobeDiagnosisData {
-  const activeCount = garments.filter((g) => g.lifecycleState === 'active').length;
+  const activeCount = garments.filter((g) => g.lifecycleState === 'active' && !g.outsideFitRange).length;
   const careCount = garments.filter((g) => g.lifecycleState === 'care').length;
   const idleCount = garments.filter((g) => g.lifecycleState === 'idle').length;
 
@@ -1742,7 +1742,8 @@ export function createInitialStyleProfile(): StyleProfile {
       city: '上海',
       primaryScenes: ['轻松日常', '客户汇报', '周末漫步'],
       commuteStyle: '极简松弛通勤',
-      budgetBandFen: { minFen: 15000, maxFen: 50000 },
+      budgetMinFen: 15000,
+      budgetMaxFen: 50000,
     },
     memories,
     styleDna: [
@@ -2744,7 +2745,7 @@ export function buildDemoLumiReply(
 }
 
 export function buildFriendShareSummary(
-  outfit: MuseOutfit,
+  outfit: Pick<MuseOutfit, 'title' | 'id' | 'addedBudgetFen'> & { items: { name: string }[] },
   styleProfile: StyleProfile,
 ): {
   title: string;
@@ -2752,17 +2753,17 @@ export function buildFriendShareSummary(
   summaryText: string;
   topStyle: string;
 } {
-  const topStyle = [...styleProfile.styleDna].sort((a, b) => b.score - a.score)[0]?.label || '极简通勤';
+  const topStyle = [...styleProfile.styleDna].sort((a, b) => b.score - a.score)[0]?.label;
   const itemNames = outfit.items.map((item) => item.name).join(' + ');
   const budgetText =
     outfit.addedBudgetFen === 0
       ? '全部已有 ¥0'
       : `新增候选 ${formatFenYuan(outfit.addedBudgetFen)}`;
   return {
-    title: `好友帮选 · ${outfit.title}`,
+    title: `好友帮选 · ${outfit.title || '今日搭配'}`,
     shareCode: `MUSE-${outfit.id.slice(-4).toUpperCase()}-2026`,
-    topStyle,
-    summaryText: `【MUSE 好友帮选】这套「${outfit.title}」（${itemNames} · ${budgetText}）适合明天穿吗？主风格偏向「${topStyle}」，请帮我投票：更喜欢这套还是换亮色内搭？`,
+    topStyle: topStyle || '',
+    summaryText: `【MUSE 好友帮选】这套「${outfit.title || '今日搭配'}」（${itemNames} · ${budgetText}）适合明天穿吗？${topStyle ? '风格偏向' + topStyle + '。' : ''}你更喜欢这套，还是换亮色内搭？`,
   };
 }
 

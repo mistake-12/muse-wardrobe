@@ -3,11 +3,8 @@ import {
   AlertTriangle,
   Check,
   Plus,
-  Ruler,
-  Shirt,
   Sparkles,
   Upload,
-  UserRound,
 } from 'lucide-react';
 import {
   FIT_FEEDBACK_LABELS,
@@ -22,6 +19,8 @@ import {
   computeSizeRecommendation,
 } from './muse2Fixtures.ts';
 import { MuseSheet } from './MuseSheet.tsx';
+import { BodyEditor } from './BodyArchive.tsx';
+import type { WardrobeContext } from './OutfitImpact.tsx';
 
 type SizeTab = 'recommend' | 'references' | 'body';
 
@@ -34,24 +33,17 @@ const QUICK_FIT_FEEDBACK_TAGS: FitFeedbackTag[] = [
   'waist_tight',
 ];
 
-const FIT_PREF_OPTIONS: Array<{ value: FitProfile['fitPreference']; label: string }> = [
-  { value: 'slim', label: '修身利落' },
-  { value: 'fitted', label: '标准合身' },
-  { value: 'regular', label: '常规留余量' },
-  { value: 'relaxed', label: '偏宽松松弛' },
-  { value: 'oversized', label: '大廓形 Oversized' },
-];
-
 export interface SizeConsultantModalProps {
   open: boolean;
   fitProfile: FitProfile;
+  wardrobe?: WardrobeContext;
   products: MuseProduct[];
   initialProduct?: MuseProduct | null;
   onClose: () => void;
   onSaveBody: (
     measurements: FitProfile['bodyMeasurements'],
     fitPreference: FitProfile['fitPreference'],
-  ) => void;
+  ) => void | Promise<boolean | void>;
   onAddReference: (ref: Omit<FitProfile['referenceGarments'][number], 'id'>) => void;
   onSubmitFitFeedback: (entry: {
     garmentOrProductId: string;
@@ -66,6 +58,7 @@ export interface SizeConsultantModalProps {
 export function SizeConsultantModal({
   open,
   fitProfile,
+  wardrobe,
   products,
   initialProduct,
   onClose,
@@ -88,10 +81,6 @@ export function SizeConsultantModal({
   const [selectedFeedbackTags, setSelectedFeedbackTags] = useState<FitFeedbackTag[]>([]);
   const [feedbackSubmitted, setFeedbackSubmitted] = useState(false);
 
-  // Body archive editor state
-  const [bodyDraft, setBodyDraft] = useState(fitProfile.bodyMeasurements);
-  const [prefDraft, setPrefDraft] = useState(fitProfile.fitPreference);
-
   useEffect(() => {
     if (open && initialProduct?.id) {
       setSelectedProductId(initialProduct.id);
@@ -99,11 +88,6 @@ export function SizeConsultantModal({
       setFeedbackSubmitted(false);
     }
   }, [open, initialProduct?.id]);
-
-  useEffect(() => {
-    setBodyDraft(fitProfile.bodyMeasurements);
-    setPrefDraft(fitProfile.fitPreference);
-  }, [fitProfile.revision, fitProfile.bodyMeasurements, fitProfile.fitPreference]);
 
   // Add reference garment form
   const [refFormOpen, setRefFormOpen] = useState(false);
@@ -162,36 +146,18 @@ export function SizeConsultantModal({
       subtitle="结合你的身形与合身参考衣给出尺码建议"
       onClose={onClose}
     >
-      <div className="m2-rail" role="tablist" aria-label="尺码顾问分区" style={{ marginBottom: 12 }}>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'recommend'}
-          className={`m2-pill wine-active${tab === 'recommend' ? ' active' : ''}`}
-          onClick={() => setTab('recommend')}
-        >
-          <Ruler size={12} />
-          M/L/XL 尺码推荐
+      <div className="m2-fit-seg mw-size-tabs" role="tablist" aria-label="尺码顾问分区">
+        <button type="button" role="tab" aria-selected={tab === 'recommend'}
+          className={tab === 'recommend' ? 'active' : ''} onClick={() => setTab('recommend')}>
+          尺码推荐
         </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'references'}
-          className={`m2-pill wine-active${tab === 'references' ? ' active' : ''}`}
-          onClick={() => setTab('references')}
-        >
-          <Shirt size={12} />
-          最合身参考衣 ({fitProfile.referenceGarments.length})
+        <button type="button" role="tab" aria-selected={tab === 'references'}
+          className={tab === 'references' ? 'active' : ''} onClick={() => setTab('references')}>
+          参考衣 ({fitProfile.referenceGarments.length})
         </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'body'}
-          className={`m2-pill wine-active${tab === 'body' ? ' active' : ''}`}
-          onClick={() => setTab('body')}
-        >
-          <UserRound size={12} />
-          身体档案
+        <button type="button" role="tab" aria-selected={tab === 'body'}
+          className={tab === 'body' ? 'active' : ''} onClick={() => setTab('body')}>
+          身材档案
         </button>
       </div>
 
@@ -546,95 +512,13 @@ export function SizeConsultantModal({
 
       {/* TAB 3: Body Archive Editor */}
       {tab === 'body' && (
-        <div>
-          <p className="m2-subtitle" style={{ marginTop: 0, marginBottom: 12 }}>
-            所有身体数据均为自愿填写并私有保存，仅用于辅助松量区间校验，不用于商品搜索外传。
-          </p>
-          <div className="m2-field-grid">
-            <label className="m2-field">
-              身高 (cm)
-              <input
-                type="number"
-                className="m2-input m2-tabular"
-                value={bodyDraft.heightCm ?? ''}
-                onChange={(e) => setBodyDraft({ ...bodyDraft, heightCm: Number(e.target.value) || null })}
-              />
-            </label>
-            <label className="m2-field">
-              体重 (kg)
-              <input
-                type="number"
-                className="m2-input m2-tabular"
-                value={bodyDraft.weightKg ?? ''}
-                onChange={(e) => setBodyDraft({ ...bodyDraft, weightKg: Number(e.target.value) || null })}
-              />
-            </label>
-            <label className="m2-field">
-              肩宽 (cm)
-              <input
-                type="number"
-                className="m2-input m2-tabular"
-                value={bodyDraft.shoulderCm ?? ''}
-                onChange={(e) => setBodyDraft({ ...bodyDraft, shoulderCm: Number(e.target.value) || null })}
-              />
-            </label>
-            <label className="m2-field">
-              胸围 (cm)
-              <input
-                type="number"
-                className="m2-input m2-tabular"
-                value={bodyDraft.chestCm ?? ''}
-                onChange={(e) => setBodyDraft({ ...bodyDraft, chestCm: Number(e.target.value) || null })}
-              />
-            </label>
-            <label className="m2-field">
-              腰围 (cm)
-              <input
-                type="number"
-                className="m2-input m2-tabular"
-                value={bodyDraft.waistCm ?? ''}
-                onChange={(e) => setBodyDraft({ ...bodyDraft, waistCm: Number(e.target.value) || null })}
-              />
-            </label>
-            <label className="m2-field">
-              臀围 (cm)
-              <input
-                type="number"
-                className="m2-input m2-tabular"
-                value={bodyDraft.hipCm ?? ''}
-                onChange={(e) => setBodyDraft({ ...bodyDraft, hipCm: Number(e.target.value) || null })}
-              />
-            </label>
-          </div>
-
-          <label className="m2-field" style={{ marginTop: 12 }}>
-            版型松紧偏好
-            <select
-              className="m2-input"
-              value={prefDraft}
-              onChange={(e) => setPrefDraft(e.target.value as FitProfile['fitPreference'])}
-            >
-              {FIT_PREF_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <button
-            type="button"
-            className="m2-btn full wine"
-            style={{ marginTop: 16 }}
-            onClick={() => {
-              onSaveBody(bodyDraft, prefDraft);
-              setTab('recommend');
-            }}
-          >
-            <Check size={15} />
-            保存身体档案并更新尺码推荐
-          </button>
-        </div>
+        <BodyEditor profile={fitProfile}
+          context={wardrobe && {...wardrobe, onView: (scene) => { onClose(); wardrobe.onView(scene); }}}
+          onSave={async (m, p) => {
+          const ok = await onSaveBody(m, p);
+          if (ok !== false) setTab('recommend');
+          return ok;
+        }} />
       )}
     </MuseSheet>
   );

@@ -9,6 +9,9 @@ import sharp from 'sharp';
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { createApp } from '../../apps/api/app.mjs';
+import { prepareGuestWardrobe } from '../guest-wardrobe.mjs';
+import { wardrobeFor } from '../../apps/worker/muse2-tools-executor.mjs';
+import { isGarmentWearable, garmentRepository } from '../../packages/domain/index.mjs';
 import { draftBody } from '../../src/api/viewModels.ts';
 import { Worker } from '../../apps/worker/runtime.mjs';
 import {
@@ -104,6 +107,109 @@ function request(u, method, url, body, key) {
     ...(body === undefined ? {} : { payload: body }),
   });
 }
+check('care and body edits replace one slot at a time, survive reload, and respect manual changes', async () => {
+  const u = await user(), other = await user();
+  const seed = await prepareGuestWardrobe(folder, 'public/assets/garments');
+  await seed(pool, u.id);
+  const call = async (method, url, body, expected = 200) => {
+    const response = await request(u, method, url, body);
+    assert.equal(response.statusCode, expected, response.body);
+    return response.json();
+  };
+  const meeting = '/outfit-drafts/meeting';
+  const items = (await call('GET', '/garments')).data;
+  const find = text => items.find(g => g.name.endsWith(text));
+  const red = find('红色针织衫'), white = find('白色针织上装'), jeans = find('牛仔裤');
+  const wide = find('阔腿裤'), mint = find('薄荷绿长裤');
+  const start = await call('GET', meeting);
+  const action = (verb, rev, extra = {}, status = 200) =>
+    call('POST', '/garments/' + red.id + '/lifecycle',
+      { expected_revision: rev, care_action: verb, ...extra }, status);
+  const fit = (waist, revision, status = 200) => call('PUT', '/fit-profile', {
+    expected_revision: revision,
+    body_measurements: { height_cm: 165, shoulder_cm: 38, waist_cm: waist, hip_cm: 92 },
+    fit_preference: 'regular',
+  }, status);
+  await fit(68, 0);
+  assert.deepEqual((await call('GET', meeting)).slots, start.slots);
+  await action('wait', 0);
+  await action('wait', 0, {}, 409);
+  const waiting = await call('GET', meeting);
+  assert.equal(waiting.slots.top.ref_id, white.id);
+  assert.deepEqual(waiting.preferred_slots.top, start.slots.top);
+  assert.equal((await request(other, 'GET', '/garments/' + red.id)).statusCode, 404);
+  await action('send', 1, {}, 422);
+  await action('send', 1, { care_shop: 'yunshan' });
+  await action('return', 2, {}, 422);
+  const store = await call('GET', '/garments/' + red.id);
+  assert.deepEqual(store.care_progress, { stage: 'sent', shop: 'yunshan' });
+  await action('collect', 2);
+  assert.equal((await call('GET', meeting)).slots.top.ref_id, white.id);
+  await fit(72, 1);
+  assert.equal((await call('GET', meeting)).slots.bottom.ref_id, jeans.id);
+  await fit(76, 2);
+  const swapped = await call('GET', meeting);
+  assert.equal(swapped.slots.bottom.ref_id, wide.id);
+  const wearable = (await wardrobeFor(pool, u.id)).filter(isGarmentWearable).map(g => g.id);
+  assert.ok(!wearable.includes(red.id) && !wearable.includes(jeans.id) && wearable.includes(wide.id));
+  const candidates = await garmentRepository(pool).getGarments(u.id, [red.id, jeans.id, wide.id]);
+  assert.deepEqual(candidates.map(g => g.id), [wide.id]);
+  for (const slot of ['top', 'coat', 'shoes', 'bag']) assert.deepEqual(swapped.slots[slot], waiting.slots[slot]);
+  const saved = await call('GET', '/fit-profile');
+  assert.equal(saved.previous_body_measurements.waist_cm, 72);
+  await fit(68, 1, 409);
+  await action('return', 3);
+  const returned = await call('GET', meeting);
+  assert.deepEqual(returned.slots.top, start.slots.top);
+  assert.equal(returned.slots.bottom.ref_id, wide.id);
+  await call('PATCH', meeting, { expected_revision: returned.revision, slots: start.slots, canvas_layout: {} }, 422);
+  await call('PATCH', meeting, {
+    expected_revision: returned.revision,
+    slots: { ...returned.slots, bottom: { ...returned.slots.bottom, ref_id: mint.id, asset_id: mint.image_asset_id } },
+    canvas_layout: {},
+  });
+  await fit(68, 3);
+  assert.equal((await call('GET', meeting)).slots.bottom.ref_id, mint.id);
+  await action('wait', 4);
+  await action('return', 5);
+  assert.equal((await call('GET', meeting)).slots.top.ref_id, red.id);
+});
+
+check('style changes rerank eligible replacements without altering the size archive or other pieces', async () => {
+  const u = await user();
+  const seed = await prepareGuestWardrobe(folder, 'public/assets/garments');
+  await seed(pool, u.id);
+  const call = async (method, url, body) => {
+    const response = await request(u, method, url, body);
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json();
+  };
+  const items = (await call('GET', '/garments')).data;
+  const summer = items.find(g => g.name.endsWith('薄荷绿长裤'));
+  const regular = items.find(g => g.name.endsWith('灰褐阔腿裤'));
+  await pool.query('UPDATE garments SET material=$2 WHERE id=$1', [summer.id, '轻薄亚麻']);
+  const get = () => call('GET', '/outfit-drafts/meeting');
+  const before = await get();
+  await call('PUT', '/fit-profile', { expected_revision: 0, body_measurements: { waist_cm: 76 },
+    fit_preference: 'regular' });
+  assert.equal((await get()).slots.bottom.ref_id, regular.id);
+  const prefs = (expected_revision, styling) =>
+    call('PUT', '/style-profile/styling', { expected_revision, styling });
+  await prefs(0, { usual_temp_c: 30, budget_max_fen: 0 });
+  const next = await get();
+  assert.equal(next.slots.bottom.ref_id, summer.id);
+  assert.deepEqual(next.preferred_slots.bottom, before.slots.bottom);
+  for (const k of ['top','coat','shoes','bag']) assert.deepEqual(next.slots[k], before.slots[k]);
+  await call('POST', '/garments/' + summer.id + '/lifecycle', {
+    expected_revision: summer.revision, care_action: 'wait',
+  });
+  assert.equal((await get()).slots.bottom.ref_id, regular.id);
+  const look = (await call('GET', '/today/briefing')).recommended_look;
+  assert.ok(!look.items.some(i => [summer.id, before.slots.bottom.ref_id].includes(i.ref_id)));
+  await prefs(1, {});
+  assert.equal((await call('GET','/fit-profile')).body_measurements.waist_cm, 76);
+});
+
 async function asset(u, kind = 'garment') {
   const up = await request(
     u,
@@ -1315,4 +1421,30 @@ check('native SSE envelopes are durable, redacted and deduplicated', async () =>
   assert.equal(rows.length,1);
   assert.equal(rows[0].payload.native_event.type,'agent.message');
   assert.deepEqual(rows[0].payload.native_event.content,[{type:'text',text:'可以搭配这件外套'}]);
+});
+
+check('personal preferences drive live briefings and private, budgeted stylist hints', async () => {
+  const u = await user();
+  const d = await draft(u, [await garment(u), await garment(u, 'bottom'), await garment(u, 'coat')]);
+  const styling = {
+    default_scene: 'commute', city: '杭州', usual_temp_c: 31,
+    climate: 'humid', body_focus: ['hips'], budget_max_fen: 0,
+  };
+  const update = () => request(u, 'PUT', '/style-profile/styling', { expected_revision: 0, styling });
+  const writes = await Promise.all([update(), update()]);
+  assert.deepEqual(writes.map((r) => r.statusCode).sort(), [200, 409]);
+  const id = await stylingTask(u, d);
+  const hints = (await one(pool, 'SELECT input_snapshot FROM tasks WHERE id=$1', [id]))
+    .input_snapshot.styling_preferences;
+  assert.equal(hints.max_added_budget_fen, 0);
+  assert.ok(hints.prefer.some((s) => s.includes('胯腿')));
+  assert.ok(!JSON.stringify(hints).includes(styling.city));
+  await pool.query("UPDATE tasks SET status='cancelled' WHERE id=$1", [id]);
+  const briefing = await request(u, 'GET', '/today/briefing');
+  assert.equal(briefing.statusCode, 200, briefing.body);
+  const daily = briefing.json();
+  assert.equal(daily.temp_min_c, 31);
+  assert.equal(daily.city, '杭州');
+  assert.equal(daily.recommended_look.scene, 'commute');
+  assert.ok(!daily.recommended_look.items.some((i) => i.slot === 'coat'));
 });

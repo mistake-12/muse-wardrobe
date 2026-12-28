@@ -343,6 +343,7 @@ async function taskResult(db, task, services, schedule, history, weeklySource) {
     input.budget_cap_fen,
     input.max_price_fen,
     schedule?.budget_cap_fen,
+    styleProfile.base_profile?.budget_max_fen,
   ].filter((v) => v != null);
   if (caps.some((v) => !Number.isSafeInteger(v) || v < 0))
     fail(400, "invalid_money_fen", "预算须为非负整数分");
@@ -969,13 +970,14 @@ export class Worker {
         occasion: task.input_snapshot.occasion,
         message: task.input_snapshot.message ?? "",
         scene: task.input_snapshot.draft.scene,
+        styling_preferences: task.input_snapshot.styling_preferences,
         locked_slots: Object.fromEntries(
           Object.entries(task.input_snapshot.draft.slots).filter(
             ([, v]) => v.locked,
           ),
         ),
         instruction:
-          "按用户本次请求选择工具：仅查风格、灵感或商品时直接给参考；需要搭配时才用真实衣橱提出候选，不直接修改草稿，不把商品当成已拥有。",
+          "按用户本次请求选择工具。仅查风格、灵感或商品时直接给参考。搭配优先用真实衣橱，参考 styling_preferences 的穿衣习惯，本次场合和实测气温优先。新增花费不能超过档案与本次预算中的较低值，零预算只用衣橱。不要把个人资料写进搜索词，不直接修改草稿，不把商品当成已拥有。",
       });
       const pendingMessages = await all(
         this.pool,
@@ -1620,7 +1622,7 @@ export class Worker {
       await db.query("DELETE FROM dream_history_coverage WHERE owner_id=$1", [task.owner_id]);
       await db.query("DELETE FROM garments WHERE owner_id=$1", [task.owner_id]);
       await db.query(
-        "UPDATE outfit_drafts SET slots='{}',canvas_layout='{}' WHERE owner_id=$1",
+        "UPDATE outfit_drafts SET slots='{}',canvas_layout='{}',automatic_swaps='{}' WHERE owner_id=$1",
         [task.owner_id],
       );
       await db.query("DELETE FROM outfit_versions WHERE owner_id=$1", [
@@ -1629,6 +1631,8 @@ export class Worker {
       await db.query("DELETE FROM wear_feedback WHERE owner_id=$1", [
         task.owner_id,
       ]);
+      await db.query("DELETE FROM style_profiles WHERE owner_id=$1", [task.owner_id]);
+      await db.query("DELETE FROM fit_profiles WHERE owner_id=$1", [task.owner_id]);
       await db.query("UPDATE preferences SET data='{}' WHERE owner_id=$1", [
         task.owner_id,
       ]);

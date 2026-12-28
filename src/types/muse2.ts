@@ -90,6 +90,8 @@ export interface MuseGarment {
   wearCount: number;
   lastWornAt?: string | null;
   careAlert?: string | null;
+  careStageLabel?: string;
+  outsideFitRange?: boolean;
   tags?: string[];
   isReferenceGarment?: boolean;
   source: GarmentSource;
@@ -364,11 +366,23 @@ export interface StyleQuizCard {
   silhouette: string;
 }
 
+export type BodyFocus = 'petite' | 'tall' | 'shoulders' | 'waist' | 'hips';
+
+export interface StylingPreferences {
+  defaultScene?: Exclude<ExtendedScene, 'formal' | 'casual'>;
+  bodyFocus?: BodyFocus[];
+  city?: string;
+  climate?: 'humid' | 'rainy' | 'dry' | 'windy';
+  usualTempC?: number;
+  thermalPreference?: 'cold_sensitive' | 'neutral' | 'heat_sensitive';
+  budgetMaxFen?: number;
+}
+
 export interface StyleProfile {
   ownerId?: string;
   revision: number;
-  baseProfile: {
-    city?: string;
+  baseProfile: StylingPreferences & {
+    budgetMinFen?: number;
     primaryScenes?: string[];
     commuteStyle?: string;
     budgetBandFen?: { minFen: number; maxFen: number };
@@ -522,6 +536,7 @@ export interface FitFeedbackEntry {
 }
 
 export interface FitProfile {
+  previousBodyMeasurements?: BodyMeasurements | null;
   ownerId?: string;
   revision: number;
   bodyMeasurements: BodyMeasurements;

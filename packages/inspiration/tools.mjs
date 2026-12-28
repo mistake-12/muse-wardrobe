@@ -115,9 +115,15 @@ export async function prepareInspirationTool(
           : styles,
       },
     };
+  const cap = task.input_snapshot?.styling_preferences?.max_added_budget_fen;
+  const shopping = call.name === 'search_products';
+  if (shopping && (cap === 0 || (cap != null && args.min_price > cap / 100)))
+    return { result: { kind: 'product_search_result', data: [], reason: '超出添购预算' } };
   const input =
-    call.name === 'search_products'
-      ? productInput(args, task.owner_id)
+    shopping
+      ? productInput(cap == null ? args : {
+          ...args, max_price: Math.min(args.max_price ?? cap / 100, cap / 100),
+        }, task.owner_id)
       : inspirationInput(
           {
             action: call.name === 'search_inspirations' ? 'search' : 'note',
@@ -165,8 +171,12 @@ export async function prepareInspirationTool(
   if (!source) throw new AppError(404, 'source_not_found', '来源任务不可用');
   if (['queued', 'running', 'waiting_tools'].includes(source.status))
     return { pending: true };
-  if (source.status === 'succeeded')
-    return { result: agentInspirationResult(source.result) };
+  if (source.status === 'succeeded') {
+    const result = agentInspirationResult(source.result);
+    if (shopping && cap != null)
+      result.data = result.data.filter((p) => p.listed_price_in_range && p.price != null && Math.round(p.price * 100) <= cap);
+    return { result };
+  }
   throw new AppError(
     502,
     source.error?.code ?? 'source_failed',

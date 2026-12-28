@@ -426,9 +426,11 @@ export function normalizeCardData(
     case 'OutfitCard': {
       const rawOutfits = Array.isArray(data.outfits)
         ? data.outfits
-        : data.items
-          ? [data]
-          : [];
+        : data.outfit
+          ? [data.outfit, data.alternative].filter(Boolean)
+          : data.items
+            ? [data]
+            : [];
       const outfits = rawOutfits.map((entry) => {
         const o = { ...asRecord(entry) };
         const items = Array.isArray(o.items)
