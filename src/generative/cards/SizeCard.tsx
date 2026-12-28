@@ -88,10 +88,6 @@ export function SizeCard({
               id: 'check_size', label: '查看尺码', targetRef: rec.productId,
               payload: { productId: rec.productId },
             })}><Ruler size={13} /> 查看尺码</button>
-            <button type="button" className="gen-btn" onClick={() => emit({
-              id: 'submit_fit_feedback', label: '记录实穿反馈', targetRef: rec.productId,
-              payload: { productId: rec.productId },
-            })}>记录实穿反馈</button>
           </>
         ) : undefined
       }

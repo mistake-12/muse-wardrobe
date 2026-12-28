@@ -25,7 +25,7 @@ import {
   switchScene,
   type SceneState,
 } from '../sceneOutfits.ts';
-import { createMuse2Client } from '../api/muse2Client.ts';
+import { adaptBackendProduct, createMuse2Client } from '../api/muse2Client.ts';
 import type {
   DiscoverFeedItem,
   FitFeedbackInput,
@@ -65,7 +65,7 @@ import { WardrobeHub } from './WardrobeHub.tsx';
 import { ProfileHub } from './ProfileHub.tsx';
 import { FittingRoomOverlay } from './FittingRoomOverlay.tsx';
 import { SizeConsultantModal } from './SizeConsultantModal.tsx';
-import { openSizeConsultantState, type SizeConsultantOpenOptions, type SizeConsultantState } from './size-entry.ts';
+import { ownedFeedbackChart, openSizeConsultantState, type SizeConsultantOpenOptions, type SizeConsultantState } from './size-entry.ts';
 import { ProductAfterBuyingSheet } from './ProductAfterBuyingSheet.tsx';
 import './surfaces.css';
 
@@ -399,8 +399,8 @@ export function Muse2DemoShell({
   };
 
   const handleRecommendSize = useCallback(async (
-    profile: FitProfile, product: MuseProduct, chart?: ProductSizeChart,
-  ) => (await muse2Client.recommendSize(profile, product, chart)).data, [muse2Client]);
+    profile: FitProfile, product: MuseProduct, chart?: ProductSizeChart, refresh?: boolean,
+  ) => (await muse2Client.recommendSize(profile, product, chart, refresh)).data, [muse2Client]);
 
   const handleSaveBody = async (
     measurements: FitProfile['bodyMeasurements'],
@@ -691,6 +691,7 @@ export function Muse2DemoShell({
                 products={products}
                 diagnosis={diagnosis}
                 referenceGarmentCount={fitProfile.referenceGarments.length}
+          onRecordFitFeedback={(garment) => openSizeConsultant(adaptBackendProduct({id:garment.id,externalId:garment.id,title:garment.name,category:garment.category}), {feedback:true,suggestedSize:garment.labelSize,ownedChart:ownedFeedbackChart(garment)})}
                 provenance="demo_sample"
                 onAddSingle={() => setAddSingleOpen(true)}
                 onBatchIntake={handleBatchIntake}
@@ -862,6 +863,7 @@ export function Muse2DemoShell({
             initialProduct={sizeModal.product}
             initialFeedback={sizeModal.options?.feedback}
             initialSuggestedSize={sizeModal.options?.suggestedSize}
+            ownedChart={sizeModal.options?.ownedChart}
             onClose={() => setSizeModal({ open: false })}
             onSaveBody={handleSaveBody}
             onAddReference={handleAddReference}

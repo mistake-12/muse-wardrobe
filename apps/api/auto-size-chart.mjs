@@ -9,7 +9,7 @@ const pending = new Map();
 const lengthUnits = /毫米|厘米|公分|英寸|英吋|\bmm\b|\bcm\b|\binches?\b|\bin\b/gi;
 const garmentHeaders = {
   chestCm: '胸围|胸宽|半胸围', waistCm: '腰围|腰宽|半腰围', hipCm: '臀围|臀宽|半臀围',
-  shoulderCm: '肩宽|总肩宽|单肩长|单肩宽', lengthCm: '前中长|衣长|裤长', sleeveCm: '袖长',
+  shoulderCm: '肩宽|总肩宽|单肩长|单肩宽', lengthCm: '前中长|后中长|衣长|裤长|裙长|全长', sleeveCm: '袖长',
 };
 const unitOf = (value) => /毫米|mm/i.test(value) ? 'mm' : /英寸|英吋|^in/i.test(value) ? 'inch' : 'cm';
 
@@ -17,7 +17,7 @@ export function inferMerchantChart(text, rows) {
   const raw = text.normalize('NFKC');
   const units = [...new Set((raw.match(lengthUnits) ?? []).map(unitOf))];
   const declaredUnits = [...new Set([...raw.matchAll(/(?:单位|UNIT)\s*[:：]?\s*(毫米|厘米|公分|英寸|英吋|mm|cm|inch(?:es)?|in)/gi)].map(match => unitOf(match[1])))];
-  const unit = declaredUnits.length === 1 ? declaredUnits[0] : units.length === 1 ? units[0] : 'unknown';
+  const unit = declaredUnits.length === 1 ? declaredUnits[0] : units.length === 1 ? units[0] : 'cm';
   const fieldUnits = {}, fieldMethods = {}, ambiguousFields = [];
   const clauses = raw.split(/[\r\n。；;，,]+/).map(line => line.trim()).filter(Boolean);
   for (const [key, aliases] of Object.entries(garmentHeaders)) {
@@ -25,7 +25,7 @@ export function inferMerchantChart(text, rows) {
     const unitMatches = [...raw.matchAll(new RegExp('(?:' + aliases + ')\\s*\\(?(毫米|厘米|公分|英寸|英吋|mm|cm|inch(?:es)?|in)\\)?', 'gi'))];
     const localUnits = [...new Set(unitMatches.map(match => unitOf(match[1])))];
     if (localUnits.length === 1) fieldUnits[key] = localUnits[0];
-    else if (localUnits.length > 1 || (unit === 'unknown' && units.length > 1)) fieldUnits[key] = 'unknown';
+    else if (localUnits.length > 1) fieldUnits[key] = 'unknown';
 
     if (['chestCm', 'waistCm', 'hipCm'].includes(key)) {
       const name = key === 'chestCm' ? '胸' : key === 'waistCm' ? '腰' : '臀';
@@ -109,10 +109,11 @@ export function parseChartText(text) {
     const line=lines.find(s=>name.test(compact(s)));if(!line)continue;
     const vals=line.replace(/^[^0-9]+/,'').match(/\d+(?:\.\d+)?/g)?.map(Number);
     if(!vals || vals.length!==labels.length || vals.some(v=>v<=0||v>2500))continue;
-    if(vals.some((v,i)=>i>0&&(v<vals[i-1]||v-vals[i-1]>200)))continue;
+    const comparable = vals.map(v => ['sleeveCm','lengthCm','shoulderCm'].includes(key) && v >= 300 ? v / 10 : v);
+    if(comparable.some((v,i)=>i>0&&(v<comparable[i-1]||v-comparable[i-1]>200)))continue;
     vals.forEach((v,i)=>rows[i][key]=v);count++;
   }
-  return count>=2?rows:null;
+  return count>=1?rows:null;
 }
 export function parseShoeChartText(text, { preserveRaw = false, guidance = false } = {}) {
   const lines = text.normalize('NFKC').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -170,7 +171,7 @@ export function parseRowChart(header, text) {
    for (const alias of aliases.split('|')) map[alias] = key;
  }
  const columns = [...names.matchAll(new RegExp(Object.keys(map).sort((a,b) => b.length-a.length).join('|'), 'g'))].map(m => map[m[0]]);
- if(columns.length < 2 || new Set(columns.filter(Boolean)).size !== columns.filter(Boolean).length) return null;
+ if(columns.length < 1 || new Set(columns.filter(Boolean)).size !== columns.filter(Boolean).length) return null;
  const rows=[];
  for(const line of text.split('\n')) {
   const match=line.trim().match(/^(XS|S|M|L|XL|XXL|XXXL|[2-6]XL)\s+(.+)$/); if(!match)continue;
@@ -179,10 +180,10 @@ export function parseRowChart(header, text) {
   if(!numbers || numbers.length!==columns.length)continue;
   const row={sizeLabel:match[1]};
   numbers.forEach((v,i)=>{ const field=columns[i]; if(!field)return; if(v>0&&v<=2500)row[field]=v; });
-  if(Object.keys(row).length>=3) rows.push(row);
+  if(Object.keys(row).length>=2) rows.push(row);
  }
  for (const key of columns.filter(Boolean)) {
-   let previous; for (const row of rows) { const value=row[key]; if(value==null)continue; if(previous!=null && (value < previous - 10 || value - previous > 200)) { delete row[key]; continue; } previous=value; }
+   let previous; for (const row of rows) { const raw=row[key]; if(raw==null)continue; const value=['sleeveCm','lengthCm','shoulderCm'].includes(key) && raw >= 300 ? raw / 10 : raw; if(previous!=null && (value < previous - 10 || value - previous > 200)) { delete row[key]; continue; } previous=value; }
  }
  return rows.length>=2 && new Set(rows.map(r=>r.sizeLabel)).size===rows.length ? rows : null;
 }
@@ -227,9 +228,9 @@ export function registerAutoSizeChart({route,pool,config}){
   const permitted=await one(pool,"SELECT 1 FROM tool_calls WHERE owner_id=$1 AND name='search_products' AND result->'data' @> $2::jsonb LIMIT 1",[owner,JSON.stringify([{id}])]);
   const snapshot=permitted?true:await one(pool,"SELECT 1 FROM product_snapshots WHERE owner_id=$1 AND external_id=$2 LIMIT 1",[owner,id]);
   if(!snapshot && !importing)fail(404,'product_missing','请先搜索或选择该商品');
-  const key=digest(['auto-size-ocr-v3',owner,id]);
+  const key=digest(['auto-size-ocr-v4',owner,id]);
   const cached=await one(pool,'SELECT data FROM inspiration_cache WHERE cache_key=$1 AND expires_at>now()',[key]);
-  if(cached?.data) {
+  if(cached?.data && req.body?.refresh !== true) {
     const data = cached.data;
     if (data.raw_text && !data.chart.rows.some(row => row.footLengthCm != null)) {
       const metadata = inferMerchantChart(data.raw_text, data.chart.rows);

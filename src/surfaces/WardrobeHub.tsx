@@ -46,6 +46,7 @@ export interface WardrobeHubProps {
   onUpdateLifecycle: (garmentId: string, state: GarmentLifecycleState, wearDelta?: number) => void;
   onChooseForToday: (garment: MuseGarment) => void;
   onOpenSizeArchive: () => void;
+  onRecordFitFeedback: (garment: MuseGarment) => void;
   onOpenProductGain: (product: MuseProduct) => void;
   onAskLumi: (prompt: string) => void;
 }
@@ -61,6 +62,7 @@ export function WardrobeHub({
   onUpdateLifecycle,
   onChooseForToday,
   onOpenSizeArchive,
+  onRecordFitFeedback,
   onOpenProductGain,
   onAskLumi,
 }: WardrobeHubProps) {
@@ -649,6 +651,7 @@ export function WardrobeHub({
             {activeGarmentDetail.washNotes && (
               <p className="m2-subtitle">洗护备注：{activeGarmentDetail.washNotes}</p>
             )}
+            {activeGarmentDetail.category !== 'bag' && <button type="button" className="m2-btn secondary full" onClick={() => { onRecordFitFeedback(activeGarmentDetail); setSelectedGarment(null); }}>记录实穿反馈</button>}
             <div className="m2-btn-row stretch" style={{ marginTop: 14 }}>
               <button
                 type="button"

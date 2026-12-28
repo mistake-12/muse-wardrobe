@@ -89,6 +89,7 @@ export interface SizeConsultantModalProps {
   archiveOnly?: boolean;
   initialFeedback?: boolean;
   initialSuggestedSize?: string | null;
+  ownedChart?: ProductSizeChart;
   reviewedChartStorageKey?: string;
   fitProfile: FitProfile;
   products: MuseProduct[];
@@ -102,7 +103,7 @@ export interface SizeConsultantModalProps {
   onAddReference: (ref: Omit<FitProfile['referenceGarments'][number], 'id'>) => void | Promise<void>;
   onSubmitFitFeedback: (entry: FitFeedbackInput) => void | Promise<void>;
   onOpenFittingRoom: (product: MuseProduct) => void;
-  onRecommend: (profile: FitProfile, product: MuseProduct, chart?: ProductSizeChart) => Promise<SizeRecommendation>;
+  onRecommend: (profile: FitProfile, product: MuseProduct, chart?: ProductSizeChart, refresh?: boolean) => Promise<SizeRecommendation>;
 }
 
 export function SizeConsultantModal({
@@ -110,6 +111,7 @@ export function SizeConsultantModal({
   archiveOnly = false,
   initialFeedback = false,
   initialSuggestedSize,
+  ownedChart,
   reviewedChartStorageKey,
   fitProfile,
   products,
@@ -123,7 +125,7 @@ export function SizeConsultantModal({
   onRecommend,
 }: SizeConsultantModalProps) {
   const [selectedTab, setTab] = useState<SizeTab>(archiveOnly ? 'references' : 'recommend');
-  const directFeedback = initialFeedback && !archiveOnly;
+  const directFeedback = initialFeedback && !archiveOnly && Boolean(ownedChart);
   const tab = directFeedback ? 'recommend' : archiveOnly && selectedTab === 'recommend' ? 'references' : selectedTab;
   const [selectedProductId, setSelectedProductId] = useState<string>(
     initialProduct?.id || '',
@@ -133,6 +135,8 @@ export function SizeConsultantModal({
     if (!reviewedChartStorageKey) return;
     try { localStorage.setItem(reviewedChartStorageKey, JSON.stringify(customCharts)); } catch { /* continue with the current session */ }
   }, [reviewedChartStorageKey, customCharts]);
+  const [reloadRevision, setReloadRevision] = useState(0);
+  const refreshChart = useRef(false);
   const [manualChartOpen, setManualChartOpen] = useState(false);
   const [fitIntent, setFitIntent] = useState<FitProfile['fitPreference'] | 'profile'>('profile');
   const [manualSize, setManualSize] = useState('');
@@ -231,20 +235,21 @@ export function SizeConsultantModal({
   const [resolved, setResolved] = useState<{ key: string; data: SizeRecommendation } | null>(null);
   const chart = useMemo(() => activeProduct ? customCharts[activeProduct.id] : undefined, [activeProduct, customCharts]);
   const calculationProfile = useMemo(() => fitIntent === 'profile' ? fitProfile : { ...fitProfile, fitPreference: fitIntent }, [fitProfile, fitIntent]);
-  const requestKey = activeProduct ? `${activeProduct.id}:${fitProfile.revision}:${chart?.chartRev ?? ''}:${fitIntent}` : '';
+  const requestKey = activeProduct ? `${activeProduct.id}:${fitProfile.revision}:${chart?.chartRev ?? ''}:${fitIntent}:${reloadRevision}` : '';
   useEffect(() => {
     if (!open || archiveOnly || !activeProduct) return;
     let cancelled = false;
-    void onRecommend(calculationProfile, activeProduct, chart).then((data) => {
-      if (!cancelled) setResolved({ key: requestKey, data });
+    void (ownedChart ? Promise.resolve(computeSizeRecommendation(calculationProfile, activeProduct, ownedChart)) : onRecommend(calculationProfile, activeProduct, chart, refreshChart.current)).then((data) => {
+      if (!cancelled) { refreshChart.current = false; setResolved({ key: requestKey, data }); }
     }).catch((error) => {
       if (cancelled) return;
+      refreshChart.current = false;
       const data = computeSizeRecommendation(calculationProfile, activeProduct, null);
       const message = error instanceof Error ? error.message : '自动获取尺码表失败。';
       setResolved({ key: requestKey, data: { ...data, caveat: `${message} ${data.caveat}` } });
     });
     return () => { cancelled = true; };
-  }, [open, archiveOnly, activeProduct, calculationProfile, chart, requestKey, onRecommend]);
+  }, [open, archiveOnly, activeProduct, calculationProfile, chart, requestKey, onRecommend, ownedChart]);
   const recommendation = resolved?.key === requestKey ? resolved.data : null;
   useEffect(() => {
     if (open && directFeedback && !priorFeedback && !feedbackSizeEdited.current && recommendation?.recommendedSize) {
@@ -260,7 +265,7 @@ export function SizeConsultantModal({
 
   const feedbackCategory = activeProduct?.category ?? (shoeProduct ? 'shoes' : columns[0]?.key === 'waistCm' ? 'bottom' : 'top');
   const feedbackTags = FEEDBACK_TAGS_BY_CATEGORY[feedbackCategory] ?? [];
-  const feedbackRow = !needsReview ? recommendation?.sizeMatrix.find((row) => row.sizeLabel.toUpperCase() === feedbackSize.trim().toUpperCase()) : undefined;
+  const feedbackRow = !needsReview ? recommendation?.sizeMatrix.find((row) => row.sizeLabel.toUpperCase() === feedbackSize.trim().toUpperCase()) ?? (ownedChart ? normalizeMerchantChart(ownedChart, activeProduct?.category).rows[0] : undefined) : undefined;
   const completionAttempts = useRef(new Set<string>());
   useEffect(() => { completionAttempts.current.clear(); }, [open, activeProduct?.id]);
   useEffect(() => {
@@ -431,11 +436,11 @@ export function SizeConsultantModal({
     <MuseSheet
       open={open}
       fullHeight
-      title={archiveOnly ? '尺码档案' : directFeedback ? '实穿反馈' : '个人尺码顾问'}
+      title={tab === 'references' && refFormOpen ? (editingRefId ? '修改参考衣' : '新增参考衣') : archiveOnly ? '尺码档案' : directFeedback ? '实穿反馈' : '个人尺码顾问'}
       subtitle={archiveOnly ? undefined : activeProduct?.title || '请选择要核对尺码的商品'}
-      onClose={onClose}
+      onClose={() => { if (tab === 'references' && refFormOpen) { cancelImport(); setRefFormOpen(false); } else onClose(); }}
     >
-      {!directFeedback && (archiveOnly || tab !== 'recommend') && <div className="m2-rail" role="tablist" aria-label={archiveOnly ? '尺码档案分区' : '尺码顾问分区'} style={{ marginBottom: 12 }}>
+      {!directFeedback && !refFormOpen && (archiveOnly || tab !== 'recommend') && <div className="m2-rail" role="tablist" aria-label={archiveOnly ? '尺码档案分区' : '尺码顾问分区'} style={{ marginBottom: 12 }}>
         {!archiveOnly && <button
           type="button"
           role="tab"
@@ -493,7 +498,7 @@ export function SizeConsultantModal({
       </section>}
       {directFeedback && activeProduct && !feedbackTags.length && <p className="m2-subtitle">该商品暂无可记录的合身部位。</p>}
       {tab === 'recommend' && activeProduct && !recommendation && <p role="status" className="m2-subtitle">正在读取尺码建议…</p>}
-      {tab === 'recommend' && activeProduct && recommendation && (!directFeedback || needsReview || !recommendation.sizeMatrix.length) && (
+      {tab === 'recommend' && activeProduct && recommendation && !directFeedback && (
         <div>
           <section className="m2-card featured">
             {merchantChart && <SizeChartReview
@@ -507,7 +512,7 @@ export function SizeConsultantModal({
                 <h3 style={{ fontSize: 20, fontFamily: 'var(--m2-serif)', marginTop: 3 }}>
                   {recommendation.recommendedSize
                     ? `建议选择 ${recommendation.recommendedSize} 码`
-                    : recommendation.sizeMatrix.length ? '暂无法推荐，请核对参考数据' : '待补充商家尺码表'}
+                    : recommendation.sizeMatrix.length ? '可参考商家尺码，建议补充身体尺寸' : '待补充商家尺码表'}
                 </h3>
               </div>
               <span
@@ -532,7 +537,7 @@ export function SizeConsultantModal({
               )}
             </div>
 
-            {!needsReview && !shoeProduct && recommendation.referenceGarmentName && (
+            {!needsReview && !shoeProduct && recommendation.recommendedSize && (
               <details style={{ marginTop: 8, fontSize: 12 }}><summary>调整本次穿着偏好</summary><label className="m2-field" style={{ marginTop: 8 }}>
                 希望怎样合身？
                 <select className="m2-input" value={fitIntent} onChange={(event) => {
@@ -580,7 +585,6 @@ export function SizeConsultantModal({
                           });
                           return <td key={key}>
                             <span>{display.value}</span>
-                            {display.note && <small style={{ display: 'block', fontSize: 10, lineHeight: 1.25, marginTop: 2, color: 'var(--m2-muted)' }}>{display.note}</small>}
                           </td>;
                         })}
                       </tr>
@@ -606,14 +610,10 @@ export function SizeConsultantModal({
               <p className="m2-subtitle">可补充：{recommendation.missingFields.join('、')}</p>
             )}
             {merchantChart?.measurementNotes?.length ? <p className="m2-subtitle">商家说明：{merchantChart.measurementNotes.join('；')}</p> : null}
-            {!directFeedback && !recommendation.recommendedSize && !needsReview && <p className="m2-subtitle">
-              {shoeProduct && !fitProfile.bodyMeasurements.footLengthCm ? <button type="button" className="m2-link-btn" onClick={() => setTab('body')}>补充脚长</button>
-                : recommendation.sizeMatrix.length ? <button type="button" className="m2-link-btn" onClick={() => setTab(fitProfile.referenceGarments.some(ref => ref.category === feedbackCategory) ? 'references' : 'body')}>补充个人尺码档案</button> : null}
-            </p>}
+
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', marginBottom: 12, fontSize: 12 }}>
-              {recommendation.sourceChartUrl && <a href={recommendation.sourceChartUrl} target="_blank" rel="noopener noreferrer">商家原图与说明</a>}
-              <button type="button" style={{ border: 0, background: 'transparent', padding: 0, textDecoration: 'underline' }} onClick={() => setManualChartOpen(v => !v)}>{manualChartOpen ? '收起手填' : '手填尺寸'}</button>
-              {chart && <button type="button" style={{ border: 0, background: 'transparent', padding: 0, textDecoration: 'underline' }} onClick={() => setCustomCharts(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => id !== activeProduct.id)))}>重新读取</button>}
+              {recommendation.sourceChartUrl && <a href={recommendation.sourceChartUrl} target="_blank" rel="noopener noreferrer">商家说明</a>}
+              {<button type="button" style={{ border: 0, background: 'transparent', padding: 0, textDecoration: 'underline' }} onClick={() => { setCustomCharts(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => id !== activeProduct.id))); refreshChart.current = true; setReloadRevision(v => v + 1); }}>重新读取</button>}
             </div>
             <button type="button" className="m2-btn full primary" onClick={() => onOpenFittingRoom(activeProduct)}><Sparkles size={13} /> 去试衣间看效果</button>
 
@@ -652,12 +652,7 @@ export function SizeConsultantModal({
             )}
           </section>
 
-          {!directFeedback && feedbackTags.length > 0 && (
-            <details className="m2-card paper" aria-label="购后合身反馈">
-              <summary style={{ fontSize: 14, fontWeight: 600 }}>实穿反馈 {priorFeedback ? '· 已记录' : ''}</summary>
-              {feedbackForm}
-            </details>
-          )}
+
         </div>
       )}
 
@@ -665,11 +660,11 @@ export function SizeConsultantModal({
       {tab === 'references' && (
         <div>
           <div className="m2-section-bar" style={{ marginTop: 0 }}>
-            <h2 style={{ fontSize: 15 }}>最合身参考衣档案</h2>
-            <button type="button" onClick={() => { cancelImport(); setEditingRefId(null); setRefName(''); setRefChest(''); setRefLength(''); setRefShoulder(''); setRefSleeve(''); setRefHip(''); setRefSize(''); setRefNote(''); setRefUrl(''); setGirthMethod('full'); setShoulderMethod('total'); setRefSource('measured'); setRefError(''); setRefFormOpen(true); }}>
+            <h2 style={{ fontSize: 15 }}>{refFormOpen ? <button type="button" onClick={() => { cancelImport(); setRefFormOpen(false); }}>返回最合身参考衣</button> : "最合身参考衣档案"}</h2>
+            {!refFormOpen && <button type="button" onClick={() => { cancelImport(); setEditingRefId(null); setRefName(''); setRefChest(''); setRefLength(''); setRefShoulder(''); setRefSleeve(''); setRefHip(''); setRefSize(''); setRefNote(''); setRefUrl(''); setGirthMethod('full'); setShoulderMethod('total'); setRefSource('measured'); setRefError(''); setRefFormOpen(true); }}>
               <Plus size={14} />
               新增参考衣
-            </button>
+            </button>}
           </div>
 
           {refFormOpen && (
@@ -873,7 +868,7 @@ export function SizeConsultantModal({
             </div>
           )}
 
-          {fitProfile.referenceGarments.map((ref) => (
+          {!refFormOpen && fitProfile.referenceGarments.map((ref) => (
             <article className="m2-card paper" key={ref.id}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <strong style={{ fontSize: 14 }}>{ref.name}</strong>
@@ -891,10 +886,9 @@ export function SizeConsultantModal({
                 </span>
               </div>
               <div className="m2-briefing-meta m2-tabular" style={{ marginTop: 8 }}>
-                {referenceMeasurementDisplays(ref).map(({ key, label, value, note }) => (
+                {referenceMeasurementDisplays(ref).map(({ key, label, value }) => (
                   <span key={key} className="m2-badge" style={{ display: 'inline-grid', gap: 2, textAlign: 'left', whiteSpace: 'normal' }}>
                     <span>{label} {value}</span>
-                    {note && <small style={{ fontSize: 10, lineHeight: 1.25, color: 'var(--m2-muted)' }}>{note}</small>}
                   </span>
                 ))}
               </div>

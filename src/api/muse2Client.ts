@@ -230,7 +230,7 @@ export interface Muse2Client {
   importReferenceSizeChart(url: string): Promise<{ chart: ProductSizeChart; note: string; sourceUrl: string; productId: string }>;
   saveBodyMeasurements(current: FitProfile, measurements: BodyMeasurements, fitPreference: FitProfile['fitPreference']): Promise<Muse2Result<FitProfile>>;
   addReferenceGarment(current: FitProfile, refGarment: Omit<ReferenceGarment, 'id'>): Promise<Muse2Result<FitProfile>>;
-  recommendSize(fitProfile: FitProfile, product: MuseProduct, customChart?: ProductSizeChart | null): Promise<Muse2Result<SizeRecommendation>>;
+  recommendSize(fitProfile: FitProfile, product: MuseProduct, customChart?: ProductSizeChart | null, refresh?: boolean): Promise<Muse2Result<SizeRecommendation>>;
   submitFitFeedback(
     fitProfile: FitProfile,
     entry: FitFeedbackInput,
@@ -905,11 +905,11 @@ export function createMuse2Client(options: {
       return { data: completeLocalFeedbackTargets(next), provenance: 'demo_sample' as const };
     },
 
-    async recommendSize(fitProfile, product, customChart) {
+    async recommendSize(fitProfile, product, customChart, refresh = false) {
       const external = product.externalId?.replace(/^taobao:/, '') || product.id.replace(/^taobao:/, '');
       if (!customChart && api && /^\d{5,20}$/.test(external)) {
         const result = await api.post<{ chart: ProductSizeChart; note: string }>(
-          '/products/' + encodeURIComponent(external) + '/auto-size-chart', {});
+          '/products/' + encodeURIComponent(external) + '/auto-size-chart', refresh ? {refresh:true} : {});
         const data = computeSizeRecommendation(fitProfile, product, result.chart);
         data.caveat = data.caveat + ' ' + result.note;
         return { data, provenance: 'live' as const, notice: result.note };

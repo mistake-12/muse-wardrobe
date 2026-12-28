@@ -254,7 +254,7 @@ export function recommendSize({
         ? 'shoes'
         : 'top';
   const body = bodyTarget(normalizeBodyArchive(profile.body_measurements), category ?? inferred, shoeLengthBasis);
-  if (ref && isFeedbackReference(ref) && !referenceGarmentId &&
+  if (ref && !referenceGarmentId &&
     primary.some(key => body.measurements[key] && comparableDimensions.includes(key))) ref = null;
   const baseline = ref ?? body;
   if (ref) {
@@ -269,7 +269,7 @@ export function recommendSize({
     result.ease_allowance_cm = baseline.ease_cm;
     result.explanation = baseline.category === 'shoes'
       ? shoeLengthBasis === 'recommended_foot' ? '与商家建议脚长直接匹配，鞋型仍需核对。' : '按较长一只脚的脚长加上 1 cm 留量估算，鞋宽与鞋型会影响实际合脚度。'
-      : '缺少同类参考衣物，已根据人体测量值加上品类放松量估算成衣目标尺寸，再与商家尺码表比较。';
+      : '根据人体测量值及品类放松量估算成衣目标尺寸，再与商家尺码表比较。';
   }
   const target = normalizeReferenceGarment({
     ...baseline,

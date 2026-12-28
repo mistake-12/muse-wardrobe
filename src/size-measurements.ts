@@ -49,8 +49,15 @@ export function sizeColumns(category?: string | null, rows: ProductSizeRow[] = [
 export const GIRTH_KEYS: ChartMeasureKey[] = ['chestCm', 'waistCm', 'hipCm'];
 
 export function chartUnit(chart: ProductSizeChart, key: ChartMeasureKey): ChartUnit {
-  if (chart.fieldUnits?.[key]) return chart.fieldUnits[key]!;
-  return !chart.unit || chart.unit === 'unknown' ? 'cm' : chart.unit;
+  const declared = chart.fieldUnits?.[key] ?? chart.unit ?? 'unknown';
+  if (key === 'footLengthCm') return declared === 'unknown' ? 'cm' : declared;
+  if (chart.source === 'ocr_image') {
+    const values = chart.rows.flatMap(row => row[key] == null ? [] : [row[key]!]);
+    const plausible = (v: number) => !suspiciousDimension(key, v);
+    if (declared === 'unknown') return 'cm';
+    if (declared === 'mm' && values.length && values.every(v => plausible(v)) && values.every(v => !plausible(v / 10))) return 'cm';
+  }
+  return declared === 'unknown' ? 'cm' : declared;
 }
 
 export function chartMethod(chart: ProductSizeChart, key: ChartMeasureKey): ChartMeasureMethod {
@@ -79,7 +86,11 @@ export function convertedValue(value: number, unit: ChartUnit, method: ChartMeas
 }
 
 export function suspiciousDimension(key: ChartMeasureKey, cm: number): boolean {
-  return cm <= 0 || (key === 'shoulderCm' ? cm < 20 || cm > 90 : key === 'footLengthCm' ? cm > 50 : cm > 300);
+  if (key === 'shoulderCm') return cm < 20 || cm > 90;
+  if (key === 'footLengthCm') return cm <= 0 || cm > 50;
+  if (key === 'sleeveCm') return cm < 10 || cm > 100;
+  if (key === 'lengthCm') return cm < 15 || cm > 160;
+  return cm < 25 || cm > 300;
 }
 
 export function normalizeMerchantChart(chart: ProductSizeChart, category?: string | null) {
@@ -97,9 +108,17 @@ export function normalizeMerchantChart(chart: ProductSizeChart, category?: strin
       const unit = chartUnit(chart, key);
       if (method === 'unknown' && !chart.reviewChoice) pending.add(label + '尺寸量法不明确');
       if (unit === 'unknown' && !chart.reviewChoice) pending.add(label + '单位');
-      if (!chart.reviewChoice && raw.reviewFields?.includes(key)) pending.add(raw.sizeLabel + '码' + label + '数值');
-      const cm = convertedValue(value, unit, method);
-      if (cm == null || raw.reviewFields?.includes(key)) continue;
+
+      let cm = convertedValue(value, unit, method);
+      // OCR occasionally drops a decimal point. Correct only a tenfold outlier
+      // whose corrected value falls inside the field's plausible range.
+      const recovered = chart.source === 'ocr_image' && cm != null && suspiciousDimension(key, cm) &&
+        cm >= 300 && !suspiciousDimension(key, cm / 10);
+      if (recovered && cm != null) cm = Math.round(cm) / 10;
+      if (cm == null || (raw.reviewFields?.includes(key) && !recovered)) {
+        if (!chart.reviewChoice && raw.reviewFields?.includes(key)) pending.add(raw.sizeLabel + '码' + label + '数值');
+        continue;
+      }
       if (suspiciousDimension(key, cm)) {
         if (!chart.reviewChoice) pending.add(raw.sizeLabel + '码' + label + '数值');
         continue;

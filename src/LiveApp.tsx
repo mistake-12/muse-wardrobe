@@ -34,7 +34,7 @@ import {
   type Scene,
   type Task,
 } from './api/client';
-import { createMuse2Client } from './api/muse2Client';
+import { adaptBackendProduct, createMuse2Client } from './api/muse2Client';
 import {
   draftBody,
   draftContent,
@@ -91,7 +91,7 @@ import { WardrobeHub } from './surfaces/WardrobeHub';
 import { ProfileHub } from './surfaces/ProfileHub';
 import { FittingRoomOverlay } from './surfaces/FittingRoomOverlay';
 import { SizeConsultantModal } from './surfaces/SizeConsultantModal';
-import { openSizeConsultantState, type SizeConsultantOpenOptions, type SizeConsultantState } from './surfaces/size-entry.ts';
+import { ownedFeedbackChart, openSizeConsultantState, type SizeConsultantOpenOptions, type SizeConsultantState } from './surfaces/size-entry.ts';
 import { ProductAfterBuyingSheet } from './surfaces/ProductAfterBuyingSheet';
 import './live.css';
 import './surfaces/surfaces.css';
@@ -162,8 +162,8 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
   const recommendSizeForModal = useCallback(async (
     profile: Parameters<typeof muse2Client.recommendSize>[0],
     product: Parameters<typeof muse2Client.recommendSize>[1],
-    chart?: Parameters<typeof muse2Client.recommendSize>[2],
-  ) => (await muse2Client.recommendSize(profile, product, chart)).data, [muse2Client]);
+    chart?: Parameters<typeof muse2Client.recommendSize>[2], refresh?: boolean,
+  ) => (await muse2Client.recommendSize(profile, product, chart, refresh)).data, [muse2Client]);
 
   const [page, setPage] = useState<Page>(() =>
     normalizeScreen(
@@ -1378,6 +1378,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           products={products}
           diagnosis={diagnosis}
           referenceGarmentCount={fitProfile.referenceGarments.length}
+          onRecordFitFeedback={(garment) => openSizeConsultant(adaptBackendProduct({id:garment.id,externalId:garment.id,title:garment.name,category:garment.category}), {feedback:true,suggestedSize:garment.labelSize,ownedChart:ownedFeedbackChart(garment)})}
           provenance="live"
           onAddSingle={() => {
             setUploadError('');
@@ -1948,6 +1949,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             initialProduct={sizeModal.product}
             initialFeedback={sizeModal.options?.feedback}
             initialSuggestedSize={sizeModal.options?.suggestedSize}
+            ownedChart={sizeModal.options?.ownedChart}
             onRecommend={recommendSizeForModal}
             onImportReference={(url) => muse2Client.importReferenceSizeChart(url)}
             onClose={() => setSizeModal({ open: false })}

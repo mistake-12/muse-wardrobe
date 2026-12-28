@@ -93,7 +93,7 @@ test('Size Consultant compares garment-to-garment cm deltas, handles missing cha
   const leather = products.find((p) => p.id === 'prod-brown-leather');
   const boots = products.find((p) => p.id === 'prod-chelsea-boots');
 
-  const coatRec = computeSizeRecommendation(fitProfile, leather);
+  const coatRec = computeSizeRecommendation({...fitProfile, bodyMeasurements:{}}, leather);
   assert.equal(coatRec.recommendedSize, 'L');
   assert.equal(coatRec.confidence, 'medium');
   assert.equal(coatRec.deltas.find((d) => d.key === 'chest')?.deltaText, '+2cm');
@@ -233,7 +233,7 @@ test('Size card actions use the precise product identity and open the correct en
 
 test('Confirmed purchase feedback changes the next webpage recommendation and revocation restores it', () => {
   const product = createInitialProducts().find((p) => p.id === 'prod-brown-leather');
-  const fit = {...createInitialFitProfile(), fitPreference:'fitted'};
+  const fit = {...createInitialFitProfile(), bodyMeasurements:{}, fitPreference:'fitted'};
   const chart = { source:'user_upload', unit:'cm', measurementMethod:'garment_circumference',
     rows:[{sizeLabel:'M',chestCm:112},{sizeLabel:'L',chestCm:114}] };
   const first = computeSizeRecommendation(fit,product,chart);
@@ -250,6 +250,24 @@ test('Confirmed purchase feedback changes the next webpage recommendation and re
   assert.equal(computeSizeRecommendation(accumulated,product,chart).recommendedSize,'L');
   const revoked = applyFitFeedbackToProfile(two,{...input,garmentOrProductId:'p2',feedbackId:two.fitFeedback[0].id,revoke:true,tags:[]});
   assert.equal(computeSizeRecommendation(revoked,product,chart).recommendedSize,'M');
+});
+
+test('OCR clothing dimensions recover spurious millimeters and decimal points; body measurements take priority', () => {
+  const product = {id:'shirt',title:'衬衫',category:'top'};
+  const rows = [{sizeLabel:'M',chestCm:104,lengthCm:71.5,sleeveCm:61},{sizeLabel:'L',chestCm:108,lengthCm:73,sleeveCm:62}];
+  const chart = {source:'ocr_image',unit:'mm',measurementMethod:'mixed',rows};
+  const normalized = normalizeMerchantChart(chart,'top');
+  assert.equal(normalized.rows[0].chestCm,104);
+  assert.equal(normalized.rows[0].lengthCm,71.5);
+  assert.equal(normalized.rows[0].sleeveCm,61);
+  const typo = {...chart,unit:'cm',rows:[{sizeLabel:'S',chestCm:98,lengthCm:73,sleeveCm:595,reviewFields:['sleeveCm']}]};
+  assert.equal(normalizeMerchantChart(typo,'top').rows[0].sleeveCm,59.5);
+  const unknown = {...chart,unit:'unknown',fieldUnits:{lengthCm:'unknown'},rows:[{sizeLabel:'XL',chestCm:126,lengthCm:67,sleeveCm:59}]};
+  assert.equal(normalizeMerchantChart(unknown,'top').rows[0].lengthCm,67);
+  assert.equal(normalizeMerchantChart(unknown,'top').rows[0].sleeveCm,59);
+  const fit = {revision:1,bodyMeasurements:{heightCm:182,weightKg:90,chestCm:98},fitPreference:'fitted',fitFeedback:[],referenceGarments:[{id:'oversized',name:'宽松参考衣',category:'top',labelSize:'XL',measurementsCm:{chest:130,length:62}}]};
+  assert.equal(computeSizeRecommendation(fit,product,chart).recommendedSize,'M');
+  assert.equal(parseRowChart('尺码 衣长','M 65\nL 67')[1].lengthCm,67);
 });
 
 test('Body archive keeps live write failures visible to the editor', async () => {

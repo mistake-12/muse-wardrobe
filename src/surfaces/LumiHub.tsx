@@ -502,6 +502,7 @@ function LumiHubView({
 
   const openCardSize = async (action: GenerativeCardAction, card?: GenerativeCard) => {
     const options = sizeActionOptions(action, card);
+    if (options?.feedback) { onNotify("请在我的衣橱中打开已购单品记录实穿反馈"); return; }
     const target = (typeof action.payload?.productId === 'string' && action.payload.productId) ||
       (card?.type === 'SizeCard' ? card.data.recommendation?.productId : undefined) || action.targetRef;
     const cardProduct = card?.type === 'ProductCard' ? card.data.product : undefined;
