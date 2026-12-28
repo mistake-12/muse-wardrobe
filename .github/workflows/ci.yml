@@ -25,12 +25,10 @@ jobs:
           POSTGRES_PASSWORD: muse_local_dev
           POSTGRES_DB: muse_test
         ports:
-          - 55432:5432
+          - 5432/tcp
         options: >-
           --health-cmd "pg_isready -U muse -d muse_test"
           --health-interval 3s --health-timeout 3s --health-retries 20
-    env:
-      TEST_DATABASE_URL: postgres://muse:muse_local_dev@127.0.0.1:55432/muse_test
     steps:
       - uses: actions/checkout@v7
         with:
@@ -41,3 +39,5 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+        env:
+          TEST_DATABASE_URL: postgres://muse:muse_local_dev@127.0.0.1:${{ job.services.postgres.ports[5432] }}/muse_test
