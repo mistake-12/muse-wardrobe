@@ -35,11 +35,12 @@ export interface IkawnMirrorClient {
 }
 
 export interface IkawnMirrorSdkModule {
-  prepareMirrorRuntime?: () => void;
+  prepareMirrorRuntime?: () => void | Promise<unknown>;
   createMirrorClient: (options: {
-    token?: string;
-    sessionToken?: string;
-    apiKeyProvider?: () => Promise<string>;
+    sessionProvider: (options: { capability: IkawnCapability; queue?: boolean }) => Promise<Record<string, unknown>>;
+    onStage?: (event: { stage: string; elapsed_ms?: number }) => void;
+    onQueue?: (event: { position?: number; status?: string }) => void;
+    onError?: (error: unknown) => void;
   }) => IkawnMirrorClient;
 }
 
@@ -56,8 +57,12 @@ export interface StartIkawnMirrorOptions {
   capability?: IkawnCapability;
   sdkUrl?: string | null;
   sessionToken?: string | null;
+  sdkSession?: Record<string, unknown> | null;
   initialPayload: IkawnMirrorSetPayload;
   onRemoteStream?: (stream: MediaStream) => void;
+  onStage?: (stage: string) => void;
+  onQueue?: (position: number | null) => void;
+  onError?: (error: unknown) => void;
   onLocalStream?: (stream: MediaStream | null) => void;
   signal?: AbortSignal;
   loadSdk?: (sdkUrl: string) => Promise<IkawnMirrorSdkModule>;
@@ -80,19 +85,27 @@ export function isAllowedIkawnSdkUrl(url: string | null | undefined): boolean {
   }
 }
 
-async function resolveReferenceImage(
+export async function resolveReferenceImage(
   payload: IkawnMirrorSetPayload,
   fetchImageBlob?: (url: string) => Promise<Blob>,
-): Promise<Blob | File | string | undefined> {
-  if (payload.referenceImage instanceof Blob) return payload.referenceImage;
-  const url = payload.referenceImageUrl || (typeof payload.referenceImage === 'string' ? payload.referenceImage : undefined);
-  if (!url) return undefined;
-  if (fetchImageBlob) return fetchImageBlob(url);
-  if (typeof fetch === 'function') {
-    const res = await fetch(url);
-    if (res.ok) return res.blob();
+  signal?: AbortSignal,
+): Promise<Blob> {
+  let blob: Blob;
+  if (payload.referenceImage instanceof Blob) blob = payload.referenceImage;
+  else {
+    const url = payload.referenceImageUrl || (typeof payload.referenceImage === 'string' ? payload.referenceImage : undefined);
+    if (!url) throw new Error('IKAWN_REFERENCE_MISSING');
+    if (fetchImageBlob) blob = await fetchImageBlob(url);
+    else {
+      const response = await fetch(url, { signal });
+      if (!response.ok) throw new Error('IKAWN_REFERENCE_DOWNLOAD_FAILED');
+      blob = await response.blob();
+    }
   }
-  return url;
+  if (!['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif'].includes(blob.type) || !blob.size || blob.size > 10 * 1024 * 1024) {
+    throw new Error('IKAWN_REFERENCE_INVALID');
+  }
+  return blob;
 }
 
 export async function startIkawnMirrorSession(
@@ -117,8 +130,8 @@ export async function startIkawnMirrorSession(
     };
   }
 
-  if (!options.sessionToken) {
-    throw new Error('IKAWN_SESSION_TOKEN_MISSING');
+  if (!options.sdkSession) {
+    throw new Error('IKAWN_SESSION_DATA_MISSING');
   }
   const sdkUrl = options.sdkUrl || 'https://api.ikawn.com/sdk/mirror.js';
   if (!isAllowedIkawnSdkUrl(sdkUrl)) {
@@ -132,14 +145,12 @@ export async function startIkawnMirrorSession(
   const release = async () => {
     if (released) return;
     released = true;
-    try {
-      await liveHandle?.disconnect();
-    } finally {
-      liveHandle = null;
-      localStream?.getTracks().forEach((track) => track.stop());
-      localStream = null;
-      options.onLocalStream?.(null);
-    }
+    const handle = liveHandle;
+    liveHandle = null;
+    localStream?.getTracks().forEach((track) => track.stop());
+    localStream = null;
+    options.onLocalStream?.(null);
+    await handle?.disconnect();
   };
 
   options.signal?.addEventListener(
@@ -155,16 +166,18 @@ export async function startIkawnMirrorSession(
       ? await options.loadSdk(sdkUrl)
       : ((await import(/* @vite-ignore */ sdkUrl)) as IkawnMirrorSdkModule);
 
-    sdk.prepareMirrorRuntime?.();
+    await sdk.prepareMirrorRuntime?.();
 
     localStream = await (options.captureCamera
       ? options.captureCamera()
       : navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 30 } },
           audio: false,
         }));
 
     if (released || options.signal?.aborted) {
+      localStream.getTracks().forEach((track) => track.stop());
+      localStream = null;
       await release();
       throw new DOMException('Aborted', 'AbortError');
     }
@@ -172,11 +185,13 @@ export async function startIkawnMirrorSession(
     options.onLocalStream?.(localStream);
 
     const mirror = sdk.createMirrorClient({
-      token: options.sessionToken,
-      sessionToken: options.sessionToken,
+      sessionProvider: async () => options.sdkSession!,
+      onStage: ({ stage }) => { if (!released) options.onStage?.(stage); },
+      onQueue: ({ position }) => { if (!released) options.onQueue?.(position ?? null); },
+      onError: (error) => { if (!released) options.onError?.(error); },
     });
 
-    const initialRef = await resolveReferenceImage(options.initialPayload, options.fetchImageBlob);
+    const initialRef = await resolveReferenceImage(options.initialPayload, options.fetchImageBlob, options.signal);
 
     liveHandle = await mirror.connect(localStream, {
       capability: options.capability || 'tryon',
@@ -188,7 +203,9 @@ export async function startIkawnMirrorSession(
       },
     });
 
-    if (released) {
+    if (released || options.signal?.aborted) {
+      await liveHandle.disconnect();
+      liveHandle = null;
       await release();
       throw new DOMException('Aborted', 'AbortError');
     }
@@ -197,7 +214,7 @@ export async function startIkawnMirrorSession(
       mode: 'live_inference',
       async setGarment(nextPayload: IkawnMirrorSetPayload) {
         if (released || !liveHandle) throw new Error('IKAWN_SESSION_RELEASED');
-        const nextRef = await resolveReferenceImage(nextPayload, options.fetchImageBlob);
+        const nextRef = await resolveReferenceImage(nextPayload, options.fetchImageBlob, options.signal);
         await liveHandle.set({
           ...(nextRef ? { referenceImage: nextRef } : {}),
           ...(nextPayload.prompt ? { prompt: nextPayload.prompt } : {}),

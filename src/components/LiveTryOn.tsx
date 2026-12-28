@@ -17,6 +17,7 @@ import {
   personInputKeys,
   preparePersonAsset,
   restorePersonSelection,
+  restorePersonalPhotoSelection,
   samePersonInput,
   type PersonSelection,
   type PersonSource,
@@ -32,6 +33,9 @@ type Props = {
   onBack: () => void;
   onSaveOutfit: () => Promise<void>;
   sourceTaskId?: string;
+  embedded?: boolean;
+  personalPhotoOnly?: boolean;
+  onChooseGarment?: (slot: SlotName, id: string) => void;
   onTaskChange?: (task: Task | null, sourceTaskId?: string) => void;
 };
 
@@ -49,12 +53,12 @@ export default function LiveTryOn(p: Props) {
   const cacheKey = inputKeys.upload;
   const [selection, setSelection] = useState<PersonSelection>(() => {
     try {
-      return restorePersonSelection(
+      return (p.personalPhotoOnly ? restorePersonalPhotoSelection : restorePersonSelection)(
         JSON.parse(localStorage.getItem(inputKeys.selection) || "null"),
         localStorage.getItem(cacheKey),
       );
     } catch {
-      return restorePersonSelection(null, localStorage.getItem(cacheKey));
+      return (p.personalPhotoOnly ? restorePersonalPhotoSelection : restorePersonSelection)(null, localStorage.getItem(cacheKey));
     }
   });
   const [mode, setMode] = useState<"single" | "outfit">("outfit");
@@ -107,7 +111,7 @@ export default function LiveTryOn(p: Props) {
         .get<MediaAsset>(`/media/${id}`)
         .then(setPerson)
         .catch(() => {
-          setError("上次上传的照片暂不可用，可重新上传或选用默认模特。");
+          setError("上次上传的照片暂不可用，请重新上传自己的照片。");
         });
   }, [p.api, cacheKey]);
 
@@ -276,12 +280,12 @@ export default function LiveTryOn(p: Props) {
   const slotEntries = Object.entries(p.draft.slots);
 
   return (
-    <div className="live-page live-tryon-clean">
+    <div className={p.embedded ? "live-tryon-clean m2-photo-workspace" : "live-page live-tryon-clean"}>
       <header className="live-tryon-header">
-        <button type="button" onClick={p.onBack} aria-label="返回今日搭配">
+        {!p.embedded && <button type="button" onClick={p.onBack} aria-label="返回今日搭配">
           <ArrowLeft size={20} />
-        </button>
-        <h1>虚拟试穿</h1>
+        </button>}
+        <h1>{p.personalPhotoOnly ? '我的照片试穿' : '虚拟试穿'}</h1>
         {result && (
           <button
             type="button"
@@ -414,12 +418,13 @@ export default function LiveTryOn(p: Props) {
         <div className="live-control-row">
           <span className="live-control-label">人物</span>
           <div className="live-seg-group" role="tablist" aria-label="选择试穿人物">
-            {(
-              [
-                ["female", "女模特"],
-                ["male", "男模特"],
-                ["upload", "我的照片"],
-              ] as const
+            {(p.personalPhotoOnly
+              ? ([["upload", "我的照片"]] as const)
+              : ([
+                  ["female", "女模特"],
+                  ["male", "男模特"],
+                  ["upload", "我的照片"],
+                ] as const)
             ).map(([src, label]) => (
               <button
                 key={src}
@@ -476,6 +481,26 @@ export default function LiveTryOn(p: Props) {
           </div>
         </div>
 
+        {p.onChooseGarment && (
+          <div className="live-photo-garment-picker">
+            <strong>从我的衣橱选衣服</strong>
+            {(Object.keys(slotNames) as SlotName[]).map((slot) => {
+              const available = p.items.filter((item) => item.category === slotNames[slot]);
+              if (!available.length) return null;
+              return <label key={slot}>
+                <span>{slotNames[slot]}</span>
+                <select aria-label={`选择试穿${slotNames[slot]}`} value={p.draft.slots[slot]?.ref_id || ''}
+                  disabled={busy || c.submitting || !!active || c.pending}
+                  onChange={(event) => { p.onChooseGarment?.(slot, event.target.value); if (event.target.value) setTarget(slot); }}>
+                  <option value="">不选择</option>
+                  {available.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              </label>;
+            })}
+            {!p.items.length && <p>衣橱还没有衣服，请先到「衣橱」添加衣物照片，再回来试穿。</p>}
+          </div>
+        )}
+
         {slotEntries.length > 0 && (
           <div className="live-garment-strip" aria-label="选择搭配中的单品">
             {slotEntries.map(([slot, ref]) => {
@@ -508,7 +533,7 @@ export default function LiveTryOn(p: Props) {
       </div>
 
       {!p.enabled && (
-        <p className="live-stale">试穿服务暂未开启，你仍可自由整理衣橱与搭配。</p>
+        <p className="live-stale" role="status">照片试穿服务暂未开启，请联系管理员。你仍可选择照片和衣服进行预览。</p>
       )}
       {(error || message) && (
         <p
@@ -544,10 +569,10 @@ export default function LiveTryOn(p: Props) {
             : "生成上身效果"}
       </button>
 
-      {active && <TaskStatus controller={c} />}
+      {(c.task || c.pending || c.error || c.submitting) && <TaskStatus controller={c} />}
 
       <p className="live-tryon-footnote">
-        试穿效果仅用于搭配风格参考，实际版型请以尺码建议为准。
+        点击生成后，所选照片将上传用于本次试穿。效果仅供搭配参考，实际版型请结合尺码建议。
       </p>
     </div>
   );

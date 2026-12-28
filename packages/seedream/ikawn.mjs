@@ -8,10 +8,11 @@ function sessionPath(id, suffix = '') {
     throw new TypeError('Invalid iKawn session id');
   return '/sessions/' + id + suffix;
 }
-function failure(status) {
+function failure(status, reason = null) {
   return Object.assign(new Error('iKawn Mirror request failed'), {
     status,
     code: 'ikawn_request_failed',
+    reason,
   });
 }
 
@@ -67,8 +68,14 @@ export class IkawnMirrorClient {
         signal: AbortSignal.timeout(this.#timeout),
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
-    } catch {
-      throw failure(null);
+    } catch (error) {
+      // Do not log fetch options, response bodies, API keys or scoped tokens.
+      const code = error?.cause?.code ?? error?.code;
+      const reason = ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET',
+        'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'CERT_HAS_EXPIRED',
+        'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'SELF_SIGNED_CERT_IN_CHAIN'].includes(code)
+        ? code : error?.name === 'TimeoutError' ? 'TIMEOUT' : 'NETWORK';
+      throw failure(null, reason);
     }
     const status = response.status;
     if (status === 409 || status === 429) {
@@ -93,7 +100,7 @@ export class IkawnMirrorClient {
         JSON.stringify(result, (name, value) => {
           if (
             name.includes(this.#apiKey) ||
-            /authorization|api[_-]?key|credential|secret|debug|headers|diagnostic/i.test(
+            /authorization|api[_-]?key|secret|debug|headers|diagnostic/i.test(
               name,
             )
           )
@@ -137,7 +144,8 @@ export class IkawnMirrorClient {
       throw new TypeError('Invalid Mirror session options');
     return this.#request(
       '/sessions',
-      { capability, queue, model, resolution },
+      { capability, queue, ...(model?.trim() ? { model: model.trim() } : {}),
+        ...(resolution ? { resolution } : {}) },
       idempotencyKey,
     );
   }

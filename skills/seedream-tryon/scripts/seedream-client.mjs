@@ -245,7 +245,7 @@ export function buildSeedreamRequest(
       size: '2K',
       output_format: 'png',
       background: 'opaque',
-      response_format: 'url',
+      response_format: "b64_json",
       watermark: true,
     },
     metadata: {

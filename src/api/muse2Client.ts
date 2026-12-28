@@ -154,6 +154,11 @@ export function normalizeRealtimeSession(raw: unknown): RealtimeTryOnSession {
     modelName,
     sdkUrl: (c.sdkUrl as string | null) ?? null,
     sessionToken: ((c.sessionToken ?? c.clientToken) as string | null) ?? null,
+    // Recursive snake-to-camel conversion would corrupt the SDK wire contract.
+    sdkSession: raw && typeof raw === 'object'
+      ? (((raw as Record<string, unknown>).sdk_session ??
+          (raw as Record<string, unknown>).sdkSession) as Record<string, unknown> | null) ?? null
+      : null,
     queuePosition: typeof c.queuePosition === 'number' ? c.queuePosition : null,
     expiresAt: typeof c.expiresAt === 'string' ? c.expiresAt : undefined,
     releasedAt: (c.releasedAt as string | null) ?? null,
@@ -1076,8 +1081,7 @@ export function createMuse2Client(options: {
         });
       }
 
-      return tryLive(
-        async () => {
+      return (async (): Promise<Muse2Result<RealtimeTryOnSession>> => {
           const raw = await api!.post<unknown>('/realtime-tryon-sessions', {
             provider: 'ikawn',
             capability: input.capability || 'tryon',
@@ -1089,11 +1093,8 @@ export function createMuse2Client(options: {
             reference_image_url: input.referenceImageUrl ?? null,
             prompt: input.prompt ?? null,
           });
-          return normalizeRealtimeSession(raw);
-        },
-        () => safeSession,
-        '后端 iKawn Mirror 实时会话尚未启用，已自动回退到安全预览模式（零额度消耗）',
-      );
+          return { data: normalizeRealtimeSession(raw), provenance: 'live' };
+      })();
     },
 
     switchRealtimeTryonGarment(sessionId, payload, executionMode) {

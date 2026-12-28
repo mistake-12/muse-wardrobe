@@ -1193,6 +1193,7 @@ export interface RealtimeTryOnSession {
   modelName: 'ikawn-mirror' | 'ikawn-mirror-pro-1' | 'seedream-photo';
   sdkUrl?: string | null;
   sessionToken?: string | null;
+  sdkSession?: Record<string, unknown> | null;
   queuePosition?: number | null;
   lastVoicePrompt?: string;
   expiresAt?: string;

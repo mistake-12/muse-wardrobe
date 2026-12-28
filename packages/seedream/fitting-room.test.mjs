@@ -307,3 +307,22 @@ test('lost teardown reconciles with getSession before a second end and keeps edi
     ['POST', 'POST', 'GET', 'POST'],
   );
 });
+
+
+test('blank model is omitted so iKawn can choose its supported default', async () => {
+  const { client, calls } = offline([[201, remote]]);
+  await client.createSession({ model: '   ' });
+  assert.equal(Object.hasOwn(calls[0].body, 'model'), false);
+});
+
+test('transport failures retain only a safe diagnostic classification', async () => {
+  const key = randomUUID();
+  const client = new IkawnMirrorClient({ apiKey: key, fetchImpl: async () => {
+    throw Object.assign(new Error(key), { cause: { code: 'ENOTFOUND', detail: key } });
+  }});
+  await assert.rejects(client.createSession(), error => {
+    assert.equal(error.reason, 'ENOTFOUND');
+    assert.equal(JSON.stringify(error).includes(key), false);
+    return true;
+  });
+});
