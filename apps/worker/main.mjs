@@ -77,7 +77,7 @@ try {
     if (Date.now() - lastMaintenance > 30000) {
       if (config.schedulerEnabled) await enqueueDueRecommendations(pool);
       await worker.cleanupMedia();
-      if (qoder) await syncMemoryJobs({ pool, client: qoder });
+      if (qoder && config.memoryEnabled) await syncMemoryJobs({ pool, client: qoder, includeStyle:config.dreamHistoryIsolationVerified });
       lastMaintenance = Date.now();
     }
     if (!ran) await new Promise((r) => setTimeout(r, 500));

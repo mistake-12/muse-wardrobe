@@ -1,3 +1,4 @@
+import {weeklyPlan} from '../../packages/scheduler/weekly-plan.mjs';
 import { advanceDreamHistory } from '../../packages/qoder/dream-history.mjs';
 import { compatible, wardrobeGaps } from '../../packages/scheduler/shared.mjs';
 import { randomUUID } from "node:crypto";
@@ -348,7 +349,7 @@ async function taskResult(db, task, services, schedule, history, weeklySource) {
   const budgetFen = caps.length ? Math.min(...caps) : undefined;
   if (type === "proactive_buyer" && input.automatic) {
     const owned = wardrobe.filter(isGarmentWearable);
-    const gap = wardrobeGaps(owned)[0];
+    const gap = wardrobeGaps(owned).find(g=>g.category===weeklySource?.category);
     const candidateProducts = (weeklySource?.result?.data ?? [])
       .filter((row) => row.title && row.currency === "CNY" && row.price != null && row.listed_price_in_range)
       .map((row) => ({
@@ -362,7 +363,7 @@ async function taskResult(db, task, services, schedule, history, weeklySource) {
         category:garmentSignals(row).slot,source:"everyinfra",
       }))
       .filter((product) => product.category === gap?.category &&
-        owned.filter((g) => compatible(product,g)).length >= 2);
+        new Set(owned.filter((g) => compatible(product,g)).map(g=>g.id)).size >= 2);
     return runWeeklyPersonalBuyer({ wardrobe, styleProfile, candidateProducts, budgetFen, maxItems:1, now:input.date });
   }
   const candidates =
@@ -632,25 +633,20 @@ export class Worker {
         AND s.revision=$3 AND (s.ends_at IS NULL OR s.ends_at>now())`,
       [current.schedule_id,current.owner_id,current.input_snapshot.schedule_revision]);
       if (!schedule) return null;
-      const prior = await one(db,`SELECT id,status,result FROM tasks WHERE owner_id=$1
+      const prior = await one(db,`SELECT id,status,result,input_snapshot->>'gap_category' AS category FROM tasks WHERE owner_id=$1
         AND type='product_search' AND input_snapshot->>'parent_task_id'=$2`,[current.owner_id,current.id]);
       if (prior) return prior;
       const owned = (await wardrobeFor(db,current.owner_id)).filter(isGarmentWearable);
-      const gap = wardrobeGaps(owned)[0];
-      if (!gap || owned.filter((g) => g.category !== gap.category).length < 2) return null;
-      const saved = await one(db,`SELECT snapshot FROM saved_items WHERE owner_id=$1
-        AND bucket IN ('inspiration','wishlist_product') ORDER BY created_at DESC LIMIT 1`,[current.owner_id]);
-      const labels = { top:"上装",bottom:"裤装",shoes:"鞋",coat:"外套",bag:"包" };
-      const hint = saved?.snapshot?.style_tag ?? saved?.snapshot?.style_label ?? "";
-      const month = new Date(current.input_snapshot.date).getUTCMonth();
-      const season = ["冬季","春季","夏季","秋季"][Math.floor(((month+1)%12)/3)];
+      if (schedule.budget_cap_fen===0) return null;
+      const gap=await weeklyPlan(db,current.owner_id,owned,current.input_snapshot.date);
+      if(!gap)return null;
       const args = productInput({
-        keyword:[season,labels[gap.category],String(hint).slice(0,20)].filter(Boolean).join(" "),
+        keyword:gap.keyword,
         max_price:(schedule.budget_cap_fen ?? 50000)/100,
       },current.owner_id);
       const id = randomUUID();
       await db.query("INSERT INTO tasks(id,owner_id,type,status,input_snapshot) VALUES($1,$2,'product_search','queued',$3)",[
-        id,current.owner_id,{ ...args,cache_key:"everyinfra:"+args.cache_key,everyinfra_weekly:true,parent_task_id:current.id },
+        id,current.owner_id,{ ...args,cache_key:"everyinfra:"+args.cache_key,gap_category:gap.category,everyinfra_weekly:true,parent_task_id:current.id },
       ]);
       await emitEvent(db,id,"task.updated",{task_id:id,status:"queued"});
       return {id,status:"queued"};
@@ -665,7 +661,7 @@ export class Worker {
     let history;
     if (task.type === "dream_review" && task.confirmed_at && task.input_snapshot.scope === "full_history" && !task.cancel_requested_at) {
       const user = await one(this.pool,"SELECT deleting FROM users WHERE id=$1",[task.owner_id]);
-      if (!user?.deleting && this.config.dreamEnabled && this.config.dreamHistoryIsolationVerified && this.qoder) {
+      if (user && !user.deleting && this.config.memoryEnabled && this.config.dreamEnabled && this.config.dreamHistoryIsolationVerified && this.qoder) {
         history = await advanceDreamHistory({ pool:this.pool,client:this.qoder,owner:task.owner_id,taskId:task.id,config:this.config });
         if (history.status === "running") return this.update(task,{ status:"running",stage:null,next_run_at:new Date(Date.now()+5000) });
         if (history.status === "unconfirmed" || history.status === "failed")

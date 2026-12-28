@@ -33,7 +33,7 @@ try {
   if (command === 'sync')
     result = { synced: await syncMemoryJobs({ pool, client }) };
   if (command === 'dream') {
-    if (!config.dreamEnabled)
+    if (!config.memoryEnabled || !config.dreamEnabled || !config.dreamHistoryIsolationVerified)
       throw new Error(
         'DREAM_ENABLED must be explicitly enabled after tenant isolation validation',
       );
