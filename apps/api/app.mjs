@@ -206,7 +206,7 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
   });
   const route = (method, url, handler, opts = {}) =>
     app.route({ method, url: '/api/v1' + url, ...opts, handler });
-  const idempotent = async (req, reply, work, status = 200) => {
+  const idempotent = async (req, reply, work, status = 200, present) => {
     const key = req.headers['idempotency-key'];
     if (typeof key !== 'string' || !key.trim() || key.length > 200)
       fail(400, 'idempotency_key_required', '需要有效的幂等请求标识');
@@ -233,7 +233,7 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
       );
       return { body, status };
     });
-    return reply.code(out.status).send(out.body);
+    return reply.code(out.status).send(present ? present(out.body, req.user.id) : out.body);
   };
   app.get('/healthz', async () => {
     await pool.query('SELECT 1');

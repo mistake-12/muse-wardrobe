@@ -130,6 +130,8 @@ test('MUSE 2.0 offline contract and persistence', async (t) => {
       return {
         id: 'mirror_1',
         status: 'active',
+        transport_handshake: true,
+        connection: { access_token: 'scoped-for-this-session-only' },
         api_key: secret,
         session_token: 'echo ' + secret,
       };
@@ -550,9 +552,22 @@ test('MUSE 2.0 offline contract and persistence', async (t) => {
       const session = await a('POST', base, options, 201, key);
       assert.deepEqual(await a('POST', base, options, 201, key), session);
       assert.equal(session.session_token, undefined);
+      assert.equal(session.sdk_session.transport_handshake, true);
+      assert.equal(session.sdk_session.connection.access_token, 'scoped-for-this-session-only');
+      assert.equal(JSON.stringify(session).includes(secret), false);
+      const stored = (await pool.query('SELECT data FROM tryon_sessions WHERE id=$1', [session.session_id])).rows[0].data;
+      assert.equal(JSON.stringify(stored).includes('scoped-for-this-session-only'), false);
       await a('POST', base + '/' + session.session_id + '/heartbeat');
       await a('DELETE', base + '/' + session.session_id);
       assert.deepEqual(calls, ['create', 'heartbeat', 'end']);
+      ikawnClient.createSession = async () => ({
+        id: 'mirror_2', status: 'active', session_token: 'temporary',
+        connection: { token: 'temporary', debug: secret }, api_key: secret,
+      });
+      const liveSession = await a('POST', base, options, 201, { 'idempotency-key': 'live-sdk-test' });
+      assert.equal(liveSession.sdk_session.connection.token, 'temporary');
+      assert.ok(!JSON.stringify(liveSession).includes(secret));
+      await a('DELETE', base + '/' + liveSession.session_id);
     },
   );
   await t.test(

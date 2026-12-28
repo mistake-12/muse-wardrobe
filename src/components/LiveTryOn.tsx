@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Bookmark, Camera, Check, Sparkles } from "lucide-react";
+import { ArrowLeft, Bookmark, Camera, Check, Sparkles, Video } from "lucide-react";
 import {
   errorMessage,
   type Api,
@@ -7,6 +7,7 @@ import {
   type MediaAsset,
   type SlotName,
   type Task,
+  type TryonResult,
 } from "../api/client";
 import { slotNames, type Garment } from "../data";
 import { useTask } from "../hooks/useTask";
@@ -31,6 +32,8 @@ type Props = {
   flush: () => Promise<Draft>;
   onBack: () => void;
   onSaveOutfit: () => Promise<void>;
+  onTryResultLive?: (result: TryonResult) => void;
+  requestedScope?: { scope: "single" | "outfit"; slot: SlotName };
   sourceTaskId?: string;
   onTaskChange?: (task: Task | null, sourceTaskId?: string) => void;
 };
@@ -79,6 +82,12 @@ export default function LiveTryOn(p: Props) {
     setMode(taskMode);
     if (taskMode === "single") setTarget(taskTarget as SlotName);
   }, [c.taskId, c.context?.mode, c.context?.targetSlot]);
+
+  useEffect(() => {
+    if (!p.requestedScope) return;
+    setMode(p.requestedScope.scope);
+    setTarget(p.requestedScope.slot);
+  }, [p.requestedScope]);
 
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState("");
@@ -401,6 +410,16 @@ export default function LiveTryOn(p: Props) {
         )}
       </div>
 
+      {p.onTryResultLive && tryonResult && result?.id === tryonResult.result_asset.id &&
+        result.kind === "tryon_result" && result.status === "ready" && result.download_url && (
+          <button
+            type="button"
+            className="m2-fit-live-link"
+            onClick={() => p.onTryResultLive?.({ ...tryonResult, result_asset: result })}
+          >
+            <Video size={16} />用这张图实时试穿
+          </button>
+        )}
       {(stale || differentInput) && (
         <p className="live-tryon-hint">
           {differentInput

@@ -66,6 +66,7 @@ import { PersonalStyling, StylingLook } from './PersonalStyling.tsx';
 import { demoStyling, hasStyling, stylingOutfit } from '../personalStyling.ts';
 import { ProfileHub } from './ProfileHub.tsx';
 import { FittingRoomOverlay } from './FittingRoomOverlay.tsx';
+import { closetLook } from './fittingLook.ts';
 import { SizeConsultantModal } from './SizeConsultantModal.tsx';
 import { ProductAfterBuyingSheet } from './ProductAfterBuyingSheet.tsx';
 import './surfaces.css';
@@ -157,6 +158,7 @@ export function Muse2DemoShell({
     mode: FittingRoomMode;
     product?: MuseProduct | null;
     outfit?: MuseOutfit | null;
+    alternatives?: MuseOutfit[];
   }>({ open: false, mode: 'photo' });
 
   const [sizeModal, setSizeModal] = useState<{
@@ -217,12 +219,14 @@ export function Muse2DemoShell({
     mode?: FittingRoomMode;
     product?: MuseProduct;
     outfit?: MuseOutfit;
+    alternatives?: MuseOutfit[];
   }) => {
     setFittingRoom({
       open: true,
       mode: opts?.mode || 'photo',
       product: opts?.product || null,
       outfit: opts?.outfit || null,
+      alternatives: opts?.alternatives,
     });
   };
 
@@ -872,7 +876,8 @@ export function Muse2DemoShell({
             open={fittingRoom.open}
             initialMode={fittingRoom.mode}
             targetProduct={fittingRoom.product}
-            targetOutfit={fittingRoom.outfit}
+            targetOutfit={fittingRoom.outfit ?? closetLook('today', '今日搭配', sceneState.outfit, new Map(garments.map(g => [g.id, g])))}
+            outfitChoices={[...(fittingRoom.alternatives || []), ...briefingBundle.alternatives]}
             garments={garments}
             products={products}
             virtualCart={virtualCart}

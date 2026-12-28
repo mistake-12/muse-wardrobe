@@ -92,7 +92,7 @@ export interface LumiHubProps {
   discoverFeed: DiscoverFeedItem[];
   initialPrompt?: string;
   onPromptConsumed?: () => void;
-  onOpenFittingRoom: (opts?: { mode?: 'photo' | 'realtime' | 'compare'; product?: MuseProduct; outfit?: MuseOutfit }) => void;
+  onOpenFittingRoom: (opts?: { mode?: 'photo' | 'realtime' | 'compare'; product?: MuseProduct; outfit?: MuseOutfit; alternatives?: MuseOutfit[] }) => void;
   onOpenSizeConsultant: (product?: MuseProduct) => void;
   onOpenProductGain: (product: MuseProduct) => void;
   onAdoptOutfit: (outfit?: MuseOutfit) => void;
@@ -528,6 +528,7 @@ function LumiHubView({
           mode: action.id === 'add_to_fitting_room' ? 'realtime' : 'photo',
           product: isProductTarget ? productFromCard : undefined,
           outfit: targetOutfit,
+          alternatives: card?.type === 'OutfitCard' ? card.data.outfits : undefined,
         });
         return;
       }

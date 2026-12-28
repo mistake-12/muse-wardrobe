@@ -13808,6 +13808,10 @@
             ],
             "format": "uri"
           },
+          "sdk_session": {
+            "type": "object",
+            "description": "仅在实时创建时返回 iKawn SDK 的短期会话与传输参数，保留服务端字段名，不含账户密钥。"
+          },
           "session_token": {
             "type": [
               "string",

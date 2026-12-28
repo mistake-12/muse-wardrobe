@@ -12,11 +12,8 @@ import {
 } from 'lucide-react';
 import type {
   FittingRoomMode,
-  GarmentCategory,
   MuseGarment,
-  MuseOutfit,
   MuseProduct,
-  RealtimeTryOnExecutionMode,
   VirtualCartItem,
 } from '../types/muse2.ts';
 import type { Muse2Client } from '../api/muse2Client.ts';
@@ -24,24 +21,21 @@ import {
   startIkawnMirrorSession,
   type ActiveMirrorSessionController,
 } from './ikawnAdapter.ts';
-import { GarmentThumb } from './GarmentThumb.tsx';
 import { MuseSheet } from './MuseSheet.tsx';
 import { cleanGarmentDisplayTitle, isClothingProductTitle } from '../generative/cards/ProductCard.tsx';
 
-const QUICK_MIRROR_PROMPTS = [
-  '换件更休闲的外套',
-  '下装换成垂感西裤',
-  '更适合微凉通勤',
-];
+import { FittingBadge, FittingLookPicker } from './FittingLookPicker.tsx';
+import {
+  closetPiece, describeMirror, fitSlots, fittingLooks, lookKey, productPiece, replacePiece, selectedPhoto, selectLook, wornPieces,
+  type FitLook, type FitSelection,
+} from './fittingLook.ts';
+import { GarmentImageError, mirrorPayload } from './mirrorReference.ts';
 
-interface SwitchableGarment {
-  id: string;
-  name: string;
-  slot: GarmentCategory | 'full_outfit';
-  source: 'owned' | 'taobao' | 'lumi_outfit';
-  imageUrl: string;
-  priceFen: number | null;
-}
+const QUICK_MIRROR_PROMPTS = [
+  '敞开外套露出内搭',
+  '把上衣塞进腰间',
+  '袖口稍微挽起',
+];
 
 interface CompareLook {
   id: string;
@@ -50,20 +44,16 @@ interface CompareLook {
   image: string;
   accentGarment?: string;
   product?: MuseProduct;
+  selection?: FitSelection;
 }
-
-const MIRROR_SLOTS: ReadonlyArray<{ id: GarmentCategory | 'full_outfit'; label: string }> = [
-  { id: 'coat', label: '外套' },
-  { id: 'top', label: '上装' },
-  { id: 'bottom', label: '下装' },
-  { id: 'shoes', label: '鞋履' },
-];
 
 export interface FittingRoomOverlayProps {
   open: boolean;
   initialMode?: FittingRoomMode;
   targetProduct?: MuseProduct | null;
-  targetOutfit?: MuseOutfit | null;
+  targetOutfit?: FitLook | null;
+  outfitChoices?: FitLook[];
+  resolvePhotoUrl?: (assetId: string) => Promise<string>;
   garments: MuseGarment[];
   products: MuseProduct[];
   virtualCart: VirtualCartItem[];
@@ -75,8 +65,25 @@ export interface FittingRoomOverlayProps {
   onAddProductToCart: (product: MuseProduct) => void;
   onOpenSizeConsultant: (product?: MuseProduct) => void;
   onAskLumi: (prompt: string) => void;
-  onOpenLegacyLiveTryon?: () => void;
+  onOpenLegacyLiveTryon?: (selection: FitSelection) => void;
   onNotify: (msg: string) => void;
+}
+
+function mirrorMessage(error: unknown) {
+  if (error instanceof GarmentImageError) return error.message;
+  const e = error as { name?: string; message?: string; detail?: {code?: string} };
+  if (e?.message === 'IKAWN_NO_GARMENT') return '请先选一套搭配或一件衣物。';
+  if (e?.message === 'IKAWN_PHOTO_UNAVAILABLE') return '这张试穿图已失效或暂时无法读取，请重新生成或换套装。';
+  if (e?.name === 'NotAllowedError' || e?.name === 'SecurityError')
+    return '摄像头权限被拒绝。请在浏览器地址栏的站点设置中允许摄像头，再重试。';
+  if (e?.name === 'NotFoundError') return '未找到摄像头，请连接设备后重试。';
+  if (e?.name === 'NotReadableError') return '摄像头可能被占用，请关闭其他视频应用后重试。';
+  if (e?.name === 'ApiError') return e.detail?.code?.startsWith('realtime_') && e.message ? e.message :
+    '试衣会话创建失败，请刷新页面并检查后端连接。';
+  if (e?.message === 'IKAWN_SDK_UNAVAILABLE') return '无法加载 iKawn 试衣组件，请检查网络后重试。';
+  if (e?.message === 'IKAWN_GARMENT_UNAVAILABLE') return '无法读取这件衣物的图片，请刷新或换一件再试。';
+  if (e?.message === 'IKAWN_PROVIDER_MISSING') return '后端未返回试衣连接参数，请检查服务版本。';
+  return '实时试衣连接中断，请检查网络后重试。';
 }
 
 export function FittingRoomOverlay({
@@ -84,6 +91,8 @@ export function FittingRoomOverlay({
   initialMode = 'photo',
   targetProduct,
   targetOutfit,
+  outfitChoices = [],
+  resolvePhotoUrl,
   garments,
   products,
   ikawnBackendReady,
@@ -98,27 +107,44 @@ export function FittingRoomOverlay({
   const [mode, setMode] = useState<FittingRoomMode>(initialMode);
   const [personModel, setPersonModel] = useState<'female' | 'male' | 'upload'>('female');
   const [uploadedPreview, setUploadedPreview] = useState('');
-  const [photoScope, setPhotoScope] = useState<'outfit' | 'single'>('outfit');
   const [photoView, setPhotoView] = useState<'after' | 'split' | 'before'>('after');
   const [photoSplitPct, setPhotoSplitPct] = useState(50);
   const [photoPreviewGenerated, setPhotoPreviewGenerated] = useState(false);
 
-  // Realtime Mirror State
-  const defaultGarmentId =
-    targetProduct?.id ||
-    targetOutfit?.items?.find((i) => i.slot === 'coat')?.refId ||
-    targetOutfit?.items?.[0]?.refId ||
-    garments.find((g) => g.category === 'coat')?.id ||
-    garments[0]?.id ||
-    'oat';
-
-  const [mirrorSlot, setMirrorSlot] = useState<GarmentCategory | 'full_outfit'>(
-    targetProduct?.category || 'coat',
-  );
-  const [activeMirrorItemId, setActiveMirrorItemId] = useState<string>(defaultGarmentId);
+  // One selection drives the photograph, mirror preview and the actual SDK input.
+  const cleanProducts = useMemo(() => {
+    const filtered = products.filter((p) => isClothingProductTitle(p.title));
+    return filtered.length > 0 ? filtered : products;
+  }, [products]);
+  const catalog = useMemo(() => [
+    ...garments.filter(g => g.lifecycleState !== 'archived').map(closetPiece),
+    ...cleanProducts.map(p => ({ ...productPiece(p), name: cleanGarmentDisplayTitle(p.title, 16) })),
+  ], [garments, cleanProducts]);
+  const choices = useMemo(() => {
+    if (!open) return [];
+    const fallback: FitLook = { id: 'closet', title: '衣橱搭配',
+      items: fitSlots.flatMap(slot => catalog.filter(p => p.source === 'owned' && p.slot === slot).slice(0, 1)) };
+    const base = targetOutfit?.items.length ? targetOutfit : fallback;
+    return fittingLooks([base, ...outfitChoices], catalog);
+  }, [open, targetOutfit, outfitChoices, catalog]);
+  const startingLook = choices[0] || { id: 'empty', title: '选择衣物', items: [] };
+  const [selection, setSelection] = useState<FitSelection>(() => selectLook(startingLook));
+  const photoScope = selection.scope;
+  const activeMirrorItem = selection.look.items.find(item => item.slot === selection.slot);
+  const currentItems = wornPieces(selection);
+  const photo = selectedPhoto(selection);
+  const [freshPhoto, setFreshPhoto] = useState<{ id: string; url: string } | null>(null);
+  const photoImage = photo && (freshPhoto?.id === photo.assetId ? freshPhoto.url : photo.imageUrl);
+  const [switching, setSwitching] = useState(false);
+  const updateRef = useRef<AbortSignal | null>(null);
+  const modeRef = useRef<HTMLDivElement>(null);
+  const activeProductForSize = cleanProducts.find(p => p.id === activeMirrorItem?.refId) || targetProduct || cleanProducts[0];
   const [mirrorPrompt, setMirrorPrompt] = useState('');
   const [lastMirrorPrompt, setLastMirrorPrompt] = useState('');
-  const [mirrorStatus, setMirrorStatus] = useState<'idle' | 'safe_preview' | 'connecting' | 'live'>('safe_preview');
+  const [mirrorStatus, setMirrorStatus] = useState<'safe_preview' | 'connecting' | 'live'>('safe_preview');
+  const [mirrorNote, setMirrorNote] = useState('');
+  const [remoteReady, setRemoteReady] = useState(false);
+  const attemptRef = useRef<AbortController | null>(null);
 
   // Interactive A/B Comparison State
   const [customSnapshots, setCustomSnapshots] = useState<CompareLook[]>([]);
@@ -132,251 +158,218 @@ export function FittingRoomOverlay({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const controllerRef = useRef<ActiveMirrorSessionController | null>(null);
   const sessionIdRef = useRef<string | null>(null);
-  const sessionModeRef = useRef<RealtimeTryOnExecutionMode>('safe_preview');
+
+  // The parent remaps live data frequently. Take a snapshot only when opening the sheet.
+  useEffect(() => {
+    if (!open) return;
+    setMode(initialMode);
+    let next = selectLook(startingLook);
+    if (targetProduct) {
+      next = { ...replacePiece(next, productPiece(targetProduct)), scope: 'single' };
+    }
+    setSelection(next);
+    setPhotoPreviewGenerated(false);
+    setPhotoView('after');
+    setMirrorPrompt('');
+    setLastMirrorPrompt('');
+  }, [open]);
 
   useEffect(() => {
-    if (open) {
-      setMode(initialMode);
-      if (targetProduct) {
-        setPhotoScope('single');
-        setMirrorSlot(targetProduct.category || 'coat');
-        setActiveMirrorItemId(targetProduct.id);
-      } else {
-        setPhotoScope('outfit');
-        const firstOutfitItem =
-          targetOutfit?.items?.find((i) => i.slot === 'coat') || targetOutfit?.items?.[0];
-        if (firstOutfitItem) {
-          setMirrorSlot(firstOutfitItem.slot);
-          setActiveMirrorItemId(firstOutfitItem.refId);
-        }
-      }
-    }
-  }, [open, initialMode, targetProduct, targetOutfit]);
+    if (!open || !photo || !resolvePhotoUrl) return;
+    let cancelled = false;
+    const id = photo.assetId;
+    void resolvePhotoUrl(id).then(url => {
+      if (!cancelled) setFreshPhoto({ id, url });
+    }).catch(() => {
+      if (!cancelled) setFreshPhoto({ id, url: '' });
+    });
+    return () => { cancelled = true; };
+  }, [open, photo?.assetId]);
+
+  useEffect(() => {
+    const body = modeRef.current?.closest('.m2-overlay-body');
+    if (body) body.scrollTop = 0;
+  }, [mode, open]);
 
   const releaseMirrorSession = async () => {
-    const activeCtrl = controllerRef.current;
+    const controller = controllerRef.current;
+    const attempt = attemptRef.current;
+    const sid = sessionIdRef.current;
+    attemptRef.current = null;
+    updateRef.current = null;
+    setSwitching(false);
     controllerRef.current = null;
-    if (activeCtrl) {
-      await activeCtrl.release().catch(() => {});
-    }
-    if (sessionIdRef.current) {
-      const sid = sessionIdRef.current;
-      const execMode = sessionModeRef.current;
-      sessionIdRef.current = null;
-      await muse2Client.endRealtimeTryonSession(sid, execMode).catch(() => {});
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
+    sessionIdRef.current = null;
+    attempt?.abort();
+    if (videoRef.current) videoRef.current.srcObject = null;
+    await Promise.allSettled([
+      controller?.release(),
+      sid ? muse2Client.endRealtimeTryonSession(sid, 'live_inference') : undefined,
+    ]);
   };
 
   useEffect(() => {
-    if (!open || mode !== 'realtime') {
-      void releaseMirrorSession();
-      if (mirrorStatus === 'live' || mirrorStatus === 'connecting') {
-        setMirrorStatus('safe_preview');
-      }
-    }
-    return () => {
-      void releaseMirrorSession();
-    };
+    setMirrorStatus('safe_preview');
+    setMirrorNote('');
+    setRemoteReady(false);
+    return () => { void releaseMirrorSession(); };
   }, [open, mode]);
 
-  const cleanProducts = useMemo(() => {
-    const filtered = products.filter((p) => isClothingProductTitle(p.title));
-    return filtered.length > 0 ? filtered : products;
-  }, [products]);
-
-  const allSwitchableItems = useMemo<SwitchableGarment[]>(() => {
-    const ownedEntries = garments
-      .filter((g) => g.lifecycleState !== 'archived')
-      .map((g) => ({
-        id: g.id,
-        name: g.name.replace(/^体验\s*·\s*/, ''),
-        slot: g.category as GarmentCategory | 'full_outfit',
-        source: 'owned' as const,
-        imageUrl: g.imageUrl || '/assets/garments/oat.png',
-        priceFen: 0,
-      }));
-    const recEntries = cleanProducts.slice(0, 12).map((p) => ({
-      id: p.id,
-      name: cleanGarmentDisplayTitle(p.title, 16),
-      slot: (p.category || 'coat') as GarmentCategory | 'full_outfit',
-      source: 'taobao' as const,
-      imageUrl: p.imageUrls[0] || '/assets/garments/navy.png',
-      priceFen: p.priceFen,
-    }));
-    const outfitEntry = targetOutfit
-      ? [
-          {
-            id: targetOutfit.id,
-            name: targetOutfit.title,
-            slot: 'full_outfit' as const,
-            source: 'lumi_outfit' as const,
-            imageUrl: targetOutfit.items[0]?.imageUrl || '/assets/garments/oat.png',
-            priceFen: targetOutfit.addedBudgetFen,
-          },
-        ]
-      : [];
-    return [...ownedEntries, ...recEntries, ...outfitEntry];
-  }, [garments, cleanProducts, targetOutfit]);
-
-  const slotItems = useMemo(
-    () =>
-      mirrorSlot === 'full_outfit'
-        ? allSwitchableItems.slice(0, 8)
-        : allSwitchableItems.filter((item) => item.slot === mirrorSlot),
-    [allSwitchableItems, mirrorSlot],
-  );
-
-  const activeMirrorItem =
-    allSwitchableItems.find((i) => i.id === activeMirrorItemId) ||
-    slotItems[0] ||
-    allSwitchableItems[0];
-
-  // Pieces included in the current full-outfit photo try-on
-  const currentOutfitPieces = useMemo<SwitchableGarment[]>(() => {
-    const rawItems = targetOutfit?.items || [];
-    if (rawItems.length > 0) {
-      return rawItems.map((it) => {
-        const matched = allSwitchableItems.find(
-          (g) => g.id === it.refId || g.name === it.name.replace(/^体验\s*·\s*/, ''),
-        );
-        return {
-          id: it.refId,
-          name: it.name.replace(/^体验\s*·\s*/, ''),
-          slot: it.slot,
-          source: it.source === 'owned' ? 'owned' : 'taobao',
-          imageUrl: it.imageUrl || matched?.imageUrl || '/assets/garments/oat.png',
-          priceFen: it.priceFen ?? 0,
-        };
-      });
-    }
-    const slots: GarmentCategory[] = ['coat', 'top', 'bottom', 'shoes', 'bag'];
-    return slots
-      .map((sl) => allSwitchableItems.find((g) => g.source === 'owned' && g.slot === sl))
-      .filter((x): x is SwitchableGarment => Boolean(x));
-  }, [targetOutfit, allSwitchableItems]);
-
-  const activeProductForSize =
-    cleanProducts.find((p) => p.id === activeMirrorItem?.id) ||
-    targetProduct ||
-    cleanProducts[0];
-
-  const handleSelectMirrorGarment = async (item: SwitchableGarment) => {
-    setActiveMirrorItemId(item.id);
-
-    const payload = {
-      referenceImageUrl: item.imageUrl,
-      slot: item.slot,
-      itemId: item.id,
-      prompt: lastMirrorPrompt || undefined,
+  useEffect(() => {
+    if (!open || mode !== 'realtime') return;
+    const stop = () => {
+      void releaseMirrorSession();
+      setRemoteReady(false);
+      setMirrorStatus('safe_preview');
+      setMirrorNote('');
     };
+    window.addEventListener('pagehide', stop);
+    return () => window.removeEventListener('pagehide', stop);
+  }, [open, mode]);
 
-    if (controllerRef.current) {
+  const applySelection = async (next: FitSelection, adjustment = '') => {
+    if (mirrorStatus === 'connecting' || updateRef.current) return;
+    const original = !next.look.photo && choices.find(c => c.photo && c.id === next.look.id && lookKey(c) === lookKey(next.look));
+    if (original) next = { ...next, look: original };
+    const controller = controllerRef.current;
+    const signal = attemptRef.current?.signal;
+    const sid = sessionIdRef.current;
+    if (controller && signal && sid) {
+      updateRef.current = signal;
+      setSwitching(true);
+      setMirrorNote('正在更新试穿搭配…');
       try {
-        await controllerRef.current.setGarment(payload);
-        if (sessionIdRef.current) {
-          await muse2Client.switchRealtimeTryonGarment(
-            sessionIdRef.current,
-            payload,
-            sessionModeRef.current,
-          );
+        // A prompt-only update keeps the reference already attached to this stream.
+        const payload = adjustment && next.look === selection.look && next.scope === selection.scope && next.slot === selection.slot
+          ? describeMirror(next, adjustment)
+          : await mirrorPayload(next, adjustment, signal, resolvePhotoUrl);
+        signal.throwIfAborted();
+        await controller.setGarment(payload);
+        signal.throwIfAborted();
+        // The image belongs to the SDK. History receives only non-binary metadata.
+        await muse2Client.switchRealtimeTryonGarment(sid, {
+          slot: payload.slot, itemId: payload.itemId, prompt: payload.prompt,
+        }, 'live_inference');
+        signal.throwIfAborted();
+      } catch (error) {
+        if (!signal.aborted) setMirrorNote(mirrorMessage(error));
+        return;
+      } finally {
+        if (updateRef.current === signal) {
+          updateRef.current = null;
+          setSwitching(false);
         }
-      } catch {
-        /* fallback silently to preview */
       }
     }
+    setSelection(next);
+    setPhotoPreviewGenerated(false);
+    setPhotoView('after');
+    setLastMirrorPrompt(adjustment);
+    setMirrorNote('');
   };
 
   const handleApplyMirrorPrompt = async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed) return;
-    setLastMirrorPrompt(trimmed);
     setMirrorPrompt('');
-
-    if (trimmed.includes('休闲') || trimmed.includes('外套')) {
-      const coat = allSwitchableItems.find((i) => i.slot === 'coat' && i.id !== activeMirrorItem?.id);
-      if (coat) {
-        setMirrorSlot('coat');
-        setActiveMirrorItemId(coat.id);
-      }
-    } else if (trimmed.includes('西裤') || trimmed.includes('下装')) {
-      const bottom = allSwitchableItems.find((i) => i.slot === 'bottom');
-      if (bottom) {
-        setMirrorSlot('bottom');
-        setActiveMirrorItemId(bottom.id);
-      }
-    }
-
-    if (controllerRef.current) {
-      await controllerRef.current
-        .setGarment({
-          referenceImageUrl: activeMirrorItem?.imageUrl,
-          prompt: trimmed,
-          slot: mirrorSlot,
-          itemId: activeMirrorItem?.id,
-        })
-        .catch(() => {});
-    }
-    onNotify(`已按「${trimmed}」调整试穿造型`);
+    await applySelection(selection, trimmed);
   };
 
   const handleToggleCamera = async () => {
-    if (mirrorStatus === 'live') {
-      await releaseMirrorSession();
+    if (attemptRef.current) {
+      void releaseMirrorSession();
+      setRemoteReady(false);
       setMirrorStatus('safe_preview');
-      onNotify('已关闭实时摄像头');
+      setMirrorNote('');
       return;
     }
-
+    if (!muse2Client.isLive || !ikawnBackendReady) {
+      setMirrorNote('实时试衣服务尚未连接。请检查后端的 iKawn 配置，然后刷新。');
+      return;
+    }
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      setMirrorNote('此页面无法访问摄像头，请使用浏览器打开 localhost 或 HTTPS 网址。');
+      return;
+    }
+    if (!currentItems.length) {
+      setMirrorNote('请先选一套搭配或一件衣物。');
+      return;
+    }
+    if (!window.confirm('开启实时换装？摄像头画面和所选参考图（含切换时选用的照片试穿成图）将交给 iKawn 处理，连接后会消耗实时试衣额度。可随时关闭。')) return;
+    const attempt = new AbortController();
+    const { signal } = attempt;
+    attemptRef.current = attempt;
+    const active = () => attemptRef.current === attempt && !signal.aborted;
+    setRemoteReady(false);
     setMirrorStatus('connecting');
+    setMirrorNote(photo ? '正在读取照片试穿成图…' : '正在准备所选衣物…');
+    let remoteSeen = false;
+    let providerError: unknown;
+    const failAttempt = (error: unknown) => {
+      if (!active()) return;
+      void releaseMirrorSession();
+      setRemoteReady(false);
+      setMirrorStatus('safe_preview');
+      setMirrorNote(mirrorMessage(providerError ?? error));
+    };
     try {
-      const created = await muse2Client.createRealtimeTryonSession({
-        executionMode: 'live_inference',
-        liveQuotaConfirmed: true,
-        cameraConsent: true,
-        capability: 'tryon',
-        slot: mirrorSlot,
-        itemId: activeMirrorItem?.id || null,
-        referenceImageUrl: activeMirrorItem?.imageUrl || null,
-        prompt: lastMirrorPrompt || null,
-      });
-
-      sessionIdRef.current = created.data.sessionId;
-      sessionModeRef.current = created.data.executionMode;
-
+      const initialPayload = await mirrorPayload(selection, lastMirrorPrompt, signal, resolvePhotoUrl);
+      if (!active()) return;
+      setMirrorNote('正在准备试衣镜，请允许浏览器使用摄像头。');
       const controller = await startIkawnMirrorSession({
-        executionMode: created.data.executionMode,
-        liveQuotaConfirmed: created.data.liveQuotaConfirmed,
-        cameraConsent: true,
-        capability: created.data.capability,
-        sdkUrl: created.data.sdkUrl,
-        sessionToken: created.data.sessionToken,
-        initialPayload: {
-          referenceImageUrl: activeMirrorItem?.imageUrl,
-          prompt: lastMirrorPrompt || undefined,
-          slot: mirrorSlot,
-          itemId: activeMirrorItem?.id,
-        },
-        onRemoteStream: (stream) => {
-          if (videoRef.current) {
-            videoRef.current.srcObject = stream;
-            void videoRef.current.play().catch(() => {});
+        executionMode: 'live_inference', liveQuotaConfirmed: true, cameraConsent: true,
+        capability: 'tryon', signal,
+        initialPayload,
+        async sessionProvider({ capability, queue }) {
+          // Do not allocate a paid session until the SDK, image and camera are ready.
+          if (!active()) throw new DOMException('Aborted', 'AbortError');
+          setMirrorNote('摄像头已授权，正在连接 iKawn…');
+          try {
+            const { data, provenance } = await muse2Client.createRealtimeTryonSession({
+              executionMode: 'live_inference', liveQuotaConfirmed: true, cameraConsent: true,
+              capability, queue, slot: initialPayload.slot ?? 'full_outfit',
+              itemId: initialPayload.itemId ?? null, prompt: initialPayload.prompt ?? null,
+            });
+            if (provenance !== 'live' || data.executionMode !== 'live_inference')
+              throw new Error('IKAWN_PROVIDER_MISSING');
+            if (!active()) {
+              await muse2Client.endRealtimeTryonSession(data.sessionId, data.executionMode);
+              throw new DOMException('Aborted', 'AbortError');
+            }
+            sessionIdRef.current = data.sessionId;
+            if (!data.sdkSession) throw new Error('IKAWN_PROVIDER_MISSING');
+            return data.sdkSession;
+          } catch (err) {
+            providerError = err;
+            throw err;
           }
         },
+        onQueue: info => {
+          if (active()) setMirrorNote(info.status === 'admitted' ? '已排到，正在连接…' :
+            '正在排队' + (info.position ? '，当前第 ' + info.position + ' 位' : '') + '。可取消连接。');
+        },
+        onError: failAttempt,
+        onRemoteStream: stream => {
+          if (!active() || !videoRef.current) return;
+          remoteSeen = true;
+          const video = videoRef.current;
+          video.srcObject = stream;
+          video.muted = true;
+          setRemoteReady(true);
+          setMirrorNote('');
+          void video.play().catch(() => {
+            if (active() && video.srcObject === stream) {
+              video.controls = true;
+              setMirrorNote('浏览器暂停了播放，请点击视频播放按钮。');
+            }
+          });
+        },
       });
+      if (!active()) { await controller.release(); return; }
       controllerRef.current = controller;
-      setMirrorStatus(controller.mode === 'live_inference' ? 'live' : 'safe_preview');
-      onNotify(
-        controller.mode === 'live_inference'
-          ? '实时试衣镜已开启，点击下方单品即可换装'
-          : '当前为预览模式，切换下方单品即可查看搭配',
-      );
-    } catch {
-      setMirrorStatus('safe_preview');
-      onNotify('未检测到可用摄像头，已保持模特预览模式');
-    }
+      setMirrorStatus('live');
+      if (!remoteSeen) setMirrorNote('已连接，正在等待第一帧试穿画面…');
+    } catch (error) { failAttempt(error); }
   };
 
   const personImage =
@@ -386,6 +379,11 @@ export function FittingRoomOverlay({
         ? '/assets/models/male.png'
         : '/assets/models/female.png';
 
+  const selectionBusy = switching || mirrorStatus === 'connecting';
+  const picker = (
+    <FittingLookPicker selection={selection} choices={choices} catalog={catalog}
+      disabled={selectionBusy} onChange={next => void applySelection(next)} />
+  );
   const compareSnapshots = useMemo<CompareLook[]>(() => {
     const p0 = cleanProducts[0];
     const p1 = cleanProducts[1];
@@ -434,15 +432,16 @@ export function FittingRoomOverlay({
   const chosenLook = preferredSlot === 'A' ? lookA : lookB;
 
   const handleSaveCurrentToCompare = (goToCompare = false) => {
-    const title = activeMirrorItem?.name || targetOutfit?.title || '当前试穿方案';
+    const title = photoScope === 'outfit' ? currentItems.map(p => p.name).join(' + ') : activeMirrorItem?.name || '当前试穿方案';
     const snapId = `snap-${Date.now()}`;
     const snap: CompareLook = {
       id: snapId,
       title,
       cue: activeMirrorItem?.source === 'owned' ? '衣橱搭配' : '刚存快照',
-      image: photoPreviewGenerated ? '/images/editorial.jpg' : personImage,
-      accentGarment: activeMirrorItem?.imageUrl,
-      product: cleanProducts.find((p) => p.id === activeMirrorItem?.id),
+      image: photoImage || (photoPreviewGenerated ? '/images/editorial.jpg' : personImage),
+      selection,
+      accentGarment: activeMirrorItem?.imageUrl || undefined,
+      product: cleanProducts.find((p) => p.id === activeMirrorItem?.refId),
     };
     setCustomSnapshots((prev) => [snap, ...prev].slice(0, 4));
     setSlotBId(snapId);
@@ -469,7 +468,7 @@ export function FittingRoomOverlay({
       }
     >
       {/* Clean Non-Clipping 3-Mode Segmented Switcher */}
-      <div className="m2-fit-seg" role="tablist" aria-label="试衣间模式">
+      <div className="m2-fit-seg" role="tablist" aria-label="试衣间模式" ref={modeRef}>
         <button
           type="button"
           role="tab"
@@ -548,7 +547,7 @@ export function FittingRoomOverlay({
                 src={
                   photoPreviewGenerated && photoView !== 'before'
                     ? '/images/editorial.jpg'
-                    : personImage
+                    : photoImage || personImage
                 }
                 alt={photoPreviewGenerated && photoView !== 'before' ? '高清试穿效果' : '待试穿人物'}
               />
@@ -577,87 +576,13 @@ export function FittingRoomOverlay({
               </div>
             )}
 
-            {photoView !== 'split' &&
-              (photoScope === 'single' ? (
-                activeMirrorItem && (
-                  <div className="m2-fitting-garment-pip">
-                    <GarmentThumb src={activeMirrorItem.imageUrl} alt={activeMirrorItem.name} />
-                    <small>{activeMirrorItem.name}</small>
-                  </div>
-                )
-              ) : (
-                currentOutfitPieces.length > 0 && (
-                  <div className="m2-fitting-outfit-pip" aria-label={`当前整套共 ${currentOutfitPieces.length} 件单品`}>
-                    <div className="m2-fitting-outfit-pip-thumbs">
-                      {currentOutfitPieces.slice(0, 3).map((piece) => (
-                        <div className="m2-fitting-outfit-pip-thumb" key={piece.id}>
-                          <GarmentThumb src={piece.imageUrl} alt={piece.name} />
-                        </div>
-                      ))}
-                    </div>
-                    <small>整套 {currentOutfitPieces.length} 件</small>
-                  </div>
-                )
-              ))}
+            {photoView !== 'split' && <FittingBadge selection={selection} />}
           </div>
 
-          {/* Preview & Pick Garments to Try On (consistent with Realtime Mirror) */}
-          <div className="m2-fit-preview-section">
-            <div className="m2-fit-preview-head">
-              <span>
-                {photoScope === 'outfit'
-                  ? `本次试穿搭配（${currentOutfitPieces.length} 件）`
-                  : '选择要替换试穿的单品'}
-              </span>
-              {photoScope === 'outfit' && (
-                <small>点任意单品可单独替换</small>
-              )}
-            </div>
-
-            {photoScope === 'single' && (
-              <div className="m2-fit-slot-row" role="tablist" aria-label="按品类选择单品">
-                {MIRROR_SLOTS.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={mirrorSlot === s.id}
-                    className={mirrorSlot === s.id ? 'active' : ''}
-                    onClick={() => setMirrorSlot(s.id)}
-                  >
-                    {s.label}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <div className="m2-fit-garment-rail" aria-label="预览试穿衣物">
-              {(photoScope === 'outfit' ? currentOutfitPieces : slotItems).map((item) => {
-                const isSelected =
-                  photoScope === 'single' && activeMirrorItem?.id === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`m2-fit-garment-card${isSelected ? ' active' : ''}`}
-                    onClick={() => {
-                      if (photoScope === 'outfit') {
-                        setPhotoScope('single');
-                        if (item.slot !== 'full_outfit') setMirrorSlot(item.slot);
-                      }
-                      void handleSelectMirrorGarment(item);
-                    }}
-                  >
-                    <div className="m2-fit-garment-thumb">
-                      <GarmentThumb src={item.imageUrl} alt={item.name} cover={item.source !== 'owned'} />
-                    </div>
-                    <strong>{item.name}</strong>
-                    <span>{item.source === 'owned' ? '衣橱' : '推荐'}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          {picker}
+          <button className="m2-fit-live-link" type="button" disabled={!currentItems.length} onClick={() => setMode('realtime')}>
+            <Video size={15} />{photo ? '用这张图实时试穿' : photoScope === 'outfit' ? '用这套实时试穿' : '用这件实时试穿'}
+          </button>
 
           {/* Single Unified Control Card (replaces 2 black pill rows + warning + checkbox) */}
           <div className="live-control-card">
@@ -713,7 +638,7 @@ export function FittingRoomOverlay({
                   role="tab"
                   aria-selected={photoScope === 'outfit'}
                   className={photoScope === 'outfit' ? 'active' : ''}
-                  onClick={() => setPhotoScope('outfit')}
+                  onClick={() => void applySelection({ ...selection, scope: 'outfit' })}
                 >
                   穿整套
                 </button>
@@ -722,7 +647,7 @@ export function FittingRoomOverlay({
                   role="tab"
                   aria-selected={photoScope === 'single'}
                   className={photoScope === 'single' ? 'active' : ''}
-                  onClick={() => setPhotoScope('single')}
+                  onClick={() => void applySelection({ ...selection, scope: 'single' })}
                 >
                   换单件
                 </button>
@@ -736,7 +661,7 @@ export function FittingRoomOverlay({
               className="m2-btn wine"
               onClick={() => {
                 if (seedreamBackendReady && onOpenLegacyLiveTryon) {
-                  onOpenLegacyLiveTryon();
+                  onOpenLegacyLiveTryon(selection);
                   return;
                 }
                 setPhotoPreviewGenerated(true);
@@ -764,26 +689,26 @@ export function FittingRoomOverlay({
 
       {/* MODE 2: Streamlined Realtime Garment Switcher */}
       {mode === 'realtime' && (
-        <div className="m2-fit-panel">
+        <div className="m2-fit-panel m2-fit-mirror">
           <div className="m2-fitting-stage">
-            {mirrorStatus === 'live' ? (
-              <video ref={videoRef} autoPlay playsInline muted />
-            ) : (
-              <img className="m2-fit-stage-img" src={personImage} alt="试穿预览" />
-            )}
+            {/* The SDK can emit its first stream before connect() resolves. */}
+            <video ref={videoRef} autoPlay playsInline muted
+              style={{ display: remoteReady ? 'block' : 'none' }} />
+            {!remoteReady && <img className={`m2-fit-stage-img${photoImage ? ' m2-fit-reference' : ''}`}
+              src={photoImage || personImage} alt={photoImage ? '照片试穿成图' : '试穿预览'} />}
+            {mirrorNote && <div role="status" className="m2-mirror-status">{mirrorNote}</div>}
 
             <div className="m2-fit-stage-topbar">
               <button
                 type="button"
                 className={`m2-fit-cam-pill${mirrorStatus === 'live' ? ' live' : ''}`}
-                disabled={mirrorStatus === 'connecting'}
                 onClick={() => void handleToggleCamera()}
               >
                 {mirrorStatus === 'live' ? <Power size={12} /> : <Video size={12} />}
                 {mirrorStatus === 'live'
                   ? '关闭摄像头'
                   : mirrorStatus === 'connecting'
-                    ? '连接中…'
+                    ? '取消连接'
                     : '开启摄像头'}
               </button>
 
@@ -797,49 +722,15 @@ export function FittingRoomOverlay({
               </button>
             </div>
 
-            {activeMirrorItem && (
-              <div className="m2-fitting-garment-pip">
-                <GarmentThumb src={activeMirrorItem.imageUrl} alt={activeMirrorItem.name} cover />
-                <small>{activeMirrorItem.name}</small>
-              </div>
-            )}
+            <FittingBadge selection={selection} />
           </div>
-
-          {/* Clean Category Filter + Horizontal Garment Strip */}
-          <div className="m2-fit-slot-row" role="tablist" aria-label="按品类换装">
-            {MIRROR_SLOTS.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                role="tab"
-                aria-selected={mirrorSlot === s.id}
-                className={mirrorSlot === s.id ? 'active' : ''}
-                onClick={() => setMirrorSlot(s.id)}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="m2-fit-garment-rail" aria-label="点击切换试穿单品">
-            {slotItems.map((item) => {
-              const isSelected = activeMirrorItem?.id === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`m2-fit-garment-card${isSelected ? ' active' : ''}`}
-                  onClick={() => void handleSelectMirrorGarment(item)}
-                >
-                  <div className="m2-fit-garment-thumb">
-                    <GarmentThumb src={item.imageUrl} alt={item.name} cover />
-                  </div>
-                  <strong>{item.name}</strong>
-                  <span>{item.source === 'owned' ? '衣橱' : '推荐'}</span>
-                </button>
-              );
-            })}
-          </div>
+          {photo && (
+            <div className="m2-fit-photo-source">
+              {photoImage && <img src={photoImage} alt="试穿参考图" />}
+              <div><strong>使用照片试穿成图</strong><small>只参考穿搭，保留镜头中的你</small></div>
+            </div>
+          )}
+          {picker}
 
           {/* Lightweight 1-Line Prompt Adjust Bar */}
           <div className="m2-fit-adjust-box">
@@ -848,6 +739,7 @@ export function FittingRoomOverlay({
                 <button
                   key={q}
                   type="button"
+                  disabled={selectionBusy}
                   onClick={() => void handleApplyMirrorPrompt(q)}
                 >
                   {q}
@@ -863,11 +755,11 @@ export function FittingRoomOverlay({
             >
               <input
                 aria-label="输入试穿微调想法"
-                placeholder="说一句想怎么调，比如：换件宽松外套…"
+                  placeholder="例如，敞开外套露出内搭…"
                 value={mirrorPrompt}
                 onChange={(e) => setMirrorPrompt(e.target.value)}
               />
-              <button type="submit" aria-label="应用微调" disabled={!mirrorPrompt.trim()}>
+              <button type="submit" aria-label="应用微调" disabled={selectionBusy || !mirrorPrompt.trim()}>
                 <Send size={14} />
               </button>
             </form>
@@ -1037,9 +929,10 @@ export function FittingRoomOverlay({
               type="button"
               className="m2-btn wine"
               onClick={() => {
-                if (chosenLook.product) {
-                  setActiveMirrorItemId(chosenLook.product.id);
-                }
+                if (chosenLook.selection) void applySelection(chosenLook.selection);
+                else if (chosenLook.product)
+                  void applySelection({ ...replacePiece(selection, productPiece(chosenLook.product)), scope: 'single' });
+                else void applySelection(selectLook(startingLook));
                 setMode('realtime');
                 onNotify(`已切回试穿「${chosenLook.title}」`);
               }}

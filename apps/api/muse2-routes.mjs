@@ -206,7 +206,7 @@ export function registerMuse2Routes({
   media,
 }) {
   // Use the same operation for Fastify registration, validation, replay policy and status.
-  function register(method, path, handler) {
+  function register(method, path, handler, present) {
     const verb = method.toLowerCase(),
       op = contract.paths[path][verb];
     const status = Number(
@@ -217,6 +217,7 @@ export function registerMuse2Routes({
     );
     const queries = op.parameters?.filter((p) => p.in === 'query') ?? [];
     route(method, path.replace(/\{(\w+)\}/g, ':$1'), async (req, reply) => {
+      if (path.startsWith('/realtime-tryon-sessions')) reply.header('Cache-Control', 'no-store');
       if (op.requestBody) validate(path, verb, req.body);
       const query = { ...req.query };
       if (queries.length) {
@@ -249,7 +250,7 @@ export function registerMuse2Routes({
           headers: req.headers,
           reply,
         });
-      if (replay) return idempotent(req, reply, work, status);
+      if (replay) return idempotent(req, reply, work, status, present);
       const result =
         method === 'GET' ? await work(pool) : await transaction(pool, work);
       return reply.code(status).send(status === 204 ? undefined : result);
@@ -737,13 +738,27 @@ function registerLooks(register) {
 
 function registerMirror(register, config, media) {
   const client = config.ikawnClient;
+  // The SDK needs the full provider response, with its original field names.
+  // Keep transport credentials out of session history and durable replay rows.
+  const handshakes = new Map();
+  function presentSession(view, owner) {
+    if (view.execution_mode !== 'live_inference') return view;
+    const session = handshakes.get(owner + ':' + view.session_id);
+    if (!session) fail(409, 'realtime_expired', '这次连接已失效，请重新开启试衣镜。');
+    return { ...view, ...session };
+  }
   const expiry = () => new Date(Date.now() + 15 * 60000).toISOString();
   async function remote(method, arg) {
     if (!config.realtimeTryonEnabled || !client?.[method])
       fail(503, 'realtime_unconfigured', '实时试穿未配置');
     try {
       return await client[method](arg);
-    } catch {
+    } catch (err) {
+      if (err.status === 401 || err.status === 403)
+        fail(502, 'realtime_unauthorized', 'iKawn 未授权该服务，请检查服务端配置。');
+      if (err.status === 402)
+        fail(402, 'realtime_quota', 'iKawn 实时试衣额度不足。');
+      if (method === 'endSession' && [404, 410].includes(err.status)) return;
       fail(502, 'realtime_unavailable', '实时试穿服务暂不可用');
     }
   }
@@ -766,12 +781,6 @@ function registerMirror(register, config, media) {
       view.queue_position = r.queue_position;
     if (Number.isFinite(Date.parse(r.expires_at)))
       view.expires_at = new Date(r.expires_at).toISOString();
-    const token = r.session_token ?? r.client_token ?? r.connection?.token;
-    if (
-      typeof token === 'string' &&
-      (!config.ikawnApiKey || !token.includes(config.ikawnApiKey))
-    )
-      view.session_token = view.client_token = token;
   }
   register(
     'POST',
@@ -829,6 +838,19 @@ function registerMirror(register, config, media) {
         )
           fail(502, 'realtime_unavailable', '会话创建失败');
         view.session_id = sid;
+        const sdk_session = JSON.parse(JSON.stringify(result, (key, value) => {
+          if (/api[_-]?key|authorization|debug|diagnostic|headers|secret/i.test(key) ||
+              (config.ikawnApiKey && (key.includes(config.ikawnApiKey) ||
+                (typeof value === 'string' && value.includes(config.ikawnApiKey))))) return undefined;
+          return value;
+        }));
+        const token = sdk_session.session_token ?? sdk_session.client_token ?? sdk_session.connection?.token;
+        const key = owner + ':' + sid;
+        const handshake = { sdk_session, ...(typeof token === 'string' ? { session_token: token, client_token: token } : {}) };
+        handshakes.set(key, handshake);
+        setTimeout(() => {
+          if (handshakes.get(key) === handshake) handshakes.delete(key);
+        }, 150_000).unref();
         view.sdk_url = config.ikawnSdkUrl ?? IKAWN_BROWSER_SDK_URL;
       }
       await db.query(
@@ -845,6 +867,7 @@ function registerMirror(register, config, media) {
       );
       return view;
     },
+    presentSession,
   );
   async function refresh(db, owner, row) {
     const { view } = row.data;
@@ -903,6 +926,7 @@ function registerMirror(register, config, media) {
       if (row.execution_mode === 'live_inference')
         await remote('endSession', id);
       const { view } = row.data;
+      handshakes.delete(owner + ':' + id);
       delete view.client_token;
       delete view.session_token;
       view.status = 'ended';

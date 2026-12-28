@@ -153,6 +153,7 @@ export function normalizeRealtimeSession(raw: unknown): RealtimeTryOnSession {
     prompt: (c.prompt as string | null) ?? null,
     modelName,
     sdkUrl: (c.sdkUrl as string | null) ?? null,
+    sdkSession: (raw as {sdk_session?: Record<string,unknown>} | null)?.sdk_session,
     sessionToken: ((c.sessionToken ?? c.clientToken) as string | null) ?? null,
     queuePosition: typeof c.queuePosition === 'number' ? c.queuePosition : null,
     expiresAt: typeof c.expiresAt === 'string' ? c.expiresAt : undefined,
@@ -244,6 +245,7 @@ export interface Muse2Client {
   toggleSchedule(schedule: ProactiveSchedule): Promise<Muse2Result<ProactiveSchedule>>;
   runScheduleNow(schedule: ProactiveSchedule): Promise<Muse2Result<{ schedule: ProactiveSchedule; runSummary: string }>>;
   createRealtimeTryonSession(input: {
+    queue?: boolean;
     executionMode: RealtimeTryOnExecutionMode;
     liveQuotaConfirmed: boolean;
     cameraConsent: boolean;
@@ -1046,6 +1048,7 @@ export function createMuse2Client(options: {
 
     createRealtimeTryonSession(input) {
       const allowLive =
+        isLive &&
         input.executionMode === 'live_inference' &&
         input.liveQuotaConfirmed &&
         input.cameraConsent &&
@@ -1076,24 +1079,19 @@ export function createMuse2Client(options: {
         });
       }
 
-      return tryLive(
-        async () => {
-          const raw = await api!.post<unknown>('/realtime-tryon-sessions', {
-            provider: 'ikawn',
-            capability: input.capability || 'tryon',
-            execution_mode: 'live_inference',
-            live_quota_confirmed: true,
-            camera_consent: true,
-            initial_slot: input.slot,
-            ...(input.itemId ? { initial_item_id: input.itemId } : {}),
-            reference_image_url: input.referenceImageUrl ?? null,
-            prompt: input.prompt ?? null,
-          });
-          return normalizeRealtimeSession(raw);
-        },
-        () => safeSession,
-        '后端 iKawn Mirror 实时会话尚未启用，已自动回退到安全预览模式（零额度消耗）',
-      );
+      // A user explicitly asked for live inference. Preserve API failures so
+      // quota, service and consent errors cannot masquerade as a camera issue.
+      return api!.post<unknown>('/realtime-tryon-sessions', {
+        provider: 'ikawn',
+        capability: input.capability || 'tryon',
+        queue: input.queue ?? true,
+        execution_mode: 'live_inference',
+        live_quota_confirmed: true,
+        camera_consent: true,
+        initial_slot: input.slot,
+        ...(input.itemId ? { initial_item_id: input.itemId } : {}),
+        prompt: input.prompt ?? null,
+      }).then(raw => ({ data: normalizeRealtimeSession(raw), provenance: 'live' as const }));
     },
 
     switchRealtimeTryonGarment(sessionId, payload, executionMode) {

@@ -179,7 +179,7 @@ test('iKawn Mirror adapter stays strictly zero-call in Safe Preview and cleanly 
     liveQuotaConfirmed: true,
     cameraConsent: true,
     sdkUrl: 'https://api.ikawn.com/sdk/mirror.js',
-    sessionToken: 'ephemeral_mock_token',
+    sessionProvider: async () => ({ id: 'mock', session_token: 'ephemeral_mock_token', connection: { transport_handshake: true } }),
     initialPayload: { referenceImageUrl: '/assets/garments/oat.png' },
     fetchImageBlob: async () => new Blob(['mock'], { type: 'image/png' }),
     captureCamera: async () => fakeStream,
@@ -187,8 +187,11 @@ test('iKawn Mirror adapter stays strictly zero-call in Safe Preview and cleanly 
       prepareMirrorRuntime: () => {
         prepared = true;
       },
-      createMirrorClient: () => ({
-        connect: async () => ({
+      createMirrorClient: ({sessionProvider}) => ({
+        connect: async () => {
+          const result = await sessionProvider({ capability: 'tryon', queue: true });
+          assert.equal(result.connection.transport_handshake, true);
+          return {
           set: async (payload) => {
             setCalls += 1;
             assert.ok(payload.referenceImage instanceof Blob);
@@ -197,7 +200,8 @@ test('iKawn Mirror adapter stays strictly zero-call in Safe Preview and cleanly 
           disconnect: async () => {
             disconnected = true;
           },
-        }),
+          };
+        },
       }),
     }),
   });

@@ -99,6 +99,7 @@ import { LumiHub } from './surfaces/LumiHub';
 import { WardrobeHub } from './surfaces/WardrobeHub';
 import { ProfileHub } from './surfaces/ProfileHub';
 import { FittingRoomOverlay } from './surfaces/FittingRoomOverlay';
+import { closetLook, resultLook, wornPieces, type FitLook, type FitSelection } from './surfaces/fittingLook';
 import { SizeConsultantModal } from './surfaces/SizeConsultantModal';
 import { ProductAfterBuyingSheet } from './surfaces/ProductAfterBuyingSheet';
 import './live.css';
@@ -249,8 +250,10 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
     open: boolean;
     mode: FittingRoomMode;
     product?: MuseProduct | null;
-    outfit?: MuseOutfit | null;
+    outfit?: FitLook | null;
+    alternatives?: MuseOutfit[];
   }>({ open: false, mode: 'photo' });
+  const [photoRequest, setPhotoRequest] = useState<Pick<FitSelection, 'scope' | 'slot'>>();
   const [sizeModal, setSizeModal] = useState<{
     open: boolean;
     product?: MuseProduct | null;
@@ -711,6 +714,35 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
   const updateOutfit = (outfit: Outfit) =>
     edit((d) => ({ ...d, slots: draftSlots(outfit, selectable, d.slots) }));
 
+  // Both actions use the scene draft. Apply the exact items shown on the
+  // selected Lumi card before saving it or handing it to LiveTryOn.
+  const applyLumiSelection = async (selection?: Pick<FitLook, 'items'> | null) => {
+    if (!selection) return true;
+    try {
+      const look = toOutfit({});
+      if (!selection.items.length) throw new Error('请先选一套搭配。');
+      for (const item of selection.items) {
+        if (item.source !== 'owned' || !item.refId || look[item.slot])
+          throw new Error('请选择全部来自衣橱、每个部位只有一件的搭配。');
+        if (!eligibleIds.has(item.refId)) throw new Error('搭配里有养护中或尺寸待核对的衣物，请重新选择。');
+        look[item.slot] = item.refId;
+      }
+      const current = await flush(scene);
+      const next = draftSlots(look, selectable, current.slots);
+      if (slots.some((slot) => current.slots[slot]?.locked &&
+          current.slots[slot]?.ref_id !== next[slot]?.ref_id))
+        throw new Error('这套搭配会更换已锁定的单品，请先解锁。');
+      if (!sameLook(current.slots, next)) {
+        edit((prev) => ({ ...prev, slots: next }));
+        await flush(scene);
+      }
+      return true;
+    } catch (e) {
+      notify(errorMessage(e));
+      return false;
+    }
+  };
+
   const saveOutfit = async () => {
     const d = await flush(scene);
     if (!Object.keys(d.slots).length)
@@ -1034,6 +1066,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
   );
 
   const navigate = (next: Page) => {
+    if (next !== 'tryon') setPhotoRequest(undefined);
     void flush(scene).catch(() => {});
     setPanel(null);
     setPage(next);
@@ -1090,13 +1123,15 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
   const openFittingRoom = (opts?: {
     mode?: FittingRoomMode;
     product?: MuseProduct;
-    outfit?: MuseOutfit;
+    outfit?: FitLook;
+    alternatives?: MuseOutfit[];
   }) => {
     setFittingRoom({
       open: true,
       mode: opts?.mode || 'photo',
       product: opts?.product || null,
       outfit: opts?.outfit || null,
+      alternatives: opts?.alternatives,
     });
   };
 
@@ -1166,6 +1201,28 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
       createdAt: o.created_at,
     })),
   ];
+
+  const fittingCloset = new Map(museGarments.map(g => [g.id, g]));
+  const todayLook = closetLook(d.id, '今日搭配', outfit, fittingCloset);
+  let matchingPhoto: FitLook | undefined;
+  const tryonLooks: FitLook[] = fittingRoom.open ? taskHistory.flatMap(({ task }) => {
+    if (task.status !== 'succeeded' || task.result?.kind !== 'tryon_result') return [];
+    const look = resultLook(task.result, fittingCloset);
+    if (!matchingPhoto && look && task.result.mode === 'outfit' && sameLook(task.result.slots, d.slots))
+      matchingPhoto = look;
+    return look ? [look] : [];
+  }) : [];
+  const fittingChoices = fittingRoom.open ? [
+    ...(fittingRoom.alternatives || []),
+    ...tryonLooks,
+    todayLook,
+    ...looks.filter(l => l.kind !== 'generated').map(l => closetLook(l.id, l.title, toOutfit(l.slots), fittingCloset)),
+    ...scenes.flatMap(s => {
+      const saved = drafts[s];
+      return saved && s !== scene ? [closetLook(saved.id, sceneLabels[s], toOutfit(saved.slots), fittingCloset)] : [];
+    }),
+    ...briefingData.alternatives,
+  ] : [];
 
   const openLook = (look: LookCard) => {
     const resolved = looks.find((l) => l.id === look.id) || look;
@@ -1396,6 +1453,7 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
       return (
         <LiveTryOn
           key={scene}
+          requestedScope={photoRequest}
           api={api}
           owner={me.id}
           draft={d}
@@ -1404,6 +1462,10 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
           flush={() => flush(scene)}
           onBack={() => navigate('today')}
           onSaveOutfit={saveOutfit}
+          onTryResultLive={result => {
+            const look = resultLook(result, fittingCloset);
+            if (look) openFittingRoom({ mode: 'realtime', outfit: look });
+          }}
           sourceTaskId={
             proposalSource && sameLook(proposalSource.slots, d.slots)
               ? proposalSource.taskId
@@ -2020,42 +2082,14 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
             open={fittingRoom.open}
             initialMode={fittingRoom.mode}
             targetProduct={fittingRoom.product}
-            targetOutfit={
-              fittingRoom.outfit || {
-                id: d.id,
-                title: '当前今日搭配',
-                tier: 'safe',
-                scene: d.scene,
-                revision: d.revision,
-                ownedCount: Object.keys(d.slots).length,
-                candidateCount: 0,
-                addedBudgetFen: 0,
-                knownSubtotalFen: 0,
-                costComplete: true,
-                currency: 'CNY',
-                unlockedCombinationsCount: 1,
-                unlockedEvidence: [],
-                createdAt: d.updated_at || new Date().toISOString(),
-                rationale: '当前衣橱今日搭配方案',
-                lockedSlots: [],
-                items: Object.entries(d.slots)
-                  .map(([slot, ref]) => {
-                    const g = museGarments.find((item) => item.id === ref?.ref_id);
-                    if (!g) return null;
-                    return {
-                      slot: slot as MuseGarment['category'],
-                      source: 'owned' as const,
-                      refId: g.id,
-                      name: g.name,
-                      imageUrl: g.imageUrl,
-                      priceFen: 0,
-                      currency: 'CNY' as const,
-                      locked: false,
-                    };
-                  })
-                  .filter((x): x is NonNullable<typeof x> => Boolean(x)),
-              }
-            }
+            targetOutfit={fittingRoom.outfit ?? matchingPhoto ?? todayLook}
+            outfitChoices={fittingChoices}
+            resolvePhotoUrl={async (assetId) => {
+              const asset = await api.get<MediaAsset>(`/media/${encodeURIComponent(assetId)}`);
+              if (asset.id !== assetId || asset.kind !== 'tryon_result' || asset.status !== 'ready' || !asset.download_url)
+                throw new Error('IKAWN_PHOTO_UNAVAILABLE');
+              return asset.download_url;
+            }}
             garments={museGarments}
             products={products}
             virtualCart={virtualCart}
@@ -2099,7 +2133,15 @@ export default function LiveApp({ api, me, capabilities, onDemo }: Props) {
               setFittingRoom((prev) => ({ ...prev, open: false }));
               askLumi(prompt);
             }}
-            onOpenLegacyLiveTryon={() => {
+            onOpenLegacyLiveTryon={async (selection) => {
+              const chosen = wornPieces(selection);
+              const next = selection.scope === 'single'
+                ? [...todayLook.items.filter(p => p.slot !== selection.slot), ...chosen]
+                : chosen;
+              const changed = next.length !== todayLook.items.length || next.some(p => outfit[p.slot] !== p.refId);
+              if (changed && !window.confirm('照片试穿会把所选衣物同步到今日搭配草稿。要继续吗？')) return;
+              if (!(await applyLumiSelection({ items: next }))) return;
+              setPhotoRequest({ scope: selection.scope, slot: selection.slot });
               setFittingRoom((prev) => ({ ...prev, open: false }));
               navigate('tryon');
             }}

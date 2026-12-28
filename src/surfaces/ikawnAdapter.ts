@@ -34,12 +34,13 @@ export interface IkawnMirrorClient {
   ): Promise<IkawnLiveHandle>;
 }
 
+export type MirrorProvider = (request: { capability: IkawnCapability; queue: boolean }) => Promise<Record<string, unknown>>;
 export interface IkawnMirrorSdkModule {
-  prepareMirrorRuntime?: () => void;
+  prepareMirrorRuntime?: () => void | Promise<unknown>;
   createMirrorClient: (options: {
-    token?: string;
-    sessionToken?: string;
-    apiKeyProvider?: () => Promise<string>;
+    sessionProvider: MirrorProvider;
+    onQueue?: (info: { position?: number; status?: string }) => void;
+    onError?: (error: unknown) => void;
   }) => IkawnMirrorClient;
 }
 
@@ -55,7 +56,9 @@ export interface StartIkawnMirrorOptions {
   cameraConsent: boolean;
   capability?: IkawnCapability;
   sdkUrl?: string | null;
-  sessionToken?: string | null;
+  sessionProvider?: MirrorProvider;
+  onQueue?: (info: { position?: number; status?: string }) => void;
+  onError?: (error: unknown) => void;
   initialPayload: IkawnMirrorSetPayload;
   onRemoteStream?: (stream: MediaStream) => void;
   onLocalStream?: (stream: MediaStream | null) => void;
@@ -88,11 +91,18 @@ async function resolveReferenceImage(
   const url = payload.referenceImageUrl || (typeof payload.referenceImage === 'string' ? payload.referenceImage : undefined);
   if (!url) return undefined;
   if (fetchImageBlob) return fetchImageBlob(url);
-  if (typeof fetch === 'function') {
-    const res = await fetch(url);
-    if (res.ok) return res.blob();
-  }
-  return url;
+  return fetchGarmentImage(url);
+}
+
+export async function fetchGarmentImage(url: string, signal?: AbortSignal): Promise<Blob> {
+  try {
+    const res = await fetch(url, { credentials: 'same-origin', referrerPolicy: 'no-referrer', signal });
+    if (res.ok) {
+      const image = await res.blob();
+      if (image.size > 0 && image.type.startsWith('image/')) return image;
+    }
+  } catch { /* Avoid including signed URLs in user-facing errors. */ }
+  throw new Error('IKAWN_GARMENT_UNAVAILABLE');
 }
 
 export async function startIkawnMirrorSession(
@@ -117,96 +127,86 @@ export async function startIkawnMirrorSession(
     };
   }
 
-  if (!options.sessionToken) {
-    throw new Error('IKAWN_SESSION_TOKEN_MISSING');
-  }
+  if (!options.sessionProvider) throw new Error('IKAWN_PROVIDER_MISSING');
   const sdkUrl = options.sdkUrl || 'https://api.ikawn.com/sdk/mirror.js';
-  if (!isAllowedIkawnSdkUrl(sdkUrl)) {
-    throw new Error('IKAWN_UNTRUSTED_SDK_URL');
-  }
+  if (!isAllowedIkawnSdkUrl(sdkUrl)) throw new Error('IKAWN_UNTRUSTED_SDK_URL');
 
-  let localStream: MediaStream | null = null;
-  let liveHandle: IkawnLiveHandle | null = null;
+  let camera: MediaStream | undefined;
+  let handle: IkawnLiveHandle | undefined;
   let released = false;
-
-  const release = async () => {
-    if (released) return;
-    released = true;
-    try {
-      await liveHandle?.disconnect();
-    } finally {
-      liveHandle = null;
-      localStream?.getTracks().forEach((track) => track.stop());
-      localStream = null;
-      options.onLocalStream?.(null);
-    }
+  const check = () => {
+    if (released || options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   };
-
-  options.signal?.addEventListener(
-    'abort',
-    () => {
-      void release();
-    },
-    { once: true },
-  );
+  const abort = () => { void release().catch(() => {}); };
+  async function release() {
+    // Also drain handles that resolve after a prompt or connection was cancelled.
+    const stream = camera, live = handle;
+    camera = undefined;
+    handle = undefined;
+    options.signal?.removeEventListener('abort', abort);
+    stream?.getTracks().forEach(track => track.stop());
+    if (!released) options.onLocalStream?.(null);
+    released = true;
+    await live?.disconnect();
+  }
+  options.signal?.addEventListener('abort', abort, { once: true });
 
   try {
-    const sdk = options.loadSdk
-      ? await options.loadSdk(sdkUrl)
-      : ((await import(/* @vite-ignore */ sdkUrl)) as IkawnMirrorSdkModule);
-
-    sdk.prepareMirrorRuntime?.();
-
-    localStream = await (options.captureCamera
-      ? options.captureCamera()
-      : navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
-          audio: false,
-        }));
-
-    if (released || options.signal?.aborted) {
-      await release();
-      throw new DOMException('Aborted', 'AbortError');
-    }
-
-    options.onLocalStream?.(localStream);
-
-    const mirror = sdk.createMirrorClient({
-      token: options.sessionToken,
-      sessionToken: options.sessionToken,
-    });
-
+    check();
+    let sdk: IkawnMirrorSdkModule;
+    try {
+      sdk = options.loadSdk ? await options.loadSdk(sdkUrl)
+        : await import(/* @vite-ignore */ sdkUrl) as IkawnMirrorSdkModule;
+      await sdk.prepareMirrorRuntime?.();
+    } catch { throw new Error('IKAWN_SDK_UNAVAILABLE'); }
+    check();
     const initialRef = await resolveReferenceImage(options.initialPayload, options.fetchImageBlob);
-
-    liveHandle = await mirror.connect(localStream, {
+    check();
+    if (!options.captureCamera && !navigator.mediaDevices?.getUserMedia)
+      throw new Error('IKAWN_CAMERA_UNSUPPORTED');
+    camera = await (options.captureCamera ? options.captureCamera() :
+      navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      }));
+    check();
+    options.onLocalStream?.(camera);
+    const provide = options.sessionProvider;
+    let session: ReturnType<MirrorProvider> | undefined;
+    const mirror = sdk.createMirrorClient({
+      sessionProvider(request) {
+        check();
+        // Reuse one backend allocation when the SDK retries or admits a queued user.
+        return session ??= provide(request);
+      },
+      onQueue: info => { if (!released) options.onQueue?.(info); },
+      onError: error => { if (!released) options.onError?.(error); },
+    });
+    handle = await mirror.connect(camera, {
       capability: options.capability || 'tryon',
       referenceImage: initialRef,
       prompt: options.initialPayload.prompt || undefined,
       signal: options.signal,
-      onRemoteStream(remoteStream) {
-        if (!released) options.onRemoteStream?.(remoteStream);
+      onRemoteStream(stream) {
+        if (!released && !options.signal?.aborted) options.onRemoteStream?.(stream);
       },
     });
-
-    if (released) {
-      await release();
-      throw new DOMException('Aborted', 'AbortError');
-    }
-
+    check();
     return {
       mode: 'live_inference',
-      async setGarment(nextPayload: IkawnMirrorSetPayload) {
-        if (released || !liveHandle) throw new Error('IKAWN_SESSION_RELEASED');
-        const nextRef = await resolveReferenceImage(nextPayload, options.fetchImageBlob);
-        await liveHandle.set({
+      async setGarment(payload) {
+        check();
+        const nextRef = await resolveReferenceImage(payload, options.fetchImageBlob);
+        check();
+        await handle!.set({
           ...(nextRef ? { referenceImage: nextRef } : {}),
-          ...(nextPayload.prompt ? { prompt: nextPayload.prompt } : {}),
+          ...(payload.prompt != null ? { prompt: payload.prompt } : {}),
         });
       },
       release,
     };
   } catch (error) {
-    await release();
+    await release().catch(() => {});
     throw error;
   }
 }
