@@ -190,3 +190,11 @@ CREATE TABLE IF NOT EXISTS dream_review_sessions (
  PRIMARY KEY(review_id,session_id)
 );
 CREATE INDEX IF NOT EXISTS agent_sessions_owner_task ON agent_sessions(owner_id,task_id);
+
+ALTER TABLE schedules ADD COLUMN IF NOT EXISTS run_limit integer CHECK (run_limit BETWEEN 1 AND 366);
+CREATE TABLE IF NOT EXISTS forward_schedule_links (
+ schedule_id uuid PRIMARY KEY, owner_id uuid NOT NULL, remote_id text UNIQUE,
+ identity_id text NOT NULL, template_id text NOT NULL, environment_id text NOT NULL,
+ revision integer NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+ FOREIGN KEY(owner_id,schedule_id) REFERENCES schedules(owner_id,id) ON DELETE CASCADE
+);
