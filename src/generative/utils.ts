@@ -758,11 +758,13 @@ export function normalizeCardData(
           title: typeof data.title === 'string' ? data.title : fallbackTitle,
           goal: typeof data.goal === 'string' ? data.goal : '',
           cadenceLabel:
-            typeof data.cadenceLabel === 'string'
-              ? data.cadenceLabel
-              : typeof data.frequency === 'string'
-                ? data.frequency
-                : '定时执行',
+            typeof data.cadenceLabel === 'string' && data.cadenceLabel.startsWith('daily') && typeof data.cronOrRule === 'string'
+              ? '每天 ' + data.cronOrRule
+              : typeof data.cadenceLabel === 'string'
+                ? data.cadenceLabel
+                : typeof data.frequency === 'string'
+                  ? data.frequency
+                  : '定时执行',
           cronOrRule: typeof data.cronOrRule === 'string' ? data.cronOrRule : '',
           timezone: typeof data.timezone === 'string' ? data.timezone : 'Asia/Shanghai',
           budgetCapFen:
@@ -795,7 +797,7 @@ export function normalizeCardData(
           data.taskKind === 'deep_research'
             ? data.taskKind
             : schedule
-              ? 'delegation'
+              ? ['long_term_delegation', 'price_drop'].includes(String(schedule.kind)) ? 'delegation' : 'schedule'
               : 'deep_research',
         ...(schedule ? { schedule } : {}),
       };

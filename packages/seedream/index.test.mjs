@@ -328,16 +328,16 @@ test('valid base64 response can be recovered without a GET', async () => {
   assert.equal(result.mime, 'image/png');
   assert.equal(calls, 1);
 });
-test('portable skill implementation is byte-identical to the canonical package', async () => {
+test('portable skill implementation matches the canonical package after checkout newline normalization', async () => {
   assert.equal(
-    await readFile(new URL('./seedream-client.mjs', import.meta.url), 'utf8'),
-    await readFile(
+    (await readFile(new URL('./seedream-client.mjs', import.meta.url), 'utf8')).replaceAll('\r\n', '\n'),
+    (await readFile(
       new URL(
         '../../skills/seedream-tryon/scripts/seedream-client.mjs',
         import.meta.url,
       ),
       'utf8',
-    ),
+    )).replaceAll('\r\n', '\n'),
   );
 });
 test('all 12 single garments preserve the exact atlas pixels and manifest hashes', async () => {

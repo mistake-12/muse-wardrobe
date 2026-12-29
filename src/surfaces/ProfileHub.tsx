@@ -310,7 +310,7 @@ export function ProfileHub({
   const [addingMemory, setAddingMemory] = useState(false);
   const [newMemText, setNewMemText] = useState('');
   const [newSchedOpen, setNewSchedOpen] = useState(false);
-  const [newTitle, setNewTitle] = useState('长期关注 · 燕麦羊绒高领针织');
+  const [newTitle, setNewTitle] = useState('');
   const [newBudgetYuan, setNewBudgetYuan] = useState('400');
   const [newGoal, setNewGoal] = useState('持续关注适合通勤叠穿的燕麦色针织，可搭现有垂感西裤时提醒我');
   const [shareCopied, setShareCopied] = useState(false);
@@ -1272,9 +1272,11 @@ export function ProfileHub({
                 </button>
               </div>
 
-              <p className="m2-subtitle" style={{ marginTop: 6, color: 'var(--m2-ink-soft)' }}>
-                {sched.goal}
-              </p>
+              {sched.goal !== sched.title && (
+                <p className="m2-subtitle" style={{ marginTop: 6, color: 'var(--m2-ink-soft)' }}>
+                  {sched.goal}
+                </p>
+              )}
 
               {sched.lastRunSummary && (
                 <div className="m2-alert-bar sage" style={{ margin: '8px 0' }}>
@@ -1310,7 +1312,9 @@ export function ProfileHub({
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }}>
                 <span style={{ fontSize: 10.5, color: 'var(--m2-muted)', display: 'flex', alignItems: 'center', gap: 4 }}>
                   <Clock size={11} />
-                  {sched.paused ? '已暂停' : `下次：${sched.nextRunAt || '按计划'}`}
+                  {sched.paused ? '已暂停' : `下次：${sched.nextRunAt && Number.isFinite(Date.parse(sched.nextRunAt))
+                    ? new Date(sched.nextRunAt).toLocaleString('zh-CN', { timeZone: sched.timezone, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+                    : sched.nextRunAt || '按计划'}`}
                 </span>
                 <button
                   type="button"
@@ -1390,10 +1394,12 @@ export function ProfileHub({
       >
         <div style={{ display: 'grid', gap: 12 }}>
           <label className="m2-field">
-            关注主题
+            淘宝搜索关键词（每 48 小时查询，空格分隔，请勿填个人信息）
             <input
               className="m2-input"
               value={newTitle}
+              placeholder="如：燕麦色 针织"
+              maxLength={60}
               onChange={(e) => setNewTitle(e.target.value)}
             />
           </label>
@@ -1419,6 +1425,7 @@ export function ProfileHub({
           <button
             type="button"
             className="m2-btn full wine"
+            disabled={!newTitle.trim()}
             onClick={() => {
               const yuan = Math.max(0, Math.round(Number(newBudgetYuan) || 0));
               onCreateSchedule({
@@ -1427,7 +1434,7 @@ export function ProfileHub({
                 goal: newGoal.trim() || '满足衣橱搭配条件后通知',
                 cadenceLabel: '每 48 小时检查',
                 budgetCapFen: yuan * 100,
-                constraints: [`预算 ≤ ¥${yuan}`, '可搭现有衣橱 ≥3 件'],
+                constraints: newTitle.trim().split(/\s+/),
               });
               setNewSchedOpen(false);
             }}

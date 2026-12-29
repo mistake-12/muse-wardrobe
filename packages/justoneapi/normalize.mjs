@@ -157,11 +157,26 @@ function money(...values) {
   }
   return null;
 }
+function taobaoImage(value) {
+  if (typeof value !== 'string' || value.length > 2048) return null;
+  // V1 also supplies a relative picUrl. Its g.search*.alicdn.com display
+  // host can fail TLS validation, so use the same object on the HTTPS CDN.
+  const safe = safeProductImageUrl(value);
+  let path = value;
+  if (safe) {
+    const url = new URL(safe);
+    if (!/^g\.search\d*\.alicdn\.com$/.test(url.hostname)) return safe;
+    path = url.pathname.split('/').slice(-3).join('/');
+  }
+  if (!/^i\d+\/\d+\/[a-z\d_!.-]+\.(?:jpe?g|webp|png|avif)$/i.test(path))
+    return null;
+  return safeProductImageUrl('https://img.alicdn.com/imgextra/' + path);
+}
 export function taobaoImages(...groups) {
   return unique(
     groups
       .flatMap((g) => (Array.isArray(g) ? g : [g]))
-      .map((v) => safeProductImageUrl(v?.url ?? v?.src ?? v)),
+      .map((v) => taobaoImage(v?.url ?? v?.src ?? v)),
   ).slice(0, 40);
 }
 function skuSummary(skuBase, skuCore) {
@@ -187,7 +202,12 @@ function skuSummary(skuBase, skuCore) {
       }
     : null;
 }
-function product(row, detail, queried_at) {
+function integerFen(value) {
+  const n =
+    typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+function product(row, detail, queried_at, tmallOnly = false) {
   const rawId =
     row?.itemId ??
     row?.item_id ??
@@ -197,7 +217,7 @@ function product(row, detail, queried_at) {
     row?.id;
   if (typeof rawId === 'number' && !Number.isSafeInteger(rawId)) return null;
   const external_id = String(rawId ?? '');
-  const title = text(row?.title ?? row?.raw_title)
+  const title = text(row?.itemName ?? row?.title ?? row?.raw_title)
     .replace(/<[^>]*>/g, '')
     .trim();
   if (!/^\d{5,20}$/.test(external_id) || !title) return null;
@@ -211,21 +231,28 @@ function product(row, detail, queried_at) {
     priceData.couponPrice,
     detail?.couponPrice,
   );
-  const promo = money(
-    row.promotionPrice,
-    row.discountPrice,
-    row.zk_final_price,
-    priceData.promotionPrice,
-  );
-  const page = money(
-    row.price,
-    row.view_price,
-    row.priceText,
-    row.priceWap,
-    priceData.price,
-    priceData,
-    detail?.priceText,
-  );
+  // Search V1 returns fen and yuan side by side. Never convert a fen field twice.
+  const original = integerFen(row.priceFen) ?? money(row.priceYuanDouble);
+  const discount = integerFen(row.priceZKFen) ?? money(row.priceZKYuanDouble);
+  const promo =
+    [discount, money(row.discntPriceYuan)].find((v) => v > 0) ??
+    money(
+      row.promotionPrice,
+      row.discountPrice,
+      row.zk_final_price,
+      priceData.promotionPrice,
+    );
+  const page =
+    original ??
+    money(
+      row.price,
+      row.view_price,
+      row.priceText,
+      row.priceWap,
+      priceData.price,
+      priceData,
+      detail?.priceText,
+    );
   const sku =
     money(core?.sku2info?.[0]?.price) ?? sku_summary?.min_price_fen ?? null;
   const price_fen = promo ?? page ?? sku;
@@ -254,8 +281,10 @@ function product(row, detail, queried_at) {
       safeProductUrl(url) ??
       'https://item.taobao.com/item.htm?id=' + external_id,
     image_urls: taobaoImages(
+      row.picUrlFull,
       row.pic_path,
       row.picUrl,
+      row.picUrlList,
       row.pic_url,
       row.pic,
       row.image,
@@ -272,14 +301,16 @@ function product(row, detail, queried_at) {
         row.shopTitle ??
         row.shop_name ??
         row.nick,
-      is_tmall: flag(
-        seller.isTmall ??
-          row.isTmall ??
-          row.is_tmall ??
-          row.isB2c ??
-          row.user_type,
-      ),
+      is_tmall:
+        flag(
+          seller.isTmall ??
+            row.isTmall ??
+            row.is_tmall ??
+            row.isB2c ??
+            row.user_type,
+        ) ?? (tmallOnly ? true : null),
       sales_text:
+        row.orderPayUV ??
         row.realSales ??
         row.view_sales ??
         row.sales ??
@@ -290,15 +321,17 @@ function product(row, detail, queried_at) {
   });
   return {
     ...product,
-    original_price_fen: money(
-      row.originalPrice,
-      row.original_price,
-      row.reserve_price,
-      priceData.extraPrices?.[0],
-      priceData.originalPrice,
-      detail?.originalPrice,
-      core?.sku2info?.[0]?.price?.originPriceText,
-    ),
+    original_price_fen:
+      original ??
+      money(
+        row.originalPrice,
+        row.original_price,
+        row.reserve_price,
+        priceData.extraPrices?.[0],
+        priceData.originalPrice,
+        detail?.originalPrice,
+        core?.sku2info?.[0]?.price?.originPriceText,
+      ),
     coupon_price_fen: coupon,
     detail_images: taobaoImages(
       row.detailImages,
@@ -322,14 +355,20 @@ function product(row, detail, queried_at) {
       : null,
   };
 }
-export function normalizeTaobaoSearch(payload) {
-  const rows = payload?.data?.itemsArray;
-  if (!Array.isArray(rows)) malformed();
+export function normalizeTaobaoSearch(payload, { tmallOnly = false } = {}) {
+  const model = payload?.data?.model;
+  const rows = model?.itemList;
+  if (
+    (payload?.code !== undefined && payload.code !== 0) ||
+    model?.success === false ||
+    !Array.isArray(rows)
+  )
+    malformed();
   const seen = new Set(),
     queriedAt = payload.fetched_at ?? new Date().toISOString();
   const products = rows
     .slice(0, 100)
-    .map((row) => product(row, null, queriedAt))
+    .map((row) => product(row, null, queriedAt, tmallOnly))
     .filter((p) => {
       if (!p || seen.has(p.external_id)) return false;
       seen.add(p.external_id);
@@ -348,12 +387,11 @@ export function normalizeTaobaoItemDetail(payload) {
   );
 }
 export const normalizeTaobaoDetail = normalizeTaobaoItemDetail;
-export const normalizeTaobaoSearchV2 = normalizeTaobaoSearch;
 export function normalizeTaobaoSearchV1(payload, input = {}) {
   const params = input.params ?? input;
-  const products = normalizeTaobaoSearch(payload).filter(
-    (p) => !params.tmall_only || p.shop.is_tmall,
-  );
+  const products = normalizeTaobaoSearch(payload, {
+    tmallOnly: params.tmall_only === true,
+  }).filter((p) => !params.tmall_only || p.shop.is_tmall);
   if (params.sort === 'price_desc')
     products.sort((a, b) => (b.price_fen ?? -1) - (a.price_fen ?? -1));
   if (params.sort === 'popular')

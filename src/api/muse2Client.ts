@@ -725,35 +725,35 @@ export function createMuse2Client(options: {
           );
           const taskId = raw?.task_id;
           if (taskId) {
-            for (let i = 0; i < 12; i += 1) {
-              await new Promise((r) => setTimeout(r, 350));
-              const t = await api!.get<{ status?: string }>(`/tasks/${taskId}`).catch(() => null);
-              if (t?.status === 'succeeded' || t?.status === 'failed') break;
+            let completed = false;
+            let cloudSummary = '';
+            for (let attempt=0; attempt<72; attempt++) {
+              await new Promise(resolve=>setTimeout(resolve,attempt<4 ? 500 : 5000));
+              const task = await api!.get<{status:string; result?:{blocks?:{kind:string;text?:string}[]}}>(`/tasks/${taskId}`).catch(()=>null);
+              if(task?.status==='succeeded'){
+                cloudSummary = task.result?.blocks?.find(block => block.kind === 'text')?.text ?? '';
+                completed=true;
+                break;
+              }
+              if(['failed','cancelled','unconfirmed'].includes(task?.status ?? '')) throw new Error('dream_incomplete');
             }
+            if(!completed) return {profile:currentProfile, summary:'尚未确认整理结果，请稍后刷新，勿重复提交。'};
             const refreshed = await api!.get<unknown>('/style-profile');
             const norm = normalizeSnakeToCamel<Partial<StyleProfile>>(refreshed);
             if (norm && Array.isArray(norm.memories)) {
               const mergedProfile: StyleProfile = {
                 ...currentProfile,
                 ...norm,
-                memories: norm.memories.length > 0 ? norm.memories : currentProfile.memories,
-                styleDna:
-                  Array.isArray(norm.styleDna) && norm.styleDna.length >= 3
-                    ? norm.styleDna
-                    : currentProfile.styleDna,
-                representativePalette:
-                  Array.isArray(norm.representativePalette) && norm.representativePalette.length > 0
-                    ? norm.representativePalette
-                    : currentProfile.representativePalette,
-                seasonalReport: norm.seasonalReport || currentProfile.seasonalReport,
-                growthPlan: norm.growthPlan || currentProfile.growthPlan,
+                memories: norm.memories,
+                styleDna: norm.styleDna ?? [],
+                representativePalette: norm.representativePalette ?? [],
               };
               const pendingCnt = mergedProfile.memories.filter(
                 (m) => m.status === 'pending_confirmation',
               ).length;
               return {
                 profile: mergedProfile,
-                summary: `已完成衣橱与历史对话深度整理，提炼出 ${pendingCnt} 条待确认风格洞察。`,
+                summary: `${cloudSummary || '已完成应用内历史整理。'}档案中有 ${pendingCnt} 条待确认风格洞察。`,
               };
             }
           }
@@ -763,6 +763,7 @@ export function createMuse2Client(options: {
         },
         () => {
           const now = new Date().toISOString();
+          if(isLive) return {profile:currentProfile,summary:'整理未确认成功，保留原档案。'};
           const consolidated: MemoryEntry = {
             id: `mem-dream-${Date.now()}`,
             layer: 'inferred_cognition',
@@ -783,7 +784,7 @@ export function createMuse2Client(options: {
               memories: [consolidated, ...currentProfile.memories.filter((m) => !m.id.startsWith('mem-dream-'))],
               updatedAt: now,
             },
-            summary: '已完成衣橱与历史对话整理，提炼出 1 条待确认风格洞察。',
+            summary: '离线演示，展示 1 条示例风格洞察。',
           };
         },
       );
@@ -961,19 +962,22 @@ export function createMuse2Client(options: {
     },
 
     createSchedule(input) {
+      const interval = /每\s*([1-9]\d{0,3})\s*小时/.exec(input.cadenceLabel);
+      const clock = /\d{2}:\d{2}/.exec(input.cadenceLabel)?.[0];
       const created: ProactiveSchedule = {
         id: `sched-${Date.now()}`,
         kind: input.kind,
         title: input.title,
         goal: input.goal,
         cadenceLabel: input.cadenceLabel,
-        cronOrRule: '0 9 * * *',
+        cronOrRule: interval ? 'every_' + interval[1] + 'h'
+          : input.kind === 'weekly_buyer' ? 'FRI ' + (clock ?? '18:00') : clock ?? '09:00',
         timezone: 'Asia/Shanghai',
         budgetCapFen: input.budgetCapFen ?? null,
-        constraints: input.constraints?.length ? input.constraints : ['仅匹配当前可穿衣橱'],
+        constraints: input.constraints ?? [],
         channel: 'in_app',
         paused: false,
-        nextRunAt: '明天 09:00',
+        nextRunAt: input.cadenceLabel,
         lastRunAt: null,
         lastRunSummary: '已创建，等待首次巡检',
         revision: 1,
@@ -993,7 +997,8 @@ export function createMuse2Client(options: {
             confirmed_by_user: true,
           });
           const normalized = normalizeSnakeToCamel<ProactiveSchedule>(raw);
-          return normalized?.id ? normalized : created;
+          if (!normalized?.id) throw new Error('schedule_not_confirmed');
+          return normalized;
         },
         () => created,
       );
@@ -1013,7 +1018,8 @@ export function createMuse2Client(options: {
             paused: next.paused,
           });
           const normalized = normalizeSnakeToCamel<ProactiveSchedule>(raw);
-          return normalized?.id ? normalized : next;
+          if (!normalized?.id) throw new Error('schedule_not_confirmed');
+          return normalized;
         },
         () => next,
       );
@@ -1035,10 +1041,16 @@ export function createMuse2Client(options: {
       return tryLive(
         async () => {
           const raw = await api!.post<unknown>(`/schedules/${encodeURIComponent(schedule.id)}/run-now`, {});
-          const res = normalizeSnakeToCamel<{ summary?: string }>(raw);
+          const res = normalizeSnakeToCamel<{ taskId?: string; summary?: string }>(raw);
+          if (!res?.taskId && !res?.summary) throw new Error('schedule_run_not_confirmed');
+          const history = res.summary ? null : await api!.get<{ data: { task_id: string; summary: string }[] }>(
+            `/schedules/${encodeURIComponent(schedule.id)}/runs`,
+          ).catch(() => null);
+          const summary = res.summary ?? history?.data?.find(run => run.task_id === res.taskId)?.summary;
+          const message = summary ? '试跑结果：' + summary : '试跑已提交，请稍后查看记录。';
           return {
-            schedule: { ...updated, lastRunSummary: res?.summary || runSummary },
-            runSummary: res?.summary || runSummary,
+            schedule: summary ? { ...schedule, lastRunAt: '刚刚', lastRunSummary: message } : schedule,
+            runSummary: message,
           };
         },
         () => ({ schedule: updated, runSummary }),

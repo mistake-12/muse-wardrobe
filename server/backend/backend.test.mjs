@@ -175,6 +175,60 @@ check('care and body edits replace one slot at a time, survive reload, and respe
   assert.equal((await call('GET', meeting)).slots.top.ref_id, red.id);
 });
 
+check('per-garment wear reminders count confirmed wears, persist once, and reset only on return', async () => {
+  const u = await user(), other = await user();
+  const seed = await prepareGuestWardrobe(folder, 'public/assets/garments');
+  await seed(pool, u.id);
+  const call = async (method, path, body, status = 200) => {
+    const r = await request(u, method, path, body, randomUUID());
+    assert.equal(r.statusCode, status, r.body);
+    return r.json();
+  };
+  const draft = await call('GET', '/outfit-drafts/meeting');
+  const id = draft.slots.top.ref_id;
+  const path = '/garments/' + id;
+  const get = () => call('GET', path);
+  const action = (rev, extra, status) =>
+    call('POST', path + '/lifecycle', { expected_revision: rev, ...extra }, status);
+  const state = g => [g.wear_count, g.wear_since_care, g.care_wear_threshold, g.care_due];
+  const wear = { increment_wear_count: true };
+  assert.deepEqual(state(await get()), [0, 0, null, false]);
+  for (const n of [0, 1.5, 101, '2'])
+    await action(0, { care_wear_threshold: n }, 400);
+  assert.equal((await request(other, 'POST', path + '/lifecycle',
+    { expected_revision: 0, care_wear_threshold: 2 })).statusCode, 404);
+  const configured = await action(0, { care_wear_threshold: 2 });
+  assert.deepEqual(state(configured), [0, 0, 2, false]);
+  const saved = await call('POST', '/outfits', { draft_id: draft.id, draft_revision: draft.revision }, 201);
+  const feedback = actually_worn => call('POST', '/wear-feedback', {
+    outfit_version_id: saved.id, actually_worn, consent_to_memory: false,
+  }, 201);
+  await feedback(false);
+  assert.deepEqual(state(await get()), [0, 0, 2, false]);
+  await feedback(true);
+  await feedback(true);
+  await call('POST', '/outfits/' + saved.id + '/worn', { worn_date: '2024-01-02' });
+  assert.deepEqual(state(await get()), [1, 1, 2, false]);
+  const simultaneous = await Promise.all([1, 2].map(() => request(u, 'POST',
+    path + '/lifecycle', { expected_revision: 2, ...wear })));
+  assert.deepEqual(simultaneous.map(r => r.statusCode).sort(), [200, 409]);
+  assert.deepEqual(state(await get()), [2, 2, 2, true]);
+  assert.deepEqual(state(await action(3, wear)), [3, 3, 2, true]);
+  assert.deepEqual((await call('GET', '/garments')).data.filter(g => g.care_due).map(g => g.id), [id]);
+  assert.deepEqual(state(await action(4, { care_wear_threshold: null })), [3, 3, null, false]);
+  assert.deepEqual(state(await action(5, { care_wear_threshold: 2 })), [3, 3, 2, true]);
+  assert.deepEqual(state(await action(6, { care_action: 'wait' })), [3, 3, 2, false]);
+  await action(7, wear, 422);
+  assert.notEqual((await call('GET', '/outfit-drafts/meeting')).slots.top.ref_id, id);
+  assert.deepEqual(state(await action(7, { care_action: 'return' })), [3, 0, 2, false]);
+  assert.equal((await call('GET', '/outfit-drafts/meeting')).slots.top.ref_id, id);
+  assert.deepEqual(state(await action(8, wear)), [4, 1, 2, false]);
+  assert.deepEqual(state(await action(9, wear)), [5, 2, 2, true]);
+  await action(10, { care_action: 'send', care_shop: 'yunshan' });
+  assert.deepEqual(state(await action(11, { care_action: 'collect' })), [5, 2, 2, false]);
+  assert.deepEqual(state(await action(12, { care_action: 'return' })), [5, 0, 2, false]);
+});
+
 check('style changes rerank eligible replacements without altering the size archive or other pieces', async () => {
   const u = await user();
   const seed = await prepareGuestWardrobe(folder, 'public/assets/garments');

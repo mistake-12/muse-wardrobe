@@ -139,16 +139,23 @@ export function tryonRequest(
   personAssetId: string,
   mode: 'single' | 'outfit',
   target?: Slot,
+  preview?: import('../surfaces/fittingLook').FitPiece[],
 ) {
-  if (!Object.keys(draft.slots).length)
+  const items = preview?.filter(p => mode === 'outfit' || p.slot === target);
+  if (items?.some(p => !['owned','candidate_product'].includes(p.source) || !p.refId))
+    throw new Error('请重新选择衣橱单品或淘宝候选商品。');
+  if (items ? !items.length : !Object.keys(draft.slots).length)
     throw new Error('先选择衣物，再生成试穿图。');
-  if (mode === 'single' && (!target || !draft.slots[target]))
+  if (mode === 'single' && (!target || (!items && !draft.slots[target])))
     throw new Error('请选择当前搭配中的一件衣服。');
   return {
     draft_id: draft.id,
     draft_revision: draft.revision,
     person_asset_id: personAssetId,
     consent_version: 'tryon-photo-v1',
+    ...(items && { preview_items: items.map(p => ({
+      slot: p.slot, source: p.source === 'owned' ? 'wardrobe' : 'product', ref_id: p.refId,
+    })) }),
     mode,
     ...(mode === 'single' ? { target_slot: target } : {}),
   };

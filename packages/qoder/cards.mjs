@@ -40,6 +40,7 @@ const cleanRef = (value) =>
     ? value
     : null;
 function display(value) {
+  if (value instanceof Date) return value.toJSON();
   if (Array.isArray(value)) return value.map(display);
   if (!value || typeof value !== 'object') return value;
   const data = {};
@@ -233,7 +234,7 @@ export const buildTaskCard = (task, options) =>
   card(
     'TaskCard',
     '任务进度',
-    task.schedule_id || task.frequency
+    task.schedule_id || task.frequency || task.cron_or_rule
       ? ['toggle_schedule', 'run_schedule_now', 'edit_schedule', 'ask_lumi']
       : ['ask_lumi'],
     task,

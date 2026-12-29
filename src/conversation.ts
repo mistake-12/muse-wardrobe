@@ -362,16 +362,41 @@ export function displayUserMessage(text: string): string {
   return text;
 }
 
-/** Existing MUSE Agent contract uses a structured final question for needs_input. */
+// Tool references appear both as bare IDs and as inline code. Keep the
+// underlying events and card keys intact, including URLs and taobao: anchors.
+const toolReference =
+  /(?<![\w/=%?&.-])`?(?:[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}|[a-f\d]{8}(?:…|\.{3}))`?(?![\w/-])/gi;
+
+function displayAgentLine(line: string): string | null {
+  const prose = line
+    .replace(/`?get_product_detail`?\s*(?:今天)?对候选返回抓取失败/g, '暂时无法获取候选商品的详情')
+    .replace(/[（(]`?justoneapi_scrape_failed`?[）)]/gi, '')
+    .replace(/`?justoneapi_scrape_failed`?/gi, '商品详情暂时无法获取')
+    .replace(/`?get_product_detail`?/g, '查询商品详情');
+  const visible = prose.replace(toolReference, '');
+  if (visible === prose) return prose;
+  const cleaned = visible
+    .replace(/（\s*）|\(\s*\)/g, '')
+    .replace(/(?<=\S) {2,}(?=\S)/g, ' ')
+    .replace(/ +(?=[（，。；：、！？])/g, '')
+    .replace(/(对比卡|比较卡|搭配卡|卡片|方案) +(?=显示|里|中)/g, '$1')
+    .trimEnd();
+  // Drop a list entry only when the removed reference was its entire content.
+  if (/^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:卡片|搭配|搭配卡|对比卡|比较卡|方案|方案卡)?[：:]?$/.test(cleaned))
+    return null;
+  return cleaned;
+}
+
+/** Display only. The original Markdown is still used by the agent and actions. */
 export function displayAgentText(text: string): string {
   try {
     const value = JSON.parse(text);
     if (value?.kind === 'needs_input' && typeof value.question === 'string')
-      return value.question;
+      text = value.question;
   } catch {
-    /* Ordinary public text is preserved verbatim. */
+    /* Most replies are Markdown. */
   }
-  return text;
+  return text.split(/\r?\n/).map(displayAgentLine).filter(line => line !== null).join('\n');
 }
 
 /** Keep the latest user request intact within the existing API's 2,000-character limit. */

@@ -18,13 +18,17 @@ const identifier = (value, prefix) => {
 };
 
 /** Decode SSE without treating EOF, heartbeats or partial frames as completion. */
-export async function* decodeSSE(body, maxFrameChars = 2_000_000) {
+export async function* decodeSSE(body, maxFrameChars = 2_000_000, signal) {
   const reader = body.getReader();
+  const stop = () => { void reader.cancel().catch(() => {}); };
+  signal?.addEventListener('abort', stop, { once: true });
   const decoder = new TextDecoder();
   let buffer = '';
   try {
     while (true) {
+      if (signal?.aborted) return;
       const { value, done } = await reader.read();
+      if (signal?.aborted) return;
       buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
       let boundary;
       while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
@@ -57,7 +61,8 @@ export async function* decodeSSE(body, maxFrameChars = 2_000_000) {
       }
     }
   } finally {
-    await reader.cancel().catch(() => {});
+    signal?.removeEventListener('abort', stop);
+    stop();
     reader.releaseLock();
   }
 }
@@ -147,7 +152,7 @@ export class QoderClient {
       await response.body?.cancel().catch(() => {});
       throw new QoderError('invalid_stream_response', { status: response.status });
     }
-    return { events: decodeSSE(response.body), close: () => controller.abort() };
+    return { events: decodeSSE(response.body, undefined, combined), close: () => controller.abort() };
   }
 
   createMemoryStore(name) { return this.#request('/memory_stores', { method: 'POST', body: { name } }); }

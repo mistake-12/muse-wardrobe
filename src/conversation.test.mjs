@@ -47,6 +47,42 @@ test('structured needs_input is readable without reclassifying ordinary message 
     '{"question":"普通正文"}',
   );
 });
+test('Lumi removes only internal references from product advice and preserves budget and caveats', () => {
+  const ref = '9dd0e0ab-fa3c-474f-8077-800abd309039';
+  const markdown = [
+    '**候选 A｜卡其色风衣 — ¥227**',
+    '- 搭配 `' + ref + '`（进阶方案，新增 ¥227，预算余 ¥123）',
+    '- 卡片 `' + ref + '`',
+    '',
+    '1. 新外套 + 红色针织衫 `c8d64de9…` + 直筒牛仔裤 ac8c09a9…',
+    '并排比较卡 ' + ref + ' 显示，原有搭配仍为 0 元（`2259ca7e…`）。',
+    '**限制**：`get_product_detail` 今天对候选返回抓取失败（`justoneapi_scrape_failed`），暂未核到面料和尺码。',
+  ].join('\n');
+  const expected = [
+    '**候选 A｜卡其色风衣 — ¥227**',
+    '- 搭配（进阶方案，新增 ¥227，预算余 ¥123）',
+    '',
+    '1. 新外套 + 红色针织衫 + 直筒牛仔裤',
+    '并排比较卡显示，原有搭配仍为 0 元。',
+    '**限制**：暂时无法获取候选商品的详情，暂未核到面料和尺码。',
+  ].join('\n');
+  const [env] = extractTaskReplyEnvelopes({ result: {
+    schema_version: 1, blocks: [{ kind: 'text', id: ref, text: markdown }],
+  }});
+  assert.equal(displayAgentText(env.blocks[0].text), expected);
+  assert.equal(env.blocks[0].text, markdown);
+  assert.equal(env.blocks[0].id, ref);
+  assert.equal(displayUserMessage(markdown), markdown);
+  assert.equal(displayAgentText(expected), expected);
+});
+test('display references never rewrite product anchors, media links or garment numbers', () => {
+  const original = [
+    '**商品卡 1 ｜风衣**（taobao:123456789012）',
+    '款号 12345678、色号 f4a913cd，参考价 ¥307。',
+    '[预览](/api/v1/media/9dd0e0ab-fa3c-474f-8077-800abd309039/content)',
+  ].join('\n');
+  assert.equal(displayAgentText(original), original);
+});
 test('native event structure retains public text order and pairs tool results to call IDs', () => {
   const events = [
     text('user1', '明天怎么穿', 'user.message'),

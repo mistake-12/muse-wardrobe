@@ -8,9 +8,11 @@ import {
 } from 'lucide-react';
 import {
   formatFenYuan,
+  type MuseGarment,
   type MuseProduct,
 } from '../types/muse2.ts';
-import { safeExternalUrl } from '../generative/index.ts';
+import { outfitPieces, productPageUrl } from '../generative/productReply.ts';
+import { ProductPhoto, ProductLink } from '../generative/cards/ProductGallery.tsx';
 import { GarmentThumb } from './GarmentThumb.tsx';
 import { MuseSheet } from './MuseSheet.tsx';
 
@@ -22,7 +24,13 @@ const PRICE_BASIS_ZH: Record<MuseProduct['priceBasis'], string> = {
   unknown: '价格口径待确认',
 };
 
+const SCENES = {
+  daily: '日常', commute: '通勤', weekend: '周末', date: '约会', travel: '旅行',
+  formal: '正式', meeting: '会议', casual: '休闲',
+};
+
 export interface ProductAfterBuyingSheetProps {
+  garments: MuseGarment[];
   open: boolean;
   product: MuseProduct | null;
   onClose: () => void;
@@ -35,12 +43,15 @@ export interface ProductAfterBuyingSheetProps {
 export function ProductAfterBuyingSheet({
   open,
   product,
+  garments,
   onClose,
   onTryOn,
   onCheckSize,
   onAddToVirtualCart,
   onAskLumi,
 }: ProductAfterBuyingSheetProps) {
+  const wardrobe = new Map(garments.map((item) => [item.id, item]));
+  const scenes = new Set(product?.wardrobeGain.combinations.map((combo) => combo.scene).filter(Boolean));
   return (
     <MuseSheet
       open={open && Boolean(product)}
@@ -51,13 +62,12 @@ export function ProductAfterBuyingSheet({
       {product && (
         <div>
           <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 14 }}>
-            <div style={{ width: 92, height: 108, flexShrink: 0 }}>
-              <GarmentThumb src={product.imageUrls[0]} alt={product.title} />
-            </div>
+            <ProductPhoto product={product} title={product.title} />
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 5 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', marginBottom: 5 }}>
                 <span className="m2-badge wine">淘宝候选 · 未拥有</span>
                 {product.shop.isTmall && <span className="m2-badge">天猫旗舰</span>}
+                <ProductLink product={product} />
               </div>
               <strong style={{ fontSize: 14, lineHeight: 1.45, display: 'block' }}>
                 {product.title}
@@ -91,57 +101,50 @@ export function ProductAfterBuyingSheet({
           <section className="m2-card featured" aria-label="衣橱增益证据">
             <div className="m2-card-head" style={{ marginBottom: 6 }}>
               <div>
-                <span className="m2-eyebrow">WARDROBE GAIN · 可验证衣橱增益</span>
+                <span className="m2-eyebrow">买它之后</span>
                 <h3 style={{ fontSize: 16 }}>
-                  可与现有 {product.wardrobeGain.matchedGarmentCount} 件单品组合 → 解锁{' '}
+                  搭配衣橱里的 {product.wardrobeGain.matchedGarmentCount} 件衣物，新增{' '}
                   <span style={{ color: 'var(--m2-wine)' }}>
-                    +{product.wardrobeGain.unlockedOutfitCount} 套
-                  </span>{' '}
-                  可行新穿搭
+                    {product.wardrobeGain.unlockedOutfitCount} 套
+                  </span>
                 </h3>
               </div>
-              <span className="m2-badge sage">
-                <Layers size={11} />
-                {product.wardrobeGain.sceneCount || 3} 场景
-              </span>
+              {scenes.size > 0 && (
+                <span className="m2-badge sage">
+                  <Layers size={11} />
+                  {scenes.size} 场景
+                </span>
+              )}
             </div>
-            <p className="m2-subtitle" style={{ marginTop: 0 }}>
-              以下是买下这件单品后，立刻可与你现有衣橱落地的具体组合证据：
-            </p>
-
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'minmax(0, 1fr)',
-                gap: 10,
-                marginTop: 10,
-              }}
-            >
-              {product.wardrobeGain.combinations.map((combo) => (
-                <article
-                  className="m2-card paper"
-                  key={combo.combinationId}
-                  style={{ padding: 12, marginBottom: 0, overflow: 'hidden' }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                    <strong style={{ fontSize: 12 }}>{combo.title}</strong>
-                    <span className="m2-badge">{combo.scene}</span>
-                  </div>
-                  <div className="m2-mixed-strip" style={{ marginTop: 7 }}>
-                    <div className="m2-mixed-item">
-                      <GarmentThumb src={product.imageUrls[0]} alt={product.title} />
-                      <span>候选</span>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 10, marginTop: 10 }}>
+              {product.wardrobeGain.combinations.map((combo, index) => {
+                const pieces = outfitPieces(combo, wardrobe);
+                return (
+                  <article key={combo.combinationId} className="m2-card paper"
+                    style={{ padding: 12, marginBottom: 0, overflow: 'hidden' }}>
+                    <div className="gen-shop-line">
+                      <strong style={{ fontSize: 13 }}>搭配 {index + 1}</strong>
+                      <span className="m2-badge">{SCENES[combo.scene] ?? combo.scene}</span>
                     </div>
-                    {(combo.garmentNames || []).map((gName, idx) => (
-                      <div className="m2-mixed-item owned" key={`${combo.combinationId}-${gName}`}>
-                        <GarmentThumb src={combo.garmentImages?.[idx]} alt={gName} />
-                        <strong>{gName.slice(0, 6)}</strong>
+                    <div className="gen-gain-look">
+                      <div>
+                        <GarmentThumb src={product.imageUrls[0]} alt={product.title} />
+                        <span>候选单品</span>
                       </div>
-                    ))}
-                  </div>
-                  <p className="m2-subtitle" style={{ marginTop: 4 }}>{combo.rationale}</p>
-                </article>
-              ))}
+                      {pieces.map((item) => (
+                        <div key={item.id}>
+                          <GarmentThumb src={item.src} alt={item.name} />
+                          <span>{item.name}</span>
+                        </div>
+                      ))}
+                    </div>
+                    {!pieces.length && <p className="m2-subtitle">{combo.title}</p>}
+                    <p className="m2-subtitle" style={{ margin: '8px 0 0' }}>
+                      {combo.rationale?.replace(/体验\s*·\s*/g, '')}
+                    </p>
+                  </article>
+                );
+              })}
             </div>
           </section>
 
@@ -187,7 +190,7 @@ export function ProductAfterBuyingSheet({
           </div>
 
           {(() => {
-            const safeProductHref = safeExternalUrl(product.url);
+            const safeProductHref = productPageUrl(product);
             return safeProductHref ? (
               <a
                 href={safeProductHref}

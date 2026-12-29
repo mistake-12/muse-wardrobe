@@ -42,6 +42,7 @@ export function SafeCardImage({
   alt,
   className,
   fallbackLabel = '暂无图片',
+  fallbackUrls,
   allowedUrls,
   onClick,
 }: {
@@ -49,17 +50,21 @@ export function SafeCardImage({
   alt: string;
   className?: string;
   fallbackLabel?: string;
+  fallbackUrls?: readonly string[];
   allowedUrls?: Iterable<string>;
   onClick?: (safeUrl: string) => void;
 }) {
-  const [failed, setFailed] = useState(false);
-  const safeSrc = safeCardImageUrl(src, { allowedUrls });
+  const [failed, setFailed] = useState<string[]>([]);
+  const primary = safeCardImageUrl(src, { allowedUrls });
+  const safeSrc = primary && !failed.includes(primary) ? primary :
+    fallbackUrls?.map((url) => safeCardImageUrl(url, { allowedUrls }))
+      .find((url) => url && !failed.includes(url));
 
   useEffect(() => {
-    setFailed(false);
-  }, [safeSrc]);
+    setFailed((urls) => urls.length ? [] : urls);
+  }, [primary]);
 
-  if (!safeSrc || failed) {
+  if (!safeSrc) {
     return (
       <div className="gen-inspo-placeholder" aria-label={fallbackLabel}>
         <ImageOff size={20} strokeWidth={1.6} />
@@ -75,7 +80,7 @@ export function SafeCardImage({
       className={className}
       loading="lazy"
       referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      onError={() => setFailed((urls) => [...urls, safeSrc])}
     />
   );
 

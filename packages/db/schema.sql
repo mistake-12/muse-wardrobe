@@ -52,6 +52,8 @@ ALTER TABLE inspiration_usage ADD COLUMN IF NOT EXISTS taobao_search_count integ
 ALTER TABLE garments
  ADD COLUMN IF NOT EXISTS lifecycle_state text NOT NULL DEFAULT 'active',
  ADD COLUMN IF NOT EXISTS wear_count integer NOT NULL DEFAULT 0,
+ ADD COLUMN IF NOT EXISTS wear_since_care integer NOT NULL DEFAULT 0 CHECK (wear_since_care >= 0),
+ ADD COLUMN IF NOT EXISTS care_wear_threshold integer CHECK (care_wear_threshold BETWEEN 1 AND 100),
  ADD COLUMN IF NOT EXISTS last_worn_at timestamptz,
  ADD COLUMN IF NOT EXISTS brand text,
  ADD COLUMN IF NOT EXISTS style_code text,
@@ -64,6 +66,7 @@ ALTER TABLE garments
  ADD COLUMN IF NOT EXISTS care_progress jsonb,
  ADD COLUMN IF NOT EXISTS tags jsonb NOT NULL DEFAULT '[]',
  ADD COLUMN IF NOT EXISTS is_reference_garment boolean NOT NULL DEFAULT false;
+ALTER TABLE outfit_versions ADD COLUMN IF NOT EXISTS wear_counted boolean NOT NULL DEFAULT false;
 ALTER TABLE tasks
  ADD COLUMN IF NOT EXISTS confirmation_required boolean NOT NULL DEFAULT false,
  ADD COLUMN IF NOT EXISTS confirmed_at timestamptz,
@@ -161,6 +164,21 @@ CREATE TABLE IF NOT EXISTS schedule_runs (
  FOREIGN KEY(owner_id,schedule_id) REFERENCES schedules(owner_id,id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS schedule_history_idx ON schedule_runs(owner_id,schedule_id,created_at);
+CREATE TABLE IF NOT EXISTS forward_identities (
+ owner_id uuid PRIMARY KEY REFERENCES users(id), identity_id text UNIQUE NOT NULL, template_id text NOT NULL,
+ active_store_id text UNIQUE, generation integer NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS forward_schedules (
+ schedule_id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES forward_identities(owner_id),
+ remote_id text UNIQUE NOT NULL, revision integer NOT NULL, last_run_id text
+);
+CREATE TABLE IF NOT EXISTS forward_dreams (
+ id uuid PRIMARY KEY, task_id uuid NOT NULL REFERENCES tasks(id), owner_id uuid NOT NULL REFERENCES forward_identities(owner_id),
+ input_store_id text NOT NULL, output_store_id text UNIQUE, session_ids jsonb NOT NULL,
+ remote_id text UNIQUE, status text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS forward_active_dream ON forward_dreams ((true))
+ WHERE status IN ('dispatching','running','unconfirmed');
 
 -- Provider cache keys include scope. The monthly quota bucket spans owners.
 CREATE TABLE IF NOT EXISTS justoneapi_cache (

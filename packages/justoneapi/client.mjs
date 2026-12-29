@@ -38,6 +38,43 @@ function pageNumber(value = 1) {
   if (!Number.isSafeInteger(value) || value < 1) invalid();
   return value;
 }
+function priceFilter(yuan, fen) {
+  if (fen != null) {
+    if (!Number.isSafeInteger(fen) || fen < 0) invalid();
+    return (fen / 100).toFixed(2);
+  }
+  if (yuan == null) return undefined;
+  if (
+    !['number', 'string'].includes(typeof yuan) ||
+    !/^\d{1,10}(?:\.\d{1,2})?$/.test(String(yuan))
+  )
+    invalid();
+  return Number(yuan).toFixed(2);
+}
+function taobaoFilters(p) {
+  const sorts = new Map([
+    ['popular', '_sale'],
+    ['price_desc', '_bid'],
+    ['price_asc', 'bid'],
+    ['relevance', '_coefp'],
+  ]);
+  const sort = sorts.get(p.sort) ?? p.sort;
+  const tmall = p.tmall ?? p.tmall_only;
+  const startPrice = priceFilter(p.startPrice ?? p.min_price, p.min_price_fen);
+  const endPrice = priceFilter(p.endPrice ?? p.max_price, p.max_price_fen);
+  if (sort != null && !['_sale', '_bid', 'bid', '_coefp'].includes(sort))
+    invalid();
+  if (tmall != null && typeof tmall !== 'boolean') invalid();
+  if (Number(startPrice) > Number(endPrice)) invalid();
+  return {
+    keyword: required(p.keyword),
+    page: pageNumber(p.page),
+    ...(sort != null && { sort }),
+    ...(tmall != null && { tmall }),
+    ...(startPrice != null && { startPrice }),
+    ...(endPrice != null && { endPrice }),
+  };
+}
 function noteIdOf(value) {
   const ref = noteURL(value);
   if (/^[a-f0-9]{24}$/i.test(ref)) return ref;
@@ -86,10 +123,7 @@ export function justOneRequest(method, p = {}) {
       return [xhs + 'share-url-transfer/v1', { shareUrl }];
     }
     case 'searchTaobaoProducts':
-      return [
-        tb + 'search-item-list/v2',
-        { keyword: required(p.keyword), page: pageNumber(p.page) },
-      ];
+      return [tb + 'search-item-list/v1', taobaoFilters(p)];
     case 'getTaobaoItemDetail': {
       const version = p.version ?? 'v6',
         itemId = String(p.itemId);
@@ -185,6 +219,14 @@ export class JustOneApiClient {
     if (response.status === 429) throw failure(errors.get(302));
     if (!response.ok || body?.code !== 0)
       throw failure([502, 'invalid_response', '来源响应无效'], true);
+    if (method === 'searchTaobaoProducts') {
+      const model = body.data?.model;
+      // V1's nested data.code is a string. Only the outer numeric code is a billing result.
+      if (model?.success === false)
+        throw failure([502, 'search_failed', '淘宝搜索未成功'], true);
+      if (!Array.isArray(model?.itemList))
+        throw failure([502, 'invalid_response', '淘宝搜索结果结构无效'], true);
+    }
     return body;
   }
   searchNotes(p) {
@@ -236,7 +278,7 @@ export function createOfflineJustOneApiClient() {
       cover: { url: 'https://sns-img.xhscdn.com/demo-sport.webp' },
     },
   ];
-  const itemsArray = [
+  const detailItems = [
     {
       itemId: '798100002211',
       title: '卡其色棉质风衣',
@@ -277,7 +319,7 @@ export function createOfflineJustOneApiClient() {
       ok({ url: 'https://www.xiaohongshu.com/explore/' + id }),
     getTaobaoItemDetail: ({ itemId }) => {
       const product =
-        itemsArray.find((p) => p.itemId === String(itemId)) ?? itemsArray[0];
+        detailItems.find((p) => p.itemId === String(itemId)) ?? detailItems[0];
       return ok({
         item: {
           ...product,
@@ -294,6 +336,21 @@ export function createOfflineJustOneApiClient() {
         delivery: { from: '杭州' },
       });
     },
-    searchTaobaoProducts: () => ok({ itemsArray }),
+    searchTaobaoProducts: () =>
+      ok({
+        model: {
+          success: true,
+          itemList: detailItems.map((p) => ({
+            itemId: p.itemId,
+            itemName: p.title,
+            shopName: p.shopName,
+            picUrlFull: p.pic_path,
+            priceFen: Math.round(Number(p.originalPrice ?? p.price) * 100),
+            ...(p.originalPrice && {
+              priceZKFen: Math.round(Number(p.price) * 100),
+            }),
+          })),
+        },
+      }),
   };
 }

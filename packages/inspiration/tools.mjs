@@ -135,14 +135,14 @@ export async function prepareInspirationTool(
   if (!sourceId) {
     const count = await one(
       db,
-      "SELECT count(*)::int AS count FROM tool_calls WHERE session_id=$1 AND name IN ('search_inspirations','read_inspiration_note','search_products')",
+      "SELECT count(*)::int AS count FROM tool_calls WHERE session_id=$1 AND name IN ('search_inspirations','read_inspiration_note','read_inspiration','search_products')",
       [session.qoder_session_id],
     );
-    if (count.count >= 3)
+    if (count.count >= (config.searchTaskLimit ?? 3))
       throw new AppError(
         429,
         'inspiration_turn_limit',
-        '本次对话最多三次来源查询，请使用已有结果继续',
+        '本次对话来源查询已达上限，请使用已有结果继续',
       );
     const ack = await enqueueInspiration(
       db,

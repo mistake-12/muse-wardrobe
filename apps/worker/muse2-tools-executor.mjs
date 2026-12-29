@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { scheduledTasks } from '../../packages/domain/muse2.mjs';
 import Ajv from 'ajv';
 import { one, all } from '../../packages/db/index.mjs';
 import { markFitExclusions } from '../../packages/db/wardrobe.mjs';
 import {
+  AppError,
   fail,
   requireUUID,
   validAsset,
@@ -131,6 +133,17 @@ function gateway(services) {
   );
 }
 const scope = (ownerId) => ({ ownerId, scope: ownerId });
+
+async function optionalSource(label, limitations, query) {
+  try {
+    return await query();
+  } catch (error) {
+    if (!(error instanceof AppError) ||
+        !/^(justoneapi_|source_|search_task_limit|invalid_source_result)/.test(error.code)) throw error;
+    limitations.push(label + '查询未完成：' + error.message + '。请勿自动重试。');
+    return null;
+  }
+}
 function categoryOf(product) {
   return {
     ...product,
@@ -187,10 +200,10 @@ async function productSearch(services, ownerId, args, wardrobe, db = null) {
   } = args;
   if (min > max) badInput();
   const raw = await gateway(services).searchTaobaoProducts(
-    { keyword },
+    { keyword, min_price_fen: min, max_price_fen: max, tmall_only },
     scope(ownerId),
   );
-  const data = normalizeTaobaoSearch(raw)
+  const data = normalizeTaobaoSearch(raw, { tmallOnly: tmall_only === true })
     .map(categoryOf)
     .filter(
       (p) =>
@@ -499,7 +512,7 @@ export function nextRun(config) {
   const end = config.conditions.ends_at;
   return end && Date.parse(next) > Date.parse(end) ? null : next;
 }
-async function scheduleTool(db, ownerId, args) {
+async function scheduleTool(db, ownerId, args, runtime) {
   const id = args.schedule_id ? requireUUID(args.schedule_id) : randomUUID();
   const existing = args.schedule_id
     ? await one(
@@ -524,6 +537,17 @@ async function scheduleTool(db, ownerId, args) {
   }
   if (args.action === 'run_now' && existing.paused)
     fail(409, 'schedule_paused', '请先恢复计划');
+  if (args.action === 'run_now' && runtime.qoderMode === 'forward' && scheduledTasks[existing.kind]) {
+    if (!runtime.schedulerEnabled) fail(409, 'schedule_paused', '请先启用计划');
+    const taskId = randomUUID();
+    await db.query(
+      'INSERT INTO tasks(owner_id,id,type,schedule_id,input_snapshot) VALUES($1,$2,$3,$4,$5)',
+      [ownerId, taskId, scheduledTasks[existing.kind], id, {
+        schedule_id: id, schedule_revision: existing.revision, forward_manual: true,
+      }],
+    );
+    return { schedule: existing, task_id: taskId, card: buildTaskCard(existing) };
+  }
   const edits = existing ? (args.changes ?? {}) : args;
   const [cadence, end] = existing?.cadence_label?.split(' · 至 ') ?? [];
   const frequency = edits.frequency ?? cadence ?? 'daily';
@@ -791,17 +815,17 @@ export async function executeMuse2Tool({
         action: 'search',
         keyword: a.topic,
       });
-      const hot = await services.justoneapi.getHotSearch(
-        { searchWord: a.topic },
-        scope(ownerId),
-      );
-      const hotSearches = hot.data?.items ?? hot.data;
+      const limitations = [];
+      const hot = await optionalSource('热搜', limitations, () =>
+        services.justoneapi.getHotSearch({ searchWord: a.topic }, scope(ownerId)));
+      const hotSearches = hot?.data?.items ?? hot?.data;
       return {
         ...aggregateTrends({
           notes: result.data,
           hotSearches: Array.isArray(hotSearches) ? hotSearches : [],
         }),
         topic: a.topic,
+        ...(limitations.length ? { limitations } : {}),
         sources: result.data.map(({ id, author, url }) => ({
           id,
           author,
@@ -834,12 +858,26 @@ export async function executeMuse2Tool({
     case 'get_style_report': {
       const styleProfile = await profile(),
         owned = await wardrobe();
-      if (a.kind === 'deep_research')
+      if (a.kind === 'deep_research') {
+        const limitations = [];
+        const topic = a.topic?.trim() || '个人风格';
+        let community, products;
+        if (services.justoneapi && a.topic?.trim()) {
+          const keyword = topic.slice(0, 100);
+          community = await optionalSource('小红书', limitations, () =>
+            notes(services, ownerId, { action: 'search', keyword }));
+          products = await optionalSource('淘宝', limitations, () =>
+            productSearch(services, ownerId, { keyword }, owned, db));
+        }
         return runDeepResearchWorkflow({
-          topic: a.topic ?? '个人风格',
+          topic,
+          limitations,
+          inspirations: community?.data,
+          candidateProducts: products?.data,
           wardrobe: owned,
           styleProfile,
         });
+      }
       if (a.kind === 'seasonal_report')
         return buildSeasonalReport({
           ownerId,
@@ -868,7 +906,7 @@ export async function executeMuse2Tool({
     }
     case 'create_schedule':
     case 'manage_schedule':
-      return scheduleTool(db, ownerId, a);
+      return scheduleTool(db, ownerId, a, config);
     default:
       badInput();
   }

@@ -463,4 +463,19 @@ test('parseLumiReplyEnvelope round-trips backend snake_case envelopes and packag
   assert.equal(taskCard.type, 'TaskCard');
   assert.equal(taskCard.data.schedule?.budgetCapFen, 50000);
   assert.equal(taskCard.data.schedule?.cadenceLabel, '每 48 小时');
+  assert.equal(taskCard.data.taskKind, 'delegation');
+
+  const daily = backendCards.buildLumiReplyEnvelope({
+    blocks: [backendCards.buildTaskCard({
+      id: 'sched-daily',
+      kind: 'daily_outfit',
+      cadence_label: 'daily · 至 2026-12-17T02:30:00.000Z',
+      cron_or_rule: '10:00',
+      next_run_at: new Date('2026-12-17T02:00:00.000Z'),
+    })],
+  });
+  const reminder = parseLumiReplyEnvelope(JSON.stringify(daily)).blocks[0];
+  assert.equal(reminder.data.taskKind, 'schedule');
+  assert.equal(reminder.data.schedule.cadenceLabel, '每天 10:00');
+  assert.equal(reminder.data.schedule.nextRunAt, '2026-12-17T02:00:00.000Z');
 });

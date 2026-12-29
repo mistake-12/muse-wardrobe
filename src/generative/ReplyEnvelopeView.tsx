@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
+import { collectLatestOutfit } from './outfitRevisions';
 import ReactMarkdown from 'react-markdown';
+import { displayAgentText } from '../conversation.ts';
 import { Check, Copy, ThumbsDown, ThumbsUp } from 'lucide-react';
 import type {
   GenerativeCard,
@@ -12,9 +14,16 @@ import type {
 } from '../types/muse2';
 import { GenerativeCardRenderer } from './GenerativeCardRenderer';
 import {
+  ProductCard,
   ProductShelfCard,
   isClothingProductTitle,
 } from './cards/ProductCard';
+import {
+  mergeReplyProducts,
+  splitProductText,
+  type ProductSection,
+  type ReplyProduct,
+} from './productReply';
 import { InspirationStripCard } from './cards/InspirationCard';
 import {
   parseLumiReplyEnvelope,
@@ -31,9 +40,9 @@ export type ReplyEnvelopeViewProps = {
 };
 
 type RenderGroup =
-  | { kind: 'text'; key: string; text: string }
+  | ProductSection
   | { kind: 'card'; key: string; card: GenerativeCard | UnknownGenerativeCard }
-  | { kind: 'product_shelf'; key: string; cards: ProductCardType[] }
+  | { kind: 'product_shelf'; key: string; cards: ReplyProduct[]; secondary?: boolean }
   | { kind: 'inspiration_strip'; key: string; cards: InspirationCardType[] };
 
 /**
@@ -46,11 +55,9 @@ function buildConsolidatedGroups(blocks: SafeReplyEnvelope['blocks']): RenderGro
 
   let firstOutfitGroupIdx = -1;
   let outfitBase: OutfitCardType | null = null;
-  const seenOutfitKeys = new Set<string>();
-  const collectedOutfits: MuseOutfit[] = [];
+  const collectedOutfits = new Map<string, MuseOutfit>();
 
   let firstProductGroupIdx = -1;
-  const seenProductIds = new Set<string>();
   const collectedProducts: ProductCardType[] = [];
 
   let firstInspoGroupIdx = -1;
@@ -69,13 +76,7 @@ function buildConsolidatedGroups(blocks: SafeReplyEnvelope['blocks']): RenderGro
 
     if (block.kind === 'card' && block.type === 'OutfitCard') {
       const outfits = Array.isArray(block.data?.outfits) ? block.data.outfits : [];
-      for (const o of outfits) {
-        const key = o.id || `${o.tier}:${o.title}`;
-        if (!seenOutfitKeys.has(key)) {
-          seenOutfitKeys.add(key);
-          collectedOutfits.push(o);
-        }
-      }
+      for (const o of outfits) collectLatestOutfit(collectedOutfits, o);
       if (firstOutfitGroupIdx === -1) {
         firstOutfitGroupIdx = groups.length;
         outfitBase = block;
@@ -85,14 +86,9 @@ function buildConsolidatedGroups(blocks: SafeReplyEnvelope['blocks']): RenderGro
     }
 
     if (block.kind === 'card' && block.type === 'ProductCard' && block.data?.product) {
-      const pid = block.data.product.id || block.id;
-      if (!seenProductIds.has(pid)) {
-        seenProductIds.add(pid);
-        collectedProducts.push(block);
-      }
+      collectedProducts.push(block);
       if (firstProductGroupIdx === -1) {
         firstProductGroupIdx = groups.length;
-        groups.push({ kind: 'product_shelf', key: `products-${block.id}`, cards: [] });
       }
       return;
     }
@@ -117,7 +113,7 @@ function buildConsolidatedGroups(blocks: SafeReplyEnvelope['blocks']): RenderGro
     });
   });
 
-  if (firstOutfitGroupIdx !== -1 && outfitBase && collectedOutfits.length > 0) {
+  if (firstOutfitGroupIdx !== -1 && outfitBase && collectedOutfits.size > 0) {
     const base = outfitBase as OutfitCardType;
     groups[firstOutfitGroupIdx] = {
       kind: 'card',
@@ -126,32 +122,10 @@ function buildConsolidatedGroups(blocks: SafeReplyEnvelope['blocks']): RenderGro
         ...base,
         data: {
           ...base.data,
-          outfits: collectedOutfits,
+          outfits: Array.from(collectedOutfits.values()),
         },
       },
     };
-  }
-
-  if (firstProductGroupIdx !== -1) {
-    const filtered = collectedProducts.filter((c) =>
-      isClothingProductTitle(c.data?.product?.title),
-    );
-    const finalProducts = (filtered.length > 0 ? filtered : collectedProducts).slice(0, 10);
-    if (finalProducts.length === 1) {
-      groups[firstProductGroupIdx] = {
-        kind: 'card',
-        key: finalProducts[0].id,
-        card: finalProducts[0],
-      };
-    } else if (finalProducts.length > 1) {
-      groups[firstProductGroupIdx] = {
-        kind: 'product_shelf',
-        key: `product-shelf-${finalProducts[0].id}`,
-        cards: finalProducts,
-      };
-    } else {
-      groups.splice(firstProductGroupIdx, 1);
-    }
   }
 
   if (firstInspoGroupIdx !== -1) {
@@ -176,7 +150,26 @@ function buildConsolidatedGroups(blocks: SafeReplyEnvelope['blocks']): RenderGro
     }
   }
 
-  return groups;
+  if (firstProductGroupIdx === -1) return groups;
+  const merged = [...mergeReplyProducts(collectedProducts)];
+  const clothing = merged.filter(([, c]) => isClothingProductTitle(c.data.product.title));
+  const products = (clothing.length ? clothing : merged).slice(0, 10);
+  const remaining = new Map(products);
+  const arranged = groups.flatMap<RenderGroup>((group) =>
+    group.kind === 'text' ? splitProductText(group.text, group.key, remaining) : [group],
+  );
+  if (!remaining.size) return arranged;
+  const secondary = remaining.size < products.length;
+  // Plain shopping replies have no anchors. Keep the gallery visible above long
+  // prose, without reordering the main outfit, inspiration or comparison cards.
+  const shopping = groups.every((g) => g.kind === 'text' ||
+    (g.kind === 'card' && g.card.kind === 'card' && g.card.type === 'ReportCard'));
+  const index = secondary ? arranged.length : shopping ? 0 : firstProductGroupIdx;
+  arranged.splice(index, 0, {
+    kind: 'product_shelf', key: 'products-' + products[0][0],
+    cards: [...remaining.values()], secondary,
+  });
+  return arranged;
 }
 
 /**
@@ -192,12 +185,15 @@ export function ReplyEnvelopeView({
 }: ReplyEnvelopeViewProps) {
   const [copied, setCopied] = useState(false);
   const [reaction, setReaction] = useState<'up' | 'down' | null>(null);
-  const safe = parseLumiReplyEnvelope(envelope);
-
-  const renderGroups = useMemo(
-    () => (safe ? buildConsolidatedGroups(safe.blocks) : []),
-    [safe],
-  );
+  const safe = useMemo(() => {
+    const reply = parseLumiReplyEnvelope(envelope);
+    if (!reply) return null;
+    const blocks = reply.blocks
+      .map(block => block.kind === 'text' ? { ...block, text: displayAgentText(block.text) } : block)
+      .filter(block => block.kind !== 'text' || block.text.trim());
+    return { ...reply, blocks };
+  }, [envelope]);
+  const renderGroups = useMemo(() => safe ? buildConsolidatedGroups(safe.blocks) : [], [safe]);
 
   if (!safe || safe.blocks.length === 0) return null;
 
@@ -231,15 +227,40 @@ export function ReplyEnvelopeView({
             </div>
           );
         }
-        if (group.kind === 'product_shelf') {
+        if (group.kind === 'inline_product') {
           return (
-            <ProductShelfCard
+            <ProductCard
               key={group.key}
-              cards={group.cards}
+              card={group.card}
+              heading={group.heading}
               onAction={onAction}
               onPreviewImage={onPreviewImage}
             />
           );
+        }
+        if (group.kind === 'product_shelf') {
+          const content = group.cards.length === 1 && !group.secondary ? (
+            <ProductCard
+              key={group.key}
+              card={group.cards[0]}
+              onAction={onAction}
+              onPreviewImage={onPreviewImage}
+            />
+          ) : (
+            <ProductShelfCard
+              key={group.key}
+              cards={group.cards}
+              secondary={group.secondary}
+              onAction={onAction}
+              onPreviewImage={onPreviewImage}
+            />
+          );
+          return group.secondary ? (
+            <details className="gen-more-products" key={group.key}>
+              <summary>其他搜索结果 · {group.cards.length} 件</summary>
+              {content}
+            </details>
+          ) : content;
         }
         if (group.kind === 'inspiration_strip') {
           return (

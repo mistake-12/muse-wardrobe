@@ -1,7 +1,7 @@
 import { one, all } from '../db/index.mjs';
 import { preferredSlots, canSelect } from './wardrobe-fit.mjs';
 import { markFitExclusions } from '../db/wardrobe.mjs';
-import { isGarmentWearable } from './muse2.mjs';
+import { isGarmentWearable, wearCareStatus } from './muse2.mjs';
 export const CATEGORIES = ['coat', 'top', 'bottom', 'shoes', 'bag'];
 export const TERMINAL = ['succeeded', 'failed', 'cancelled', 'unconfirmed'];
 export class AppError extends Error {
@@ -68,6 +68,7 @@ export function publicGarment(g) {
       ? { lifecycle_state: g.lifecycle_state }
       : {}),
     ...(g.wear_count !== undefined ? { wear_count: g.wear_count } : {}),
+    ...wearCareStatus(g),
     ...(g.last_worn_at ? { last_worn_at: iso(g.last_worn_at) } : {}),
     ...(g.brand ? { brand: g.brand } : {}),
     ...(g.style_code ? { style_code: g.style_code } : {}),

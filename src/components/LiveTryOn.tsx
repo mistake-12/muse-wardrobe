@@ -13,6 +13,7 @@ import { slotNames, type Garment } from "../data";
 import { useTask } from "../hooks/useTask";
 import TaskStatus from "./TaskStatus";
 import { tryonRequest } from "../api/viewModels";
+import type { FitPiece } from "../surfaces/fittingLook";
 import {
   exampleModels,
   personInputKeys,
@@ -34,6 +35,7 @@ type Props = {
   onSaveOutfit: () => Promise<void>;
   onTryResultLive?: (result: TryonResult) => void;
   requestedScope?: { scope: "single" | "outfit"; slot: SlotName };
+  previewItems?: FitPiece[];
   sourceTaskId?: string;
   onTaskChange?: (task: Task | null, sourceTaskId?: string) => void;
 };
@@ -41,7 +43,11 @@ type Props = {
 type CompareView = "after" | "split" | "before";
 
 export default function LiveTryOn(p: Props) {
-  const c = useTask(p.api, p.owner, `tryon:${p.draft.scene}`);
+  const preview = p.previewItems;
+  const taskScope = preview
+    ? `tryon:${p.draft.scene}:shopping:${JSON.stringify(preview.map(v => [v.slot, v.refId]))}`
+    : `tryon:${p.draft.scene}`;
+  const c = useTask(p.api, p.owner, taskScope);
   const inputKeys = personInputKeys(p.owner);
   const onTaskChangeRef = useRef(p.onTaskChange);
   onTaskChangeRef.current = p.onTaskChange;
@@ -90,7 +96,7 @@ export default function LiveTryOn(p: Props) {
   }, [p.requestedScope]);
 
   const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState("");
+  const [uploadPreview, setPreview] = useState("");
   const [person, setPerson] = useState<MediaAsset | null>(null);
   const [original, setOriginal] = useState<MediaAsset | null>(null);
   const [result, setResult] = useState<MediaAsset | null>(null);
@@ -197,10 +203,10 @@ export default function LiveTryOn(p: Props) {
     setMessage("");
     setBusy(true);
     try {
-      if (!Object.keys(p.draft.slots).length)
+      if (!preview && !Object.keys(p.draft.slots).length)
         throw new Error("请先从衣橱选择搭配单品。");
       const draft = await p.flush();
-      if (mode === "single" && !draft.slots[target])
+      if (!preview && mode === "single" && !draft.slots[target])
         throw new Error("请选择一件当前搭配中的衣服。");
       const asset = await preparePersonAsset({
         selection,
@@ -224,7 +230,7 @@ export default function LiveTryOn(p: Props) {
       }
       await c.start(
         "/tryon-tasks",
-        tryonRequest(draft, asset.id, mode, target),
+        tryonRequest(draft, asset.id, mode, target, preview),
         {
           scene: draft.scene,
           sourceTaskId: p.sourceTaskId,
@@ -249,9 +255,9 @@ export default function LiveTryOn(p: Props) {
     try {
       const asset = await p.api.post<MediaAsset>(`/media/${result.id}/retain`);
       setResult(asset);
-      await p.onSaveOutfit().catch(() => {});
+      if (!preview) await p.onSaveOutfit().catch(() => {});
       setSavedAll(true);
-      setMessage("已收藏本次试穿效果与搭配方案");
+      setMessage(preview ? "已收藏试穿图，商品未加入衣橱" : "已收藏本次试穿效果与搭配方案");
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -271,7 +277,7 @@ export default function LiveTryOn(p: Props) {
     selection.source === "upload"
       ? selection.pendingUpload && !file
         ? undefined
-        : preview || person?.download_url
+        : uploadPreview || person?.download_url
       : exampleModels[selection.source].image;
 
   const canCompare = Boolean(result?.download_url && original?.download_url);
@@ -282,7 +288,12 @@ export default function LiveTryOn(p: Props) {
     (tryonResult.draft_id !== p.draft.id ||
       tryonResult.draft_revision !== p.draft.revision);
 
-  const slotEntries = Object.entries(p.draft.slots);
+  const slotEntries = preview
+    ? preview.map(item => ({ slot: item.slot, image: item.imageUrl, name: item.name }))
+    : Object.entries(p.draft.slots).map(([slot, ref]) => {
+        const item = p.items.find(g => g.id === ref?.ref_id);
+        return { slot: slot as SlotName, image: item?.image, name: item?.name };
+      });
 
   return (
     <div className="live-page live-tryon-clean">
@@ -497,10 +508,9 @@ export default function LiveTryOn(p: Props) {
 
         {slotEntries.length > 0 && (
           <div className="live-garment-strip" aria-label="选择搭配中的单品">
-            {slotEntries.map(([slot, ref]) => {
-              const g = p.items.find((item) => item.id === ref?.ref_id);
+            {slotEntries.map(({ slot, image, name }) => {
               const isSelected = mode === "outfit" || target === slot;
-              const label = g?.name || slotNames[slot as SlotName];
+              const label = name || slotNames[slot];
               return (
                 <button
                   key={slot}
@@ -512,8 +522,8 @@ export default function LiveTryOn(p: Props) {
                   }}
                 >
                   <div className="live-garment-chip-thumb">
-                    {g?.image ? (
-                      <img src={g.image} alt={label} referrerPolicy="no-referrer" />
+                    {image ? (
+                      <img src={image} alt={label} referrerPolicy="no-referrer" />
                     ) : (
                       <span>{slotNames[slot as SlotName]}</span>
                     )}
@@ -566,6 +576,7 @@ export default function LiveTryOn(p: Props) {
       {active && <TaskStatus controller={c} />}
 
       <p className="live-tryon-footnote">
+        {preview && "候选商品仅用于试穿，不会加入衣橱。"}
         试穿效果仅用于搭配风格参考，实际版型请以尺码建议为准。
       </p>
     </div>

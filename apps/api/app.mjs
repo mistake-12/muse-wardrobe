@@ -1,6 +1,6 @@
 import Fastify from 'fastify';
 import { initializeProfile } from '../../packages/db/profile-defaults.mjs';
-import { adjustDrafts, lockWardrobe } from './wardrobe-adjustments.mjs';
+import { adjustDrafts, countOutfitWear, lockWardrobe } from './wardrobe-adjustments.mjs';
 import cookie from '@fastify/cookie';
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
@@ -29,6 +29,7 @@ import {
   requireUUID,
 } from '../../packages/domain/index.mjs';
 import { PrivateMedia } from './media.mjs';
+import { previewSlots } from './tryon-selection.mjs';
 import { PROMPT_VERSION } from '../../packages/seedream/index.mjs';
 import { publicAgentEvent } from '../../packages/qoder/public-events.mjs';
 import { registerInspirationRoutes } from '../../packages/inspiration/routes.mjs';
@@ -371,6 +372,7 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
       const row = await one(
         db,
         `UPDATE garments SET name=$3,category=$4,color=$5,material=$6,image_asset_id=$7,measurements=$8,source=$9,garment_kind=$11,
+          wear_since_care=CASE WHEN lifecycle_state='care' AND $12='active' THEN 0 ELSE wear_since_care END,
           lifecycle_state=$12,wear_count=$13,last_worn_at=$14,brand=$15,style_code=$16,label_size=$17,fit_notes=$18,wash_notes=$19,purchase_price_fen=$20,currency=$21,care_alert=$22,tags=$23,is_reference_garment=$24,
           revision=revision+1,updated_at=now() WHERE id=$1 AND owner_id=$2 AND revision=$10 RETURNING *`,
         [
@@ -604,20 +606,14 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
       reply,
       async (db) => {
         const d = await draftSnapshot(db, req.user.id, req.body);
-        return publicOutfit(
-          await one(
-            db,
-            'INSERT INTO outfit_versions(id,owner_id,draft_id,source_revision,snapshot,worn_date) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',
-            [
-              randomUUID(),
-              req.user.id,
-              d.id,
-              d.revision,
-              publicDraft(d),
-              req.body.worn_date ?? null,
-            ],
-          ),
+        const outfit = await one(
+          db,
+          'INSERT INTO outfit_versions(id,owner_id,draft_id,source_revision,snapshot,worn_date) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',
+          [randomUUID(), req.user.id, d.id, d.revision, publicDraft(d), req.body.worn_date ?? null],
         );
+        if (req.body.worn_date)
+          await countOutfitWear(db, req.user.id, outfit, req.body.worn_date, req.user.timezone);
+        return publicOutfit(outfit);
       },
       201,
     );
@@ -651,7 +647,8 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
   route('POST', '/outfits/:id/worn', async (req, reply) => {
     validate('/outfits/{id}/worn', 'post', req.body);
     return idempotent(req, reply, async (db) => {
-      await owned(db, 'outfit_versions', req.params.id, req.user.id);
+      const outfit = await owned(db, 'outfit_versions', req.params.id, req.user.id);
+      await countOutfitWear(db, req.user.id, outfit, req.body.worn_date, req.user.timezone);
       return publicOutfit(
         await one(
           db,
@@ -677,7 +674,11 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
           fail(400, 'target_slot_required', '请选择单件位置');
         if (req.body.mode === 'outfit' && req.body.target_slot)
           fail(400, 'invalid_target_slot', '整套试穿不指定单件位置');
+        if (req.body.mode === 'single' && req.body.preview_items &&
+            (req.body.preview_items.length !== 1 || req.body.preview_items[0].slot !== req.body.target_slot))
+          fail(400, 'invalid_target_slot', '单件试穿只接受所选部位的衣物');
       }
+      const pending = [];
       return idempotent(
         req,
         reply,
@@ -696,14 +697,18 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
           )
             fail(429, 'quota_exceeded', '今日任务额度已用完');
           const d = await draftSnapshot(db, req.user.id, req.body);
-          await validateSlots(db, d.slots, req.user.id);
+          if (type !== 'tryon' || !req.body.preview_items) await validateSlots(db, d.slots, req.user.id);
           const snapshot = { ...req.body, draft: publicDraft(d) };
           if (type === 'styling') {
             const profile = await one(db,
               'SELECT base_profile FROM style_profiles WHERE owner_id=$1', [req.user.id]);
             snapshot.styling_preferences = stylistHints(profile?.base_profile);
           }
-          if (type === 'styling' && config.agentId && config.environmentId)
+          for (const id of req.body.image_asset_ids ?? [])
+            await validAsset(db, id, req.user.id, 'screenshot');
+          if (type === 'styling' && config.qoderMode === 'forward')
+            snapshot.qoder = { mode: 'forward', templateId: config.forwardTemplateId, maxCreditCost: config.maxCreditCost };
+          else if (type === 'styling' && config.agentId && config.environmentId)
             snapshot.qoder = {
               agentId: config.agentId,
               agentVersion: config.agentVersion,
@@ -717,7 +722,11 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
               req.user.id,
               'person',
             );
-            const selected = Object.entries(d.slots).filter(
+            const preview = req.body.preview_items && await previewSlots(
+              db, req.user.id, req.body.preview_items, media, pending, config.fetchProductImage,
+            );
+            if (preview) snapshot.draft.slots = preview.slots;
+            const selected = Object.entries(snapshot.draft.slots).filter(
               ([s]) => req.body.mode === 'outfit' || s === req.body.target_slot,
             );
             if (!selected.length) fail(422, 'empty_outfit', '请先选择衣物');
@@ -728,7 +737,9 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
             };
             snapshot.garments = [];
             for (const [slot, ref] of selected) {
-              const g = await owned(db, 'garments', ref.ref_id, req.user.id);
+              const g = ref.source === 'product'
+                ? { id: ref.ref_id, name: preview.names[slot] }
+                : await owned(db, 'garments', ref.ref_id, req.user.id);
               const a = await validAsset(
                 db,
                 ref.asset_id,
@@ -773,7 +784,10 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
           return { task_id: id, status: 'queued' };
         },
         202,
-      );
+      ).catch(async (error) => {
+        await Promise.allSettled(pending.map(asset => media.remove(asset)));
+        throw error;
+      });
     });
   route('GET', '/tasks/:id', async (req) => {
     const task = publicTask(
@@ -898,6 +912,8 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
           fail(409, 'task_not_waiting', '当前任务不能接收补答');
         await draftSnapshot(db, req.user.id, t.input_snapshot);
         const opKey = `message:${t.id}:${randomUUID()}`;
+        for (const id of req.body.image_asset_ids ?? [])
+          await validAsset(db, id, req.user.id, 'screenshot');
         await db.query(
           "INSERT INTO provider_operations(id,task_id,owner_id,provider,operation_key,kind,input) VALUES($1,$2,$3,'qoder',$4,'message',$5)",
           [
@@ -905,7 +921,7 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
             t.id,
             req.user.id,
             opKey,
-            { message: req.body.message },
+            { message: req.body.message, image_asset_ids: req.body.image_asset_ids },
           ],
         );
         await db.query(
@@ -1001,7 +1017,7 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
           ).revision,
         });
       if (config.memoryEnabled)
-        await queueMemory(db, req.user.id, 'preferences');
+        await queueMemory(db, req.user.id, 'preferences', config.qoderMode);
       return preference(p);
     });
   });
@@ -1013,7 +1029,9 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
       async (db) => {
         if (config.memoryEnabled) await memoryLock(db, req.user.id);
         const b = req.body;
-        await owned(db, 'outfit_versions', b.outfit_version_id, req.user.id);
+        const outfit = await owned(db, 'outfit_versions', b.outfit_version_id, req.user.id);
+        if (b.actually_worn)
+          await countOutfitWear(db, req.user.id, outfit, undefined, req.user.timezone);
         const id = randomUUID();
         await db.query(
           'INSERT INTO wear_feedback(id,owner_id,outfit_version_id,actually_worn,fit_by_part,comment,consent_to_memory) VALUES($1,$2,$3,$4,$5,$6,$7)',
@@ -1028,7 +1046,7 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
           ],
         );
         const sync = b.consent_to_memory && config.memoryEnabled;
-        if (sync) await queueMemory(db, req.user.id, 'feedback:' + id);
+        if (sync) await queueMemory(db, req.user.id, 'feedback:' + id, config.qoderMode);
         return { id, memory_sync_status: sync ? 'queued' : 'not_requested' };
       },
       201,
@@ -1048,7 +1066,7 @@ export async function createApp({ pool, media: providedMedia, ...config }) {
         [req.params.id, req.user.id],
       );
       if (feedback.consent_to_memory)
-        await queueMemory(db, req.user.id, 'feedback:' + req.params.id);
+        await queueMemory(db, req.user.id, 'feedback:' + req.params.id, config.qoderMode);
     });
     return reply.code(204).send();
   });
@@ -1131,16 +1149,18 @@ async function memoryLock(db, owner) {
     throw error;
   }
 }
-export async function queueMemory(db, owner, key) {
+export async function queueMemory(db, owner, key, mode = 'managed') {
   await memoryLock(db, owner);
+  const forward = mode === 'forward';
   const binding = await one(
     db,
-    'SELECT * FROM memory_bindings WHERE owner_id=$1',
+    forward ? 'SELECT generation FROM forward_identities WHERE owner_id=$1'
+      : 'SELECT generation FROM memory_bindings WHERE owner_id=$1',
     [owner],
   );
   await db.query(
     "INSERT INTO memory_sync_jobs(id,owner_id,resource_key,generation) VALUES($1,$2,$3,$4) ON CONFLICT(owner_id,resource_key,generation) DO UPDATE SET state='queued',error=NULL",
-    [randomUUID(), owner, key, binding?.generation ?? 0],
+    [randomUUID(), owner, forward ? 'forward:' + key : key, binding?.generation ?? 0],
   );
 }
 function tryonSchema(contract) {

@@ -13,6 +13,8 @@ import type { ApiGarment, CareAction, CareShop } from '../api/client';
 import { sceneLabels, slots } from '../api/viewModels';
 import { fitsBody, planOutfit, sampleName } from '../../packages/domain/wardrobe-fit.mjs';
 import { GarmentThumb } from './GarmentThumb';
+import { WearCare } from './WearCare';
+import { wearCycle, type WearChange } from './wearCareState';
 import {
   bodyWire,
   careStageName,
@@ -76,6 +78,7 @@ type Props = {
   selectedId?: string;
   onSelect: (id: string) => void;
   onUpdate: (item: ApiGarment, action: CareAction, shop?: CareShop) => Promise<void>;
+  onWearChange: (item: ApiGarment, change: WearChange) => Promise<void>;
 };
 const steps = { wait: '标为待洗', send: '模拟送护', collect: '模拟取回', return: '确认归柜' };
 const stepsDone = {
@@ -97,7 +100,8 @@ export function GarmentCare(props: Props) {
   const worn = ['top', ...slots.filter((k) => k !== 'top')]
     .map((k) => items.find((g) => g.id === current?.slots[k as keyof typeof current.slots]?.ref_id))
     .filter((g): g is ApiGarment => !!g);
-  const ordered = [...new Set([...pending, ...worn, ...items])];
+  const due = items.filter((g) => wearCycle(g)?.due);
+  const ordered = [...new Set([...pending, ...due, ...worn, ...items])];
   const item = ordered.find((g) => g.id === props.selectedId) ?? ordered[0];
   return <CareSelection {...props} key={item.id} item={item} ordered={ordered} />;
 }
@@ -108,6 +112,7 @@ function CareSelection({
   ordered,
   onSelect,
   onUpdate,
+  onWearChange,
 }: Props & { item: ApiGarment; ordered: ApiGarment[] }) {
   const [method, setMethod] = useState<'home' | 'store'>('home');
   const [shop, setShop] = useState<CareShop>('wutong');
@@ -117,6 +122,7 @@ function CareSelection({
   const rail = useRef<HTMLDivElement>(null);
   const { items, drafts, images, profile } = context;
   const [service, tools, advice, price, days, extra, material] = careGuide(item);
+  const cycle = wearCycle(item);
   const stage = item.lifecycle_state === 'care' ? (item.care_progress?.stage ?? 'waiting') : null;
   const archived = item.lifecycle_state === 'archived';
   const inStore = stage === 'sent' || stage === 'returned';
@@ -182,6 +188,22 @@ function CareSelection({
     }
   }
 
+  async function saveWear(change: WearChange) {
+    if (busy) return;
+    setBusy(true);
+    setNote('');
+    setFailure('');
+    try {
+      await onWearChange(item, change);
+      return true;
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : '未能更新，请重试。');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="mw-care" aria-label="衣物养护" data-store={professional}>
       <div className="mw-garment-rail" ref={rail} aria-label="选择养护单品">
@@ -195,7 +217,7 @@ function CareSelection({
             onClick={() => onSelect(g.id)}
           >
             <GarmentThumb src={images.get(g.id)} alt="" />
-            {g.lifecycle_state === 'care' && <span />}
+            {(g.lifecycle_state === 'care' || wearCycle(g)?.due) && <span />}
           </button>
         ))}
       </div>
@@ -226,6 +248,7 @@ function CareSelection({
           </small>
         </div>
       </div>
+      {cycle && <WearCare cycle={cycle} busy={busy} onSave={saveWear} />}
       {!inStore && (
         <div className="m2-fit-seg mw-method" role="group" aria-label="养护方式">
           <button

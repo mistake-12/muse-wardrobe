@@ -2,6 +2,7 @@ import { personalWeather, replaceStyling } from '../../packages/domain/personal-
 import { markFitExclusions } from '../../packages/db/wardrobe.mjs';
 import { adjustDrafts, careTransition, lockWardrobe } from './wardrobe-adjustments.mjs';
 import { randomUUID } from 'node:crypto';
+import { scheduledTasks } from '../../packages/domain/muse2.mjs';
 import {
   all,
   one,
@@ -443,7 +444,7 @@ export function registerMuse2Routes({
       : (await products(db, owner)).filter((p) => p.title.includes(keyword));
     const payload = service
       ? await service.searchTaobaoProducts(
-          { keyword, page },
+          { keyword, page, min_price_fen: min, max_price_fen: max },
           { ownerId: owner, scope: owner },
         )
       : cached.length
@@ -459,7 +460,7 @@ export function registerMuse2Routes({
     for (const p of data) {
       // Retain structured merchant charts for the fit consultant without another
       // provider request. Never treat a list of SKU labels as measurements.
-      const source = payload?.data.itemsArray.find(
+      const source = payload?.data.model.itemList.find(
         (row) =>
           row &&
           String(
@@ -506,7 +507,7 @@ export function registerMuse2Routes({
   registerLooks(register);
   registerMirror(register, config, media);
   registerProfiles(register, config);
-  registerWardrobe(register);
+  registerWardrobe(register, config);
 }
 
 async function saveVersion(db, owner, look) {
@@ -1221,7 +1222,8 @@ function registerProfiles(register, config) {
       db,
       owner,
       'dream_review',
-      { ...b, scope, review_id },
+      { ...b, scope, review_id, ...(config.qoderMode === 'forward' && config.dreamEnabled
+        ? { forward_template: config.forwardTemplateId } : {}) },
       { confirmation: true },
     );
     await db.query(
@@ -1366,7 +1368,7 @@ async function scheduleRun(db, owner, s) {
       const data =
         s.kind === 'idle_activation'
           ? buildIdleActivationPlan(common)
-          : items.filter((g) => g.lifecycle_state === 'care');
+          : items.filter((g) => g.lifecycle_state === 'care' || g.care_due);
       return {
         status: data.length ? 'succeeded' : 'skipped_no_match',
         summary: s.title + ' · ' + data.length + ' 件',
@@ -1435,7 +1437,7 @@ function combinationCount(items) {
   groups.delete(null);
   return [...groups.values()].reduce((n, g) => n + count(g) - plain, plain);
 }
-function registerWardrobe(register) {
+function registerWardrobe(register, config) {
   register('GET', '/wardrobe/diagnosis', async ({ db, owner, query }) => {
     const items = await wardrobe(db, owner),
       budget_cap_fen = query.budget_cap_fen;
@@ -1502,6 +1504,7 @@ function registerWardrobe(register) {
     const saved = await one(
       db,
       `UPDATE garments SET lifecycle_state=$3,wear_count=$4,last_worn_at=$5,care_alert=$6,care_progress=$7,
+ wear_since_care=$8,care_wear_threshold=$9,
  revision=revision+1,updated_at=now() WHERE id=$1 AND owner_id=$2 RETURNING *`,
       [
         id,
@@ -1511,6 +1514,10 @@ function registerWardrobe(register) {
         next.last_worn_at ?? null,
         next.care_alert,
         care.progress,
+        g.lifecycle_state === 'care' && next.lifecycle_state === 'active'
+          ? 0
+          : g.wear_since_care + Number(Boolean(b.increment_wear_count)),
+        b.care_wear_threshold === undefined ? g.care_wear_threshold : b.care_wear_threshold,
       ],
     );
     if (g.lifecycle_state !== next.lifecycle_state) await adjustDrafts(db, owner);
@@ -1520,7 +1527,10 @@ function registerWardrobe(register) {
     data: (
       await all(
         db,
-        'SELECT * FROM schedules WHERE owner_id=$1 ORDER BY created_at,id',
+        `SELECT s.*, (SELECT summary FROM schedule_runs r
+            WHERE r.owner_id=s.owner_id AND r.schedule_id=s.id
+            ORDER BY r.created_at DESC LIMIT 1) AS last_run_summary
+          FROM schedules s WHERE s.owner_id=$1 ORDER BY s.created_at,s.id`,
         [owner],
       )
     ).map(publicSchedule),
@@ -1594,6 +1604,12 @@ function registerWardrobe(register) {
   });
   register('POST', '/schedules/{id}/run-now', async ({ db, owner, id }) => {
     const s = await lockedSchedule(db, owner, id);
+    if (config.qoderMode === 'forward' && scheduledTasks[s.kind]) {
+      if (s.paused || !config.schedulerEnabled) fail(409, 'schedule_paused', '请先启用计划');
+      return task(db, owner, scheduledTasks[s.kind], {
+        schedule_id: id, schedule_revision: s.revision, forward_manual: true,
+      }, { schedule: id });
+    }
     const result = await scheduleRun(db, owner, s);
     const type = ['long_term_delegation', 'price_drop'].includes(s.kind)
       ? 'long_term_delegation'

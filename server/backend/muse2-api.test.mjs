@@ -734,6 +734,37 @@ test('MUSE 2.0 offline contract and persistence', async (t) => {
       assert.deepEqual((await a('GET', '/schedules')).data, presets);
     },
   );
+  await t.test('Forward API queues native work only on confirmed reviews and active schedules', async () => {
+    const local = await createApp({
+      pool, devAuth: true, allowTestIdentityHeader: true,
+      sessionSecret: randomUUID(), appOrigin: origin,
+      qoderMode: 'forward', forwardTemplateId: 'tmpl_lumi',
+      dreamEnabled: true, schedulerEnabled: true,
+    });
+    try {
+      const api = await login(uid(9), local);
+      const review = await api('POST', '/style-profile/dream-reviews', { confirmed_by_user: true });
+      const query = 'SELECT * FROM tasks WHERE id=$1';
+      const task = (await pool.query(query, [review.task_id])).rows[0];
+      assert.equal(task.input_snapshot.forward_template, 'tmpl_lumi');
+      assert.ok(task.confirmed_at);
+      const schedule = await api('POST', '/schedules', {
+        kind: 'daily_outfit', title: 'Daily', goal: '通勤', cron_or_rule: '07:00', confirmed_by_user: true,
+      });
+      const path = '/schedules/' + schedule.id;
+      const run = await api('POST', path + '/run-now', {});
+      assert.equal(run.status, 'queued');
+      const manual = (await pool.query(query, [run.task_id])).rows[0];
+      assert.equal(manual.input_snapshot.forward_manual, true);
+      assert.equal(manual.input_snapshot.schedule_revision, schedule.revision);
+      assert.equal((await api('GET', path + '/runs')).data.length, 0);
+      await api('PATCH', path, { expected_revision: 0, paused: true });
+      await api('POST', path + '/run-now', {}, 409);
+      await api('DELETE', path);
+    } finally {
+      await local.close();
+    }
+  });
   await t.test(
     'merchant chart survives snapshot storage without image extraction',
     async () => {
@@ -741,7 +772,7 @@ test('MUSE 2.0 offline contract and persistence', async (t) => {
       const searchProducts = client.searchTaobaoProducts;
       client.searchTaobaoProducts = async (params) => {
         const response = await searchProducts(params);
-        response.data.itemsArray[0].sizeChart = [
+        response.data.model.itemList[0].sizeChart = [
           { size: 'S', chest: 98, shoulder: 43, length: 64 },
           { size: 'M', chest: 104, shoulder: 44, length: 65 },
         ];
@@ -829,6 +860,34 @@ test('MUSE 2.0 offline contract and persistence', async (t) => {
       }
     },
   );
+  await t.test('care reminders use the current wash cycle, not imported lifetime wears', async () => {
+    const user = await login(uid(15));
+    await pool.query(
+      "INSERT INTO media_assets(id,owner_id,kind,object_key,mime,bytes,status) VALUES($1,$2,'garment',$1,'image/png',100,'ready')",
+      [uid(16), uid(15)],
+    );
+    const g = await user('POST', '/garments', {
+      category: 'top', name: '针织衫', source: 'manual', image_asset_id: uid(16), wear_count: 24,
+    });
+    const path = '/garments/' + g.id + '/lifecycle';
+    const change = (expected_revision, params) => user('POST', path, { expected_revision, ...params });
+    assert.equal((await change(0, { care_wear_threshold: 2 })).care_due, false);
+    const first = await change(1, { increment_wear_count: true });
+    assert.deepEqual([first.wear_count, first.wear_since_care, first.care_due], [25, 1, false]);
+    const second = await change(2, { increment_wear_count: true });
+    assert.deepEqual([second.wear_count, second.wear_since_care, second.care_due], [26, 2, true]);
+    assert.equal((await user('GET', '/garments')).data[0].care_due, true);
+    const schedule = await user('POST', '/schedules', {
+      kind: 'care_reminder', title: '保养提醒', goal: '检查衣物', cron_or_rule: 'MON 08:00',
+      confirmed_by_user: true,
+    });
+    const job = '/schedules/' + schedule.id;
+    await user('POST', job + '/run-now');
+    assert.equal((await user('GET', job + '/runs')).data[0].summary, '保养提醒 · 1 件');
+    await change(3, { care_action: 'wait' });
+    const clean = await change(4, { care_action: 'return' });
+    assert.deepEqual([clean.wear_count, clean.wear_since_care, clean.care_due], [26, 0, false]);
+  });
   await t.test('first sign-in is durable, private and starts no jobs', async () => {
     const user = await login(uid(13));
     const profile = await user('GET', '/style-profile');

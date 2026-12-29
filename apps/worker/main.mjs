@@ -4,8 +4,11 @@ import { createPool } from '../../packages/db/index.mjs';
 import { configFromEnv } from '../../packages/domain/config.mjs';
 import { PrivateMedia } from '../api/media.mjs';
 import { ManagedQoder } from '../../packages/qoder/client.mjs';
+import { ForwardQoder } from '../../packages/qoder/forward.mjs';
 import { syncMemoryJobs } from '../../packages/qoder/memory.mjs';
 import { Worker } from './runtime.mjs';
+import { dispatchDueSchedules } from './schedule-dispatch.mjs';
+import { syncForwardSchedules } from './forward-schedule.mjs';
 import { SeedreamAdapter } from '../../packages/seedream/index.mjs';
 import { EveryInfra } from '../../packages/inspiration/everyinfra.mjs';
 import {
@@ -24,6 +27,9 @@ const config = configFromEnv(process.env, { allowTeamDemo: true }),
   pool = createPool(config.databaseUrl);
 const qoder = config.qoderToken
   ? new ManagedQoder({ accessToken: config.qoderToken })
+  : null;
+const forward = config.forwardTemplateId && config.qoderToken
+  ? new ForwardQoder({accessToken: config.qoderToken, templateId: config.forwardTemplateId})
   : null;
 let justoneapi = null;
 let cachePool = null;
@@ -46,6 +52,7 @@ if (config.sourceProvider === 'justoneapi' && config.justOneApiEnabled) {
 }
 const worker = new Worker({
   pool,
+  forward,
   config,
   media: new PrivateMedia({
     root: config.mediaRoot,
@@ -69,13 +76,20 @@ process.on('SIGTERM', () => {
   worker.stopping = true;
 });
 console.log('MUSE worker started');
-let lastMaintenance = Date.now();
+let lastMaintenance = Date.now(), lastDispatch = 0;
 try {
   while (!worker.stopping) {
+    if ((forward || config.schedulerEnabled) && Date.now() - lastDispatch >= 15000) {
+      lastDispatch = Date.now();
+      if (forward) await syncForwardSchedules(pool,forward,config).catch(error =>
+        console.error('Forward schedule sync failed', error.code ?? 'unknown'));
+      if (config.qoderMode !== 'forward' && config.schedulerEnabled) await dispatchDueSchedules(pool).catch(error =>
+        console.error('Schedule dispatch failed', error.code ?? 'unknown'));
+    }
     const ran = await worker.runOnce();
     if (Date.now() - lastMaintenance > 30000) {
       await worker.cleanupMedia();
-      if (qoder) await syncMemoryJobs({ pool, client: qoder });
+      if (qoder) await syncMemoryJobs({ pool, client: config.qoderMode === 'forward' ? forward : qoder });
       lastMaintenance = Date.now();
     }
     if (!ran) await new Promise((r) => setTimeout(r, 500));

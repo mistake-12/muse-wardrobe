@@ -26,6 +26,9 @@ import {
   pendingCustomCalls,
 } from "../../server/reference/muse-tools.mjs";
 import { collectPages } from "../../packages/qoder/client.mjs";
+import { ensureForwardIdentity, bindForwardStore } from "../../packages/qoder/forward-bindings.mjs";
+import { forwardDreamStep } from "../../packages/qoder/forward-dream.mjs";
+import { manualForwardRun } from "./forward-schedule.mjs";
 import { publicAgentEvent } from "../../packages/qoder/public-events.mjs";
 import { PROMPT_VERSION } from "../../packages/seedream/index.mjs";
 import { runInspirationTask } from "../../packages/inspiration/service.mjs";
@@ -60,6 +63,7 @@ import {
   nextRun,
 } from "./muse2-tools-executor.mjs";
 
+import { withSearchBudget } from "../../packages/justoneapi/service.mjs";
 const museTasks = new Set([
   "deep_research",
   "travel_packing",
@@ -119,6 +123,30 @@ function taskReply(taskId, blocks, state) {
   };
 }
 
+export async function dreamMessages(db, owner, scope) {
+  return all(db, `WITH history AS (
+    SELECT id, owner_id, created_at, input_snapshot
+    FROM tasks WHERE owner_id=$1 AND status='succeeded'
+      AND type IN ('styling','ai_recommend','lumi_chat')
+      AND input_snapshot->>'consent_to_memory' IS DISTINCT FROM 'false'
+      AND input_snapshot->>'scope' IS DISTINCT FROM 'session_only'
+      AND NOT EXISTS (
+        SELECT 1 FROM agent_sessions a JOIN forward_dreams d
+          ON d.owner_id=a.owner_id AND d.status='promoted' AND d.session_ids ? a.qoder_session_id
+        WHERE a.task_id=tasks.id AND a.owner_id=tasks.owner_id
+      )
+      AND ($2::boolean=false OR updated_at >= now()-interval '7 days')
+    )
+    SELECT id, text, created_at FROM (
+      SELECT id, coalesce(input_snapshot->>'message',input_snapshot->>'prompt',input_snapshot->>'text') AS text, created_at FROM history
+      UNION ALL
+      SELECT p.id,p.input->>'message',p.created_at FROM provider_operations p
+      JOIN history h ON h.id=p.task_id AND h.owner_id=p.owner_id
+      WHERE p.kind='message' AND p.state='done' AND p.operation_key NOT LIKE '%:initial'
+    ) turns WHERE btrim(text)<>'' ORDER BY created_at,id`,
+    [owner, scope === 'incremental_weekly']);
+}
+
 async function dreamReview(db, task, wardrobe) {
   const owner = task.owner_id;
   // Serialize initial creation as well as later revision increments.
@@ -130,22 +158,16 @@ async function dreamReview(db, task, wardrobe) {
     owner,
   ]);
   const existingProfile = await styleFor(db, owner, task.id);
-  const recentConvRows = await all(
-    db,
-    `SELECT id, COALESCE(input_snapshot->>'prompt', input_snapshot->>'message') AS text, created_at
-     FROM tasks
-     WHERE owner_id=$1
-       AND type IN ('ai_recommend','lumi_chat')
-       AND COALESCE(input_snapshot->>'prompt', input_snapshot->>'message') IS NOT NULL
-     ORDER BY created_at DESC
-     LIMIT 12`,
-    [owner],
-  ).catch(() => []);
+  const recentConvRows = await dreamMessages(db, owner, task.input_snapshot.scope);
   const profile = runDreamConsolidation({
     ownerId: owner,
     existingProfile,
     wardrobe,
-    conversations: recentConvRows,
+    conversations: recentConvRows.map(row => ({
+      ...row,
+      text: row.text.startsWith('此前搭配对话（') ? row.text.split('\n\n本次请求：').at(-1) : row.text,
+      created_at: new Date(row.created_at).toISOString(),
+    })),
     wearFeedback: await feedbackFor(db, owner),
   });
   const json = JSON.stringify;
@@ -206,6 +228,7 @@ async function dreamReview(db, task, wardrobe) {
       ["active", "pending_confirmation"].includes(e.status),
   );
   const result = {
+    reviewed_messages: recentConvRows.length,
     style_profile: profile,
     blocks: [
       buildReportCard({ title: "风格复盘", report_kind: "dream", profile }),
@@ -350,27 +373,59 @@ async function taskResult(db, task, services, schedule) {
             [owner],
           )
         ).map((p) => p.data));
-  const candidateProducts = candidates.filter(
+  let candidateProducts = candidates.filter(
     (p) =>
       (!p.owner_id || p.owner_id === owner) &&
       (budgetFen === undefined ||
         (Number.isSafeInteger(p.price_fen) && p.price_fen <= budgetFen)),
   );
+  const notices = [];
+  async function search(name, keyword) {
+    try {
+      const result = await executeMuse2Tool({
+        call: {name, input: {keyword:keyword.trim().slice(0,100)}},
+        context: {ownerId:owner,taskId:task.id}, db, services,
+      });
+      if (!result.data?.length) notices.push((name === 'search_products' ? '淘宝' : '小红书') + '未返回可用样本');
+      return result;
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      notices.push((name === 'search_products' ? '淘宝' : '小红书') + '查询未完成，' + error.message);
+      return null;
+    }
+  }
+  function withNotice(result) {
+    if (notices.length) result.blocks.push({kind:'text',text:notices.join('。')+'。仅参考已取得的样本、历史记录和衣橱。'});
+    return result;
+  }
+  let buyerNotes = [];
+  const keyword = input.topic ?? input.query ?? input.keyword ??
+    schedule?.conditions.keyword ?? schedule?.conditions.keywords?.join(' ') ?? '';
+  if (services.justoneapi && ['proactive_buyer','long_term_delegation','deep_research'].includes(type)
+      && !input.candidate_products && !input.candidateProducts && !input.products
+      && input.include_taobao !== false && budgetFen !== 0) {
+    const query = keyword.trim() || (type === 'proactive_buyer'
+      ? ['冬季','春季','夏季','秋季'][Math.floor(((new Date().getMonth()+1)%12)/3)] +
+        (styleProfile.style_dna?.[0]?.label ?? '通勤') + ' 穿搭' : '');
+    if (query) {
+      const found = await search('search_products',query);
+      candidateProducts = (found?.data ?? candidateProducts.filter(p => query.split(/\s+/).every(word => p.title?.includes(word))))
+        .filter(p => budgetFen === undefined || (Number.isSafeInteger(p.price_fen) && p.price_fen <= budgetFen));
+      if (type === 'proactive_buyer' && input.include_xiaohongshu !== false) {
+        const notes = await search('search_inspirations',query);
+        buyerNotes = notes?.blocks?.slice(0, 2) ?? [];
+      }
+    }
+  }
   if (type === "deep_research") {
     const topic = input.topic ?? input.query ?? input.keyword;
     let inspirations = input.inspirations ?? input.notes;
     if (
       !inspirations &&
-      services.justoneapi?.client?.offline &&
+      services.justoneapi &&
       topic?.length <= 100
     ) {
-      const search = await executeMuse2Tool({
-        call: { name: "search_inspirations", input: { keyword: topic } },
-        context: { ownerId: owner, taskId: task.id },
-        db,
-        services,
-      });
-      inspirations = search.data;
+      inspirations = (await search('search_inspirations',topic))?.data;
     }
     if (!inspirations) {
       const cached = await one(
@@ -382,13 +437,13 @@ async function taskResult(db, task, services, schedule) {
       );
       inspirations = cached?.result?.data ?? [];
     }
-    return runDeepResearchWorkflow({
+    return withNotice(runDeepResearchWorkflow({
       topic,
       wardrobe,
       styleProfile,
       candidateProducts,
       inspirations,
-    });
+    }));
   }
   if (type === "wardrobe_diagnosis")
     return diagnoseWardrobe({
@@ -397,13 +452,16 @@ async function taskResult(db, task, services, schedule) {
       candidateProducts,
       budgetFen,
     });
-  if (type === "proactive_buyer")
-    return runWeeklyPersonalBuyer({
+  if (type === "proactive_buyer") {
+    const buyer = runWeeklyPersonalBuyer({
       wardrobe,
       styleProfile,
       candidateProducts,
       budgetFen,
     });
+    buyer.blocks.push(...buyerNotes);
+    return withNotice(buyer);
+  }
   const config =
     schedule ??
     scheduleConfig({
@@ -434,7 +492,7 @@ async function taskResult(db, task, services, schedule) {
     wardrobe,
     seenExternalIds: [...seen],
   });
-  return { ...watch, blocks: [watch.task_card] };
+  return withNotice({ ...watch, blocks: [watch.task_card] });
 }
 
 export class Worker {
@@ -442,6 +500,7 @@ export class Worker {
     pool,
     media,
     qoder,
+    forward,
     seedream,
     inspiration,
     justoneapi,
@@ -452,6 +511,7 @@ export class Worker {
       pool,
       media,
       qoder,
+      forward,
       seedream,
       inspiration,
       justoneapi,
@@ -463,6 +523,9 @@ export class Worker {
   async runOnce() {
     const task = await claimTask(this.pool, this.config.leaseMs ?? 60000);
     if (!task) return false;
+    return withSearchBudget(task.id, this.config.searchTaskLimit ?? 3, () => this.runClaimed(task));
+  }
+  async runClaimed(task) {
     let lost = false;
     const timer = setInterval(
       () =>
@@ -472,7 +535,14 @@ export class Worker {
       this.config.renewMs ?? 15000,
     );
     try {
-      if (task.type === "styling") await this.styling(task);
+      if (task.type === "styling" && task.input_snapshot.qoder?.mode === "forward") {
+        if (!this.forward || task.input_snapshot.qoder.templateId !== this.forward.templateId)
+          throw new AppError(503, "forward_unconfigured", "Forward 模板配置不匹配");
+        const scoped = Object.create(this);
+        scoped.qoder = this.forward;
+        await scoped.styling(task);
+      }
+      else if (task.type === "styling") await this.styling(task);
       else if (task.type === "inspiration")
         await runInspirationTask(this, task);
       else if (task.type === "tryon") await this.tryon(task);
@@ -592,6 +662,20 @@ export class Worker {
     });
   }
   async runMuseTask(task) {
+    let advice = task.input_snapshot.forward_advice;
+    if (task.schedule_id && task.input_snapshot.forward_manual && !task.cancel_requested_at) {
+      advice = await manualForwardRun(this,task);
+      if (advice === null)
+        return this.update(task,{status:"running",stage:"forward_schedule",next_run_at:new Date(Date.now()+3000)});
+    }
+    let dreamStatus;
+    if (task.type === "dream_review" && task.input_snapshot.forward_template) {
+      if (task.input_snapshot.forward_template !== this.forward?.templateId || !task.confirmed_at)
+        fail(422, "confirmation_required", "请确认云端记忆整理");
+      dreamStatus = await forwardDreamStep(this.pool, this.forward, task);
+      if (dreamStatus === "waiting")
+        return this.update(task, {status:"running", stage:"forward_dream", next_run_at:new Date(Date.now()+5000)});
+    }
     return this.update(
       task,
       { status: "succeeded", stage: null },
@@ -617,24 +701,33 @@ export class Worker {
           schedule = scheduleConfig(row);
           if (
             !schedule.enabled ||
+            (current.input_snapshot.schedule_revision != null &&
+              row.revision !== current.input_snapshot.schedule_revision) ||
             schedule.conditions.cancelled ||
             Date.parse(schedule.conditions.ends_at) <= Date.now()
           )
             fail(409, "cancelled", "计划已暂停或结束");
         }
         const result = await taskResult(db, current, this, schedule);
+        if (schedule && advice) result.blocks.push({kind:"text",text:"Lumi · "+advice});
+        if (dreamStatus) result.blocks.push({kind:"text", text: {
+          completed: "Qoder Forward 已完成记忆整理并核对新记忆库。",
+          no_sessions: "没有新的已授权 Forward 会话，仅完成应用内整理。",
+          no_output: "云端未生成新记忆，保留原记忆库，仅完成应用内整理。",
+        }[dreamStatus] ?? "已取消云端整理。"});
         const reply_envelope = taskReply(
           current.id,
           result.blocks,
           result.envelope?.state,
         );
         if (schedule) {
-          const summary =
+          const title =
             result.notification_summary ??
             result.task_card?.title ??
             result.outfit_card?.title ??
             result.blocks[0]?.title ??
             "任务已完成";
+          const summary = [title, ...result.blocks.filter(block => block.kind === "text").map(block => block.text)].join(" ");
           const values = [
             current.owner_id,
             schedule.id,
@@ -762,6 +855,8 @@ export class Worker {
     }
   }
   async storeAgentEvent(session, event) {
+    if (event.type === "user.message" && Array.isArray(event.content))
+      event = {...event, content:event.content.filter(block => block.type === "text")};
     await transaction(this.pool, async (db) => {
       const inserted = await db.query(
         "INSERT INTO agent_events(session_id,event_id,payload) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING event_id",
@@ -811,7 +906,10 @@ export class Worker {
       [task.id],
     );
     if (!session) {
-      const binding = this.config.memoryEnabled
+      const forward = this.qoder.templateId;
+      const binding = forward
+        ? await ensureForwardIdentity(this.pool, this.qoder, task.owner_id)
+        : this.config.memoryEnabled
         ? await one(
             this.pool,
             "SELECT * FROM memory_bindings WHERE owner_id=$1",
@@ -825,7 +923,8 @@ export class Worker {
         environmentId: pinned.environmentId,
         taskId: task.id,
         maxCreditCost: pinned.maxCreditCost ?? "1.00",
-        ...(binding ? { memoryStoreId: binding.active_store_id } : {}),
+        ...(forward ? { identityId: binding.identity_id, templateId: forward }
+          : binding ? { memoryStoreId: binding.active_store_id } : {}),
       };
       const upstream = await this.operation(
         task,
@@ -835,6 +934,7 @@ export class Worker {
         payload,
         () => this.qoder.createSession(payload),
         async () => {
+          if (forward) return this.qoder.findSession(binding.identity_id, task.id);
           const list = await collectPages((page) =>
             this.qoder.listSessions(page),
           );
@@ -844,6 +944,10 @@ export class Worker {
           return matches.length === 1 ? matches[0] : null;
         },
       );
+      if (forward) {
+        this.qoder.verifySession(upstream, binding.identity_id);
+        binding.active_store_id = await bindForwardStore(this.pool, this.qoder, task.owner_id, binding.identity_id);
+      }
       session = await fenced(this.pool, task, async (db) =>
         one(
           db,
@@ -852,7 +956,7 @@ export class Worker {
             task.id,
             task.owner_id,
             upstream.id,
-            payload.agentVersion,
+            forward ? upstream.template.version : payload.agentVersion,
             binding?.active_store_id ?? null,
           ],
         ),
@@ -913,6 +1017,7 @@ export class Worker {
           session,
           `message:${task.id}:initial`,
           initialText,
+          task.input_snapshot.image_asset_ids,
         );
         sentTurn = true;
       }
@@ -922,6 +1027,7 @@ export class Worker {
           session,
           op.operation_key,
           op.input.message,
+          op.input.image_asset_ids,
         );
         sentTurn = true;
       }
@@ -987,7 +1093,9 @@ export class Worker {
               );
               return;
             }
-            const messages = [...events.values()].filter(
+            const turn = [...events.values()];
+            const currentTurn = turn.slice(turn.findLastIndex(e => e.type === "user.message") + 1);
+            const messages = currentTurn.filter(
               (e) => e.type === "agent.message",
             );
             const message = messages.at(-1);
@@ -1014,9 +1122,7 @@ export class Worker {
             }
             // A Lumi turn can finish without a legacy propose_outfit call. Use
             // only validated, returned tool results when attaching its cards.
-            const turn = [...events.values()];
-            const toolIds = turn
-              .slice(turn.findLastIndex((e) => e.type === "user.message") + 1)
+            const toolIds = currentTurn
               .filter(
                 (e) => e.type === "agent.custom_tool_use" && isMuseTool(e, this.config),
               )
@@ -1024,18 +1130,31 @@ export class Worker {
             if (toolIds.length) {
               const rows = await all(
                 this.pool,
-                `SELECT call_event_id,result FROM tool_calls
+                `SELECT call_event_id,result,is_error,name FROM tool_calls
                 WHERE owner_id=$1 AND session_id=$2 AND call_event_id=ANY($3::text[])
-                  AND NOT is_error AND state='returned'`,
+                  AND state='returned'`,
                 [task.owner_id, session.qoder_session_id, toolIds],
               );
               const results = new Map(
-                rows.map((r) => [r.call_event_id, r.result]),
+                rows.filter(row => !row.is_error).map((r) => [r.call_event_id, r.result]),
               );
               const blocks = toolIds.flatMap((id) => {
                 const r = results.get(id);
                 return r?.blocks ?? (r?.card ? [r.card] : []);
               });
+              const notices = new Set();
+              for (const row of rows) {
+                const source = ['search_products', 'get_product_detail', 'get_size_chart', 'recommend_size'].includes(row.name)
+                  ? '淘宝' : ['search_inspirations', 'read_inspiration', 'get_trends'].includes(row.name) ? '小红书' : null;
+                if (!source) continue;
+                const error = row.result?.error;
+                if (row.is_error && /^(justoneapi_|source_|search_task_limit|invalid_source_result)/.test(error?.code)) {
+                  notices.add(source + '：' + error.message.split('。停止外部查询')[0]);
+                } else if (Array.isArray(row.result?.data) && !row.result.data.length) {
+                  notices.add(source + '未返回可用结果');
+                }
+              }
+              if (notices.size) blocks.push({kind:"text", text: [...notices].join('；') + '。未取得的商品、价格或热度不作依据。'});
               if (rows.length && text.trim())
                 blocks.unshift({ kind: "text", text });
               if (blocks.length) {
@@ -1071,6 +1190,11 @@ export class Worker {
                 { status: "succeeded", stage: null, result },
                 "inspiration.ready",
               );
+              return;
+            }
+            if (text.trim()) {
+              const reply = taskReply(task.id, [{kind:"text", text}]);
+              await this.update(task, {status:"succeeded",stage:null,result:reply,reply_envelope:reply});
               return;
             }
             throw new AppError(422, "no_valid_proposal", "未获得有效搭配候选");
@@ -1117,7 +1241,7 @@ export class Worker {
       void streamError;
     }
   }
-  async sendMessage(task, session, key, message) {
+  async sendMessage(task, session, key, message, imageIds = []) {
     const prior = await one(
       this.pool,
       "SELECT * FROM provider_operations WHERE operation_key=$1",
@@ -1126,7 +1250,7 @@ export class Worker {
     let input = prior?.input ?? { message };
     if (!prior || prior.state === "pending") {
       const before = await this.history(session);
-      input = { message, baseline_event_ids: before.map((e) => e.id) };
+      input = { message, image_asset_ids:imageIds, baseline_event_ids: before.map((e) => e.id) };
       if (prior)
         await fenced(this.pool, task, (db) =>
           db.query(
@@ -1141,7 +1265,16 @@ export class Worker {
       "qoder",
       "message",
       input,
-      () => this.qoder.sendMessage(session.qoder_session_id, message),
+      async () => {
+        const images = [];
+        for (const assetId of imageIds) {
+          const asset = await validAsset(this.pool,assetId,task.owner_id,"screenshot");
+          const bytes = await sharp(await this.media.read(asset), {limitInputPixels:36000000})
+            .rotate().resize(1280,1280,{fit:"inside",withoutEnlargement:true}).jpeg({quality:85}).toBuffer();
+          images.push({type:"image",source:{type:"base64",media_type:"image/jpeg",data:bytes.toString("base64")}});
+        }
+        return this.qoder.sendMessage(session.qoder_session_id, message, images);
+      },
       async (op) => {
         if (!Array.isArray(op.input.baseline_event_ids)) return null;
         const existing = new Set(op.input.baseline_event_ids),
@@ -1277,7 +1410,9 @@ export class Worker {
                 error instanceof TypeError
                   ? "invalid_tool_input"
                   : (error.code ?? "invalid_proposal"),
-              message: inspirationToolNames.has(call.name)
+              message: error instanceof AppError && /^(justoneapi_|source_|search_task_limit|invalid_source_result)/.test(error.code)
+                ? error.message + "。停止外部查询，改用已有结果或衣橱，说明局限。"
+                : inspirationToolNames.has(call.name)
                 ? error instanceof AppError
                   ? error.message
                   : "灵感工具参数无效，请使用已定义的字段。"
@@ -1504,7 +1639,8 @@ export class Worker {
       "SELECT * FROM memory_bindings WHERE owner_id=$1",
       [task.owner_id],
     );
-    if (binding)
+    if (binding || (this.forward && await one(this.pool,
+      "SELECT owner_id FROM forward_identities WHERE owner_id=$1", [task.owner_id])))
       throw new AppError(
         503,
         "memory_deletion_pending",

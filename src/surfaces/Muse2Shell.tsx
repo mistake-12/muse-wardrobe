@@ -369,7 +369,7 @@ export function Muse2DemoShell({
     setStyleProfile(res.data.profile);
     setDreamNotice(res.data.summary);
     setDreamBusy(false);
-    notify('Dream 记忆整理已完成（示例模拟）');
+    notify(res.data.summary);
   };
 
   const handleSubmitQuiz = async (
@@ -923,6 +923,7 @@ export function Muse2DemoShell({
           {/* Global Shared Workspace 3: Product Detail & 「买它之后」 / Wardrobe Gain Evidence Drawer */}
           <ProductAfterBuyingSheet
             open={afterBuyingSheet.open}
+            garments={garments}
             product={afterBuyingSheet.product}
             onClose={() => setAfterBuyingSheet({ open: false, product: null })}
             onTryOn={(product) => {

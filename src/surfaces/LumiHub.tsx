@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { collectLatestOutfit } from '../generative/outfitRevisions';
 import ReactMarkdown from 'react-markdown';
 import {
   CheckCircle2,
@@ -268,21 +269,14 @@ function hydrateEnvelopeMedia<T extends LumiReplyEnvelope | { blocks: unknown[] 
   // Coalesce multiple OutfitCard blocks in a single reply into ONE switchable OutfitCard
   const mergedBlocks: unknown[] = [];
   let firstOutfitIdx = -1;
-  const seenOutfitKeys = new Set<string>();
-  const collectedOutfits: MuseOutfit[] = [];
+  const collectedOutfits = new Map<string, MuseOutfit>();
 
   for (const rawBlock of envelope.blocks) {
     const block = rawBlock as Record<string, unknown>;
     if (block.kind === 'card' && block.type === 'OutfitCard') {
       const data = block.data as { outfits?: MuseOutfit[] } | undefined;
       const list = Array.isArray(data?.outfits) ? data!.outfits : [];
-      for (const o of list) {
-        const key = o.id || `${o.tier}:${o.title}`;
-        if (!seenOutfitKeys.has(key)) {
-          seenOutfitKeys.add(key);
-          collectedOutfits.push(hydrateOutfit(o));
-        }
-      }
+      for (const o of list) collectLatestOutfit(collectedOutfits, o);
       if (firstOutfitIdx === -1) {
         firstOutfitIdx = mergedBlocks.length;
         mergedBlocks.push(block);
@@ -292,14 +286,14 @@ function hydrateEnvelopeMedia<T extends LumiReplyEnvelope | { blocks: unknown[] 
     mergedBlocks.push(rawBlock);
   }
 
-  if (firstOutfitIdx !== -1 && collectedOutfits.length > 0) {
+  if (firstOutfitIdx !== -1 && collectedOutfits.size > 0) {
     const firstBlock = mergedBlocks[firstOutfitIdx] as Record<string, unknown>;
     const firstData = (firstBlock.data as Record<string, unknown>) || {};
     mergedBlocks[firstOutfitIdx] = {
       ...firstBlock,
       data: {
         ...firstData,
-        outfits: collectedOutfits,
+        outfits: Array.from(collectedOutfits.values(), hydrateOutfit),
       },
     };
   }
@@ -451,7 +445,7 @@ function LumiHubView({
 
   const runTurn = async (
     text: string,
-    opts?: { attachmentLabels?: string[]; deepResearch?: boolean },
+    opts?: { attachmentLabels?: string[]; deepResearch?: boolean; images?: File[] },
   ) => {
     const clean = text.trim();
     if (!clean) return;
@@ -462,7 +456,10 @@ function LumiHubView({
       setLiveSubmitError('');
       try {
         const snapshot = liveWaitingTask || !flushDraft ? draft : await flushDraft();
-        await liveConv.send(clean, snapshot, liveConv.activeId);
+        const request = opts?.deepResearch
+          ? '请深度研究以下主题，使用社区和商品检索工具，注明样本来源和局限。\n' + clean
+          : clean;
+        await liveConv.send(request, snapshot, liveConv.activeId, opts?.images);
         streamEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
       } catch (err) {
         setLiveSubmitError(errorMessage(err));
@@ -475,12 +472,18 @@ function LumiHubView({
     runDemoTurn(clean, opts);
   };
 
+  // Mount effects can replay before the parent clears a profile handoff.
+  const receivedPrompt = useRef('');
   useEffect(() => {
-    if (initialPrompt && initialPrompt.trim()) {
-      const prompt = initialPrompt.trim();
-      onPromptConsumed?.();
-      void runTurn(prompt);
+    const prompt = initialPrompt?.trim() ?? '';
+    if (!prompt) {
+      receivedPrompt.current = '';
+      return;
     }
+    if (receivedPrompt.current === prompt) return;
+    receivedPrompt.current = prompt;
+    onPromptConsumed?.();
+    void runTurn(prompt);
   }, [initialPrompt]);
 
   const handleSubmit = (submission: MultimodalSubmission) => {
@@ -493,7 +496,9 @@ function LumiHubView({
 
     if (!combinedText) return;
     setComposerValue('');
-    void runTurn(combinedText, {
+    const links = submission.attachments.flatMap(a => a.sharedLink && !combinedText.includes(a.sharedLink.url) ? [a.sharedLink.url] : []);
+    void runTurn([combinedText, ...links].join('\n'), {
+      images: submission.attachments.flatMap(a => a.file ? [a.file] : []),
       attachmentLabels: labels,
       deepResearch: submission.deepResearch,
     });
@@ -565,16 +570,14 @@ function LumiHubView({
       case 'start_dream':
         onTriggerDream();
         return;
-      case 'toggle_schedule': {
-        const sched =
-          schedules.find((s) => s.id === action.targetRef) || schedules[1] || schedules[0];
-        if (sched) onToggleSchedule(sched);
-        return;
-      }
+      case 'toggle_schedule':
       case 'run_schedule_now': {
-        const sched =
-          schedules.find((s) => s.id === action.targetRef) || schedules[1] || schedules[0];
-        if (sched) onRunScheduleNow(sched);
+        const embedded = card?.type === 'TaskCard' ? card.data.schedule : null;
+        const sched = schedules.find((item) => item.id === action.targetRef)
+          ?? (embedded?.id === action.targetRef ? embedded : null);
+        if (!sched) return onNotify('未找到对应计划，请打开「我的 · 定时提醒」核对。');
+        if (action.id === 'toggle_schedule') onToggleSchedule(sched);
+        else onRunScheduleNow(sched);
         return;
       }
       case 'submit_fit_feedback': {

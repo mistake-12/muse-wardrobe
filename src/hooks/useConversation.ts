@@ -324,6 +324,7 @@ export function useConversation(api: Api, owner: string) {
     message: string,
     draft: Draft,
     threadId = historyRef.current.activeId,
+    images: File[] = [],
   ) => {
     const current = historyRef.current.threads.find(
       (thread) => thread.id === threadId,
@@ -364,6 +365,9 @@ export function useConversation(api: Api, owner: string) {
             : undefined,
       }));
     const contextualMessage = composeStylingMessage(message, prior);
+    const imageIds = [];
+    for (const image of images) imageIds.push((await api.upload(image, "screenshot")).id);
+    const attachments = imageIds.length ? { image_asset_ids: imageIds } : {};
     const pending: PendingMessage = {
       key: newKey(),
       message,
@@ -373,13 +377,14 @@ export function useConversation(api: Api, owner: string) {
         : { scene: draft.scene, draftId: draft.id, revision: draft.revision },
       path: waiting ? `/tasks/${waiting.id}/messages` : "/styling-tasks",
       body: waiting
-        ? { message }
+        ? { message, ...attachments }
         : {
             draft_id: draft.id,
             draft_revision: draft.revision,
             intent: "style",
             occasion: sceneLabels[draft.scene],
             message: contextualMessage,
+            ...attachments,
           },
     };
     updateThread(threadId, (thread) => ({

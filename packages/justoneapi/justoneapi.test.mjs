@@ -30,6 +30,11 @@ test('all endpoint paths, query names, defaults, escaping and redirect policy', 
     assert.deepEqual(u.searchParams.getAll('token'), [key]);
     u.searchParams.delete('token');
     calls.push([u.pathname, Object.fromEntries(u.searchParams)]);
+    if (u.pathname === '/api/taobao/search-item-list/v1')
+      return Response.json({
+        code: 0,
+        data: { model: { success: true, itemList: [] } },
+      });
     return Response.json({ code: 0, data: {} });
   });
   assert.equal((await api.searchNotes({ keyword })).code, 0);
@@ -74,7 +79,7 @@ test('all endpoint paths, query names, defaults, escaping and redirect policy', 
       },
     ],
     ['/api/xiaohongshu/share-url-transfer/v1', { shareUrl: url }],
-    ['/api/taobao/search-item-list/v2', { keyword, page: '1' }],
+    ['/api/taobao/search-item-list/v1', { keyword, page: '1' }],
     ['/api/taobao/get-item-detail/v6', { itemId: '123456' }],
     ['/api/taobao/get-item-detail/v12', { itemId: '123456' }],
   ]);
@@ -203,13 +208,16 @@ test('per-owner days and global months use Shanghai midnight, including concurre
   await call('D', 'c');
   assert.equal(s.stats.upstream_calls, 4);
 });
-test('uncertain attempts consume quota and failed promises do not poison a key', async () => {
+test('uncertain attempts consume quota and block replays', async () => {
   const client = fixture(async () => {
     throw new Error(key);
   });
   const s = new JustOneApiService({ client, dailyLimit: 1 });
   await assert.rejects(s.getHotSearch(), safe);
-  await assert.rejects(s.getHotSearch(), { code: 'justoneapi_daily_limit' });
+  await assert.rejects(s.getHotSearch(), { code: 'source_cooldown' });
+  await assert.rejects(s.getHotSearch({ searchWord: 'next' }), {
+    code: 'justoneapi_daily_limit',
+  });
   assert.equal(s.stats.uncertain_calls, 1);
 });
 test('XHS search/detail/user lists preserve attribution, metrics, tags and CDN policy', async () => {
@@ -297,4 +305,204 @@ test('offline adapter supports short links, owner isolation and synchronous lega
     'inspiration_result',
   );
   assert.equal(s.stats.cost_units, 0);
+});
+
+test('V1 Taobao search converts budget to yuan and keeps all filters in cache identity', async () => {
+  const calls = [];
+  const service = new JustOneApiService({
+    client: fixture(async (url) => {
+      const u = new URL(url);
+      assert.equal(u.pathname, '/api/taobao/search-item-list/v1');
+      u.searchParams.delete('token');
+      calls.push(Object.fromEntries(u.searchParams));
+      return Response.json({
+        code: 0,
+        data: { model: { success: true, itemList: [] } },
+      });
+    }),
+  });
+  const args = {
+    keyword,
+    min_price_fen: 1,
+    max_price_fen: 26990,
+    page: 2,
+    tmall_only: true,
+    sort: 'price_desc',
+  };
+  const empty = await service.searchTaobaoProducts(args);
+  assert.deepEqual(normalizeTaobaoSearch(empty), []);
+  assert.deepEqual(calls[0], {
+    keyword,
+    page: '2',
+    sort: '_bid',
+    tmall: 'true',
+    startPrice: '0.01',
+    endPrice: '269.90',
+  });
+  assert.ok(
+    (
+      await service.searchTaobaoProducts({
+        keyword,
+        page: 2,
+        tmall: true,
+        sort: '_bid',
+        startPrice: '0.01',
+        endPrice: '269.90',
+      })
+    ).cached,
+  );
+  await service.searchTaobaoProducts({ ...args, max_price_fen: 27000 });
+  await service.searchTaobaoProducts({
+    keyword,
+    sort: 'popular',
+    max_price: 250,
+  });
+  await service.searchTaobaoProducts({ keyword, sort: 'relevance' });
+  await service.searchTaobaoProducts({ keyword, sort: 'bid' });
+  assert.deepEqual(
+    calls.map((c) => c.sort),
+    ['_bid', '_bid', '_sale', '_coefp', 'bid'],
+  );
+  assert.equal(calls[2].endPrice, '250.00');
+  for (const invalid of [
+    { sort: 'bad' },
+    { tmall: 'false' },
+    { min_price_fen: 2.55 },
+    { startPrice: '50', endPrice: '10' },
+    { max_price: -1 },
+    { page: 0 },
+  ]) {
+    await assert.rejects(
+      service.searchTaobaoProducts({ keyword, ...invalid }),
+      { status: 400 },
+    );
+  }
+  assert.equal(calls.length, 5);
+});
+test('V1 resolves search host paths and relative product photos on the HTTPS Ali CDN', () => {
+  const path = 'i2/123456/ABC_!!123456.jpg';
+  const [item] = normalizeTaobaoSearch({
+    code: 0,
+    data: {
+      model: {
+        success: true,
+        itemList: [
+          {
+            itemId: 12345678,
+            itemName: '针织开衫',
+            picUrlFull: 'http://g.search2.alicdn.com/img/bao/uploaded/' + path,
+            picUrl: path,
+            picUrlList: [
+              path,
+              'i1/123456/back.png',
+              'i2/123456/../../bad.jpg',
+              'https://g.search.alicdn.com.example.com/' + path,
+              'i2/123456/bad.svg',
+            ],
+          },
+        ],
+      },
+    },
+  });
+  assert.deepEqual(item.image_urls, [
+    'https://img.alicdn.com/imgextra/' + path,
+    'https://img.alicdn.com/imgextra/i1/123456/back.png',
+  ]);
+});
+test('V1 Taobao item list retains discounted fen, original price, sale text, safe images and missing prices', () => {
+  const first = {
+    itemId: 123456789,
+    itemName: '<b>卡其风衣</b>',
+    priceFen: 39900,
+    priceZKFen: 26990,
+    priceZKYuanDouble: 269.9,
+    orderPayUV: '500+',
+    shopName: '示例店',
+    picUrlFull: '//img.alicdn.com/coat.jpg',
+    picUrl: '//img.alicdn.com/coat.jpg',
+    picUrlList: [
+      'https://evil.example/pixel',
+      'http://img.alicdn.com/back.jpg',
+    ],
+  };
+  const payload = {
+    code: 0,
+    data: {
+      code: '200',
+      model: {
+        success: true,
+        itemList: [
+          first,
+          first,
+          null,
+          {
+            itemId: 123456790,
+            itemName: '针织',
+            priceYuanDouble: 249.99,
+            discntPriceYuan: 149.99,
+          },
+          { itemId: '123456791', itemName: '裤子', priceZKYuanDouble: 118.5 },
+          { itemId: 123456792, itemName: '无标价' },
+          {
+            itemId: 123456793,
+            itemName: '开衫',
+            priceFen: 7800,
+            priceZKFen: 0,
+          },
+        ],
+      },
+    },
+  };
+  const rows = normalizeTaobaoSearch(payload);
+  assert.deepEqual(
+    rows.map((x) => x.price_fen),
+    [26990, 14999, 11850, null, 7800],
+  );
+  assert.equal(rows[0].original_price_fen, 39900);
+  assert.equal(rows[1].original_price_fen, 24999);
+  assert.equal(rows[0].price_basis, 'promotion');
+  assert.equal(rows[3].price_basis, 'unknown');
+  assert.equal(rows[0].title, '卡其风衣');
+  assert.deepEqual(rows[0].image_urls, [
+    'https://img.alicdn.com/coat.jpg',
+    'https://img.alicdn.com/back.jpg',
+  ]);
+  assert.equal(rows[0].shop.sales_text, '500+');
+  assert.equal(rows[0].shop.name, '示例店');
+  assert.equal(rows[0].shop.is_tmall, null);
+  assert.equal(
+    normalizeTaobaoSearchV1(payload, { keyword, tmall_only: true }).data.length,
+    5,
+  );
+});
+test('V1 search rejects business errors, nested failures and invalid lists without retry, fallback or caching invalid search results', async () => {
+  for (const response of [
+    { code: 601, message: 'vendor detail ' + key },
+    { code: 0, data: { model: { success: false, itemList: [] } } },
+    { code: 0, data: { model: { success: true, itemList: null } } },
+    { code: 0, data: { itemsArray: [] } },
+  ]) {
+    const cacheStore = new Map();
+    let calls = 0;
+    const service = new JustOneApiService({
+      cacheStore,
+      client: fixture(async () => {
+        calls++;
+        return Response.json(response);
+      }),
+    });
+    await assert.rejects(
+      service.searchTaobaoProducts({ keyword }),
+      (e) =>
+        safe(e) &&
+        (response.code === 601
+          ? e.code === 'justoneapi_insufficient_balance'
+          : e.uncertain),
+    );
+    assert.equal(calls, 1);
+    assert.ok(
+      [...cacheStore.values()].every((entry) => entry.payload.blocked === true),
+    );
+    assert.throws(() => normalizeTaobaoSearch(response), { status: 502 });
+  }
 });

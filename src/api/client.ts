@@ -38,6 +38,9 @@ export type CareAction = 'wait' | 'send' | 'collect' | 'return';
 export type ApiGarment = {
   lifecycle_state?: 'active' | 'care' | 'idle' | 'archived';
   care_progress?: { stage: 'waiting' | 'sent' | 'returned'; shop?: CareShop };
+  care_wear_threshold?: number | null;
+  wear_since_care?: number;
+  care_due?: boolean;
   care_alert?: string | null;
   wash_notes?: string;
   measurements?: Record<string, { value: number | null; unit: string; measurement_type: string }>;
@@ -248,7 +251,7 @@ export function createApi(fetcher: typeof fetch = fetch) {
       request<T>(path, { method: 'PUT', body: JSON.stringify(body) }),
     del: <T = void>(path: string) =>
       request<T>(path, { method: 'DELETE' }),
-    async upload(file: Blob, kind: 'garment' | 'person'): Promise<MediaAsset> {
+    async upload(file: Blob, kind: 'garment' | 'person' | 'screenshot'): Promise<MediaAsset> {
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type))
         throw new Error('请选择 JPG、PNG 或 WebP 图片。');
       if (!file.size || file.size > 10 * 1024 * 1024)

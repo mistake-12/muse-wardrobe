@@ -6,17 +6,18 @@ import {
   open,
   unlink,
 } from "node:fs/promises";
-import { agentDefinition, agentPatch } from "../packages/qoder/agent.mjs";
+import { lumiAgentDefinition, agentPatch } from "../packages/qoder/agent.mjs";
 import { digest } from "../packages/db/index.mjs";
 import {
   PublishClient,
-  loadStyleSkill,
-  publishStyleSkill,
+  loadMuse2Skills,
+  publishMuse2Skills,
+  archiveMatches,
 } from "../packages/qoder/skill-publisher.mjs";
 
 const execute = process.argv.includes("--execute"),
   updateAgent = process.argv.includes("--update-agent");
-const pkg = await loadStyleSkill();
+const packages = await loadMuse2Skills();
 if (!execute) {
   console.log(
     JSON.stringify(
@@ -24,9 +25,7 @@ if (!execute) {
         action:
           "Prepare native MUSE Skill, pin its immutable version in Agent.skills, then pin Agent/Environment in .env",
         update_existing_agent: updateAgent,
-        skill: pkg.name,
-        files: pkg.files.map((f) => f.path),
-        fingerprint: pkg.fingerprint,
+        skills: packages.map(({name, fingerprint}) => ({name, fingerprint})),
         execute: false,
         paid_turns: 0,
       },
@@ -112,22 +111,16 @@ try {
   }
   let agent = await findResource(
     "agents",
-    "muse-stylist-v1",
-    process.env.QODER_AGENT_ID || journal.agents?.id,
+    "muse-lumi-v2",
+    process.env.QODER_LUMI_AGENT_ID,
   );
-  let binding;
+  if (agent && agent.name !== "muse-lumi-v2") throw new Error("Expected muse-lumi-v2");
   if (!agent || updateAgent) {
     const model = agent?.model ?? process.env.QODER_MODEL ?? "auto";
     if (!agent && !(await client.list("/models")).some((m) => m.id === model))
       throw new Error("Configured model is not available to this account");
-    binding = await publishStyleSkill({
-      client,
-      pkg,
-      journal,
-      persist,
-      configuredId: process.env.QODER_STYLE_SKILL_ID,
-    });
-    const definition = agentDefinition(model, { skillBinding: binding });
+    const skillBindings = await publishMuse2Skills({ client, journal, persist });
+    const definition = lumiAgentDefinition(model, { skillBindings });
     if (!agent) agent = await createResource("agents", definition);
     const desired = agentPatch(agent, definition),
       fingerprint = digest(desired);
@@ -177,6 +170,21 @@ try {
     };
     await persist();
   }
+  const expected = lumiAgentDefinition(agent.model, { skillBindings: agent.skills });
+  const actualTools = new Map(agent.tools.map(t => [t.name ?? t.type, t]));
+  if (agent.system !== expected.system || expected.tools.some(t =>
+    digest(actualTools.get(t.name ?? t.type) ?? null) !== digest(t)))
+    throw new Error("Cloud Lumi definition differs. Inspect tools and system before --update-agent");
+  const verified = new Set();
+  for (const binding of agent.skills) {
+    const path = "/skills/" + binding.skill_id + "/versions/" + binding.version;
+    const meta = unwrap(await client.request(path));
+    const pkg = packages.find(p => p.name === meta.name);
+    if (!pkg || verified.has(pkg.name) ||
+        !archiveMatches(await client.request(path + "/content", undefined, true), pkg))
+      throw new Error("Cloud Skill mismatch. Inspect Skills before --update-agent");
+    verified.add(pkg.name);
+  }
   let environment = await findResource(
     "environments",
     "muse-local-dev",
@@ -196,12 +204,6 @@ try {
     QODER_AGENT_ID: agent.id,
     QODER_AGENT_VERSION: String(agent.version),
     QODER_ENVIRONMENT_ID: environment.id,
-    ...(binding
-      ? {
-          QODER_STYLE_SKILL_ID: binding.skill_id,
-          QODER_STYLE_SKILL_VERSION: binding.version,
-        }
-      : {}),
   };
   let env = "";
   try {
@@ -226,11 +228,8 @@ try {
       agent_id: agent.id,
       version: agent.version,
       environment_id: environment.id,
-      skill: binding ?? null,
-      status: binding ? "native_skill_verified" : "existing_agent_reused",
-      note: binding
-        ? "New sessions use the pinned skill; sync QODER_AGENT_VERSION in the application deployment."
-        : "Use --update-agent to publish native Skills into an existing Agent.",
+      skills: [...verified],
+      status: "native_skills_verified",
       paid_turns: 0,
     }),
   );

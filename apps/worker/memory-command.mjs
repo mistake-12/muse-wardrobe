@@ -14,8 +14,10 @@ if (
   throw new Error(
     'Usage: memory-command.mjs provision OWNER | bind OWNER STORE | sync | dream OWNER | reconcile-dream JOB [--isolation-verified]',
   );
-const config = configFromEnv(process.env),
-  pool = createPool(config.databaseUrl),
+const config = configFromEnv(process.env);
+if (config.qoderMode === 'forward')
+  throw new Error('This CLI manages Managed memory only. Use the confirmed in-app Forward review.');
+const pool = createPool(config.databaseUrl),
   client = new ManagedQoder({ accessToken: config.qoderToken });
 try {
   let result;

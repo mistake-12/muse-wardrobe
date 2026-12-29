@@ -333,7 +333,7 @@ export async function runInspirationTask(worker, task) {
       } catch (error) {
         if (error.code === 'lease_lost') throw error;
         if (justOne && (payload || error.costUnits)) error.uncertain = true;
-        const retry = error.safeRetry && (op.input.attempts ?? 0) < 2;
+        const retry = !justOne && error.safeRetry && (op.input.attempts ?? 0) < 2;
         await fenced(pool, task, (db) =>
           db.query(
             "UPDATE provider_operations SET state=$2,error=$3,updated_at=now() WHERE id=$1 AND state!='done'",

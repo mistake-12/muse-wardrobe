@@ -51,6 +51,9 @@ export function configFromEnv(env, { allowTeamDemo = false } = {}) {
     host: env.API_HOST ?? "127.0.0.1",
     port: Number(env.API_PORT ?? 8787),
     qoderToken: env.QODER_ACCESS_TOKEN ?? env.QODER_PAT,
+    qoderMode: env.QODER_MODE ?? "managed",
+    forwardTemplateId: env.QODER_FORWARD_TEMPLATE_ID,
+    forwardEnvironmentId: env.QODER_FORWARD_ENVIRONMENT_ID,
     agentId: env.QODER_AGENT_ID,
     agentVersion: Number(env.QODER_AGENT_VERSION ?? 1),
     environmentId: env.QODER_ENVIRONMENT_ID,
@@ -69,8 +72,9 @@ export function configFromEnv(env, { allowTeamDemo = false } = {}) {
     justOneApiKey: env.JUSTONEAPI_API_KEY ?? env.JUSTONEAPI_TOKEN,
     justOneApiBaseUrl,
     justOneApiTimeoutMs: Number(env.JUSTONEAPI_TIMEOUT_MS ?? 120000),
-    justOneApiDailyLimit: Number(env.JUSTONEAPI_DAILY_LIMIT ?? 120),
-    justOneApiMonthlyLimit: Number(env.JUSTONEAPI_MONTHLY_LIMIT ?? 2000),
+    justOneApiDailyLimit: Number(env.JUSTONEAPI_DAILY_LIMIT ?? 20),
+    justOneApiMonthlyLimit: Number(env.JUSTONEAPI_MONTHLY_LIMIT ?? 300),
+    searchTaskLimit: Number(env.SEARCH_TASK_LIMIT ?? 3),
     inspirationSearchLimit: Number(env.EVERYINFRA_MONTHLY_SEARCH_LIMIT ?? 1000),
     inspirationNoteLimit: Number(env.EVERYINFRA_MONTHLY_NOTE_LIMIT ?? 200),
     inspirationDailyLimit: Number(env.EVERYINFRA_DAILY_USER_LIMIT ?? 20),
@@ -109,12 +113,16 @@ export function configFromEnv(env, { allowTeamDemo = false } = {}) {
     "justOneApiTimeoutMs",
     "justOneApiDailyLimit",
     "justOneApiMonthlyLimit",
+    "searchTaskLimit",
   ])
     if (!Number.isInteger(config[key]) || config[key] < 0)
       throw new Error(`${key} must be a non-negative integer`);
-  config.stylingEnabled = Boolean(
-    config.qoderToken && config.agentId && config.environmentId,
-  );
+  if (!["managed","forward"].includes(config.qoderMode)) throw new Error("Invalid QODER_MODE");
+  if (config.qoderMode === "forward" && (!config.qoderToken ||
+      !/^tmpl_[\w-]+$/.test(config.forwardTemplateId) || !/^env_[\w-]+$/.test(config.forwardEnvironmentId) ||
+      !config.memoryEnabled)) throw new Error("Forward requires a template, environment, server token and Memory");
+  config.stylingEnabled = config.qoderMode === "forward" ||
+    Boolean(config.qoderToken && config.agentId && config.environmentId);
   config.tryonEnabled =
     env.TRYON_ENABLED === "true" && Boolean(config.arkKey && config.arkModel);
   config.ikawnEnabled = Boolean(config.ikawnApiKey);

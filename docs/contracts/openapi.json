@@ -2428,6 +2428,10 @@
                     "type": "string",
                     "maxLength": 2000
                   },
+                  "image_asset_ids": {
+                    "type": "array", "maxItems": 4, "uniqueItems": true,
+                    "items": {"type": "string", "format": "uuid"}
+                  },
                   "budget_fen": {
                     "type": "integer",
                     "minimum": 0
@@ -2577,6 +2581,22 @@
                       "outfit"
                     ],
                     "description": "single仅替换原始人物照的一件；outfit按完整草稿快照换装。"
+                  },
+                  "preview_items": {
+                    "type": "array",
+                    "description": "本次临时试穿的清单，商品来自本人的淘宝候选，不加入衣橱或覆盖今日搭配。",
+                    "minItems": 1,
+                    "maxItems": 5,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["slot", "source", "ref_id"],
+                      "properties": {
+                        "slot": { "$ref": "#/components/schemas/Category" },
+                        "source": { "enum": ["wardrobe", "product"] },
+                        "ref_id": { "type": "string", "minLength": 1, "maxLength": 200 }
+                      }
+                    }
                   },
                   "target_slot": {
                     "$ref": "#/components/schemas/Category"
@@ -3926,6 +3946,10 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 2000
+                  },
+                  "image_asset_ids": {
+                    "type": "array", "maxItems": 4, "uniqueItems": true,
+                    "items": {"type": "string", "format": "uuid"}
                   }
                 },
                 "required": [
@@ -9366,7 +9390,7 @@
     "/garments/{id}/lifecycle": {
       "post": {
         "operationId": "updateGarmentLifecycle",
-        "summary": "更新衣物生命周期状态（可穿/洗护中/闲置待激活/已收纳）或记录实穿",
+        "summary": "更新衣物状态、记录实穿或设置单件养护提醒",
         "parameters": [
           {
             "name": "id",
@@ -9397,6 +9421,12 @@
                   },
                   "increment_wear_count": {
                     "type": "boolean"
+                  },
+                  "care_wear_threshold": {
+                    "type": ["integer", "null"],
+                    "minimum": 1,
+                    "maximum": 100,
+                    "description": "本轮实穿达到几次时提醒检查衣物。null 关闭，省略保留原设置。"
                   },
                   "care_action": {
                     "type": "string",
@@ -10607,6 +10637,20 @@
       "Garment": {
         "type": "object",
         "properties": {
+          "care_wear_threshold": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "maximum": 100
+          },
+          "wear_since_care": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "自上次确认洗护归柜起的实穿次数。历史衣物从启用计数开始，不从累计次数推算。"
+          },
+          "care_due": {
+            "type": "boolean",
+            "description": "本件可穿且已达到养护提醒次数。提醒不自动改变衣物状态。"
+          },
           "care_progress": {
             "type": "object",
             "properties": {
@@ -10748,6 +10792,8 @@
       },
       "Slot": {
         "type": "object",
+        "if": { "properties": { "source": { "const": "wardrobe" } } },
+        "then": { "properties": { "ref_id": { "type": "string", "format": "uuid" } } },
         "properties": {
           "source": {
             "type": "string",
@@ -10758,7 +10804,9 @@
           },
           "ref_id": {
             "type": "string",
-            "format": "uuid"
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "衣橱衣物引用 UUID，临时试穿商品引用本人检索快照中的商品 ID。"
           },
           "asset_id": {
             "type": "string",

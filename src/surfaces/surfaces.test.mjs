@@ -599,6 +599,7 @@ test('Muse2Client live request bodies and query params pass strict OpenAPI Ajv20
     constraints: ['≤¥500'],
   });
   validateBody('post', '/schedules', calls.at(-1).body);
+  assert.equal(calls.at(-1).body.cron_or_rule, 'every_48h');
 
   // 13. Schedules PATCH
   await client.toggleSchedule(createInitialSchedules()[0]);

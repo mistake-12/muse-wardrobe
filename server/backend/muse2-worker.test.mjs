@@ -181,7 +181,11 @@ function fixture(type = 'styling', input = {}, extra = {}) {
           });
         if (q.startsWith('SELECT * FROM provider_operations WHERE task_id'))
           return rows();
-        if (q.startsWith('SELECT call_event_id,result FROM tool_calls')) {
+        if (q.startsWith('SELECT call_event_id,result,is_error,name FROM tool_calls')) {
+          if (this.sourceError) {
+            assert.deepEqual(args, [owner, 'session', ['search']]);
+            return rows({ call_event_id: 'search', is_error: true, name: 'search_products', result: this.sourceError });
+          }
           assert.deepEqual(args, [owner, 'session', ['proposal']]);
           return rows({ call_event_id: 'proposal', result: this.proposal });
         }
@@ -236,7 +240,7 @@ function fixture(type = 'styling', input = {}, extra = {}) {
             reference_garments: [garments[0]],
           });
         if (q.includes('FROM product_snapshots')) return rows();
-        if (q.includes('FROM tasks') && q.includes("type IN ('ai_recommend','lumi_chat')"))
+        if (q.includes('FROM tasks') && q.includes("type IN ('styling','ai_recommend','lumi_chat')"))
           return rows();
         if (q.includes('FROM tool_calls c')) {
           assert.equal(args[1], taskId);
@@ -546,6 +550,30 @@ test('get_style_profile separates facts and inferences and save_preference prote
     }),
   );
 });
+test('research reuses search tools and preserves evidence when quota is exhausted', async () => {
+  const { tool, justoneapi } = fixture();
+  justoneapi.dailyLimit = 1;
+  const topic = '都市极简';
+  await tool('search_inspirations', { keyword: topic });
+  const result = await tool('get_style_report', { kind: 'deep_research', topic });
+  assert.equal(result.report.sample_count, 2);
+  assert.match(result.report.limitations.join(''), /淘宝查询未完成/);
+  const trends = await tool('get_trends', { topic });
+  assert.equal(trends.sources.length, 2);
+  assert.match(trends.limitations[0], /热搜查询未完成/);
+  assert.equal(justoneapi.stats.upstream_calls, 1);
+});
+test('weekly buyer combines both sources and reports blocked requests without retrying', async () => {
+  const buyer = fixture('proactive_buyer', { keyword: '通勤外套' });
+  await buyer.run();
+  assert.equal(buyer.justoneapi.stats.upstream_calls, 2);
+  assert.ok(buyer.task.reply_envelope.blocks.some(block => block.type === 'InspirationCard'));
+  const blocked = fixture('proactive_buyer', { keyword: '通勤外套' });
+  blocked.justoneapi.dailyLimit = 0;
+  await blocked.run();
+  assert.equal(blocked.justoneapi.stats.upstream_calls, 0);
+  assert.match(blocked.task.reply_envelope.blocks.at(-1).text, /淘宝查询未完成.*小红书查询未完成/);
+});
 test('get_style_report produces each report kind with a ReportCard', async () => {
   const { tool } = fixture();
   for (const kind of [
@@ -621,6 +649,22 @@ test('Worker.tool executes new tools within the lease fence and stores a replaya
     ),
     { code: 'invalid_context' },
   );
+});
+test('a search failure stays visible even when the Agent only returns wardrobe advice', async () => {
+  const { worker, task } = fixture('styling', { draft: { scene: 'daily', slots: {} } });
+  worker.config.justOneApiEnabled = true;
+  worker.pool.sourceError = { error: { code: 'justoneapi_insufficient_balance', message: '来源账户余额不足' } };
+  worker.qoder = { connectEvents: async () => ({ events: [], close() {} }) };
+  worker.history = async () => [
+    { id: 'user', type: 'user.message' },
+    { id: 'search', type: 'agent.custom_tool_use', name: 'search_products' },
+    { id: 'answer', type: 'agent.message', content: [{ type: 'text', text: '先试试已有的外套' }] },
+    { id: 'idle', type: 'session.status_idle', stop_reason: { type: 'end_turn' } },
+  ];
+  await worker.runOnce();
+  assert.equal(task.status, 'succeeded', JSON.stringify(task.error));
+  assert.ok(validEnvelope(task.reply_envelope));
+  assert.match(task.reply_envelope.blocks.at(-1).text, /淘宝：来源账户余额不足/);
 });
 test('a Lumi styling turn can complete with a validated tool card and no legacy proposal', async () => {
   const { worker, tool, task } = fixture('styling', {

@@ -49,7 +49,7 @@ export function TaskCard({
             : '穿搭定时提醒'
       }
       title={schedule?.title || card.title}
-      subtitle={schedule?.goal || card.subtitle}
+      subtitle={schedule && schedule.goal === schedule.title ? undefined : schedule?.goal || card.subtitle}
       serifTitle
       compact={compact}
       status={
@@ -158,7 +158,9 @@ export function TaskCard({
           <>
             <span>
               {sanitizePlainText(
-                data.stopCondition || '无符合条件的新匹配时不打扰，随时可暂停或取消。',
+                data.stopCondition || (data.taskKind === 'schedule'
+                  ? '按计划运行，可在「我的 · 定时提醒」查看结果或暂停。'
+                  : '无符合条件的新匹配时不打扰，随时可暂停或取消。'),
                 100,
               )}
             </span>

@@ -1722,6 +1722,42 @@
   line-height: 1.35;
 }
 
+.gen-product-price {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #605e63;
+  font-variant-numeric: tabular-nums;
+}
+
+.gen-product-price > span {
+  white-space: nowrap;
+}
+
+.gen-product-price b {
+  font-size: 13px;
+  color: var(--gen-ink);
+}
+
+.gen-clean-product-info .gen-product-price span:first-child b {
+  font-size: 16px;
+}
+
+.gen-more-products > summary {
+  padding: 10px 0;
+  cursor: pointer;
+  font-weight: 500;
+  font-size: 13px;
+  color: #5b585c;
+}
+
+.gen-clean-product-card .gen-product-notes {
+  font-size: 13px;
+  line-height: 1.6;
+}
+
 .gen-clean-product-cue {
   font-size: 12px;
   color: #2563eb;

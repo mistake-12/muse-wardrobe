@@ -8,6 +8,35 @@ export async function lockWardrobe(db, owner) {
   await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['wardrobe:' + owner]);
 }
 
+// One saved version may be confirmed via its wear date and again via feedback.
+// Claim it once, in the same transaction as the counters. Saving alone does
+// not count, and duplicate references in the snapshot count only once.
+export async function countOutfitWear(db, owner, outfit, day, timezone) {
+  const today = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: timezone, dateStyle: 'short',
+  }).format(new Date());
+  if (day && day > today) return;
+  await lockWardrobe(db, owner);
+  const claimed = await one(db,
+    `UPDATE outfit_versions SET wear_counted=true
+     WHERE id=$1 AND owner_id=$2 AND wear_counted=false RETURNING id`,
+    [outfit.id, owner],
+  );
+  if (!claimed) return;
+  const ids = new Set(Object.values(outfit.snapshot.slots ?? {})
+    .filter(slot => slot?.source === 'wardrobe' && slot.ref_id)
+    .map(slot => slot.ref_id));
+  for (const id of ids) {
+    await db.query(
+      `UPDATE garments SET wear_count=wear_count+1, wear_since_care=wear_since_care+1,
+         last_worn_at=CASE WHEN last_worn_at > $3 THEN last_worn_at ELSE $3 END,
+         lifecycle_state='active',revision=revision+1,updated_at=now()
+       WHERE owner_id=$1 AND id=$2 AND deleted_at IS NULL AND lifecycle_state IN ('active','idle')`,
+      [owner, id, day && day < today ? day : new Date().toISOString()],
+    );
+  }
+}
+
 export function careTransition(item, request) {
   const { care_action: action, care_shop: shop, lifecycle_state: target } = request;
   const state = item.lifecycle_state;

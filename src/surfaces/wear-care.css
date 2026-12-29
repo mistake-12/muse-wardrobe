@@ -1,0 +1,54 @@
+/* One reminder per active care cycle, echoed on Today and Wardrobe. */
+.mw-care-banner { padding: 12px 16px 0; }
+.mw-care-banner button {
+  display: flex; align-items: center; width: 100%; gap: 10px;
+  text-align: left; padding: 10px 12px; background: #fff7eb; border: 1px solid #f3dec4;
+  font: 13px/1.55 var(--m2-sans); color: var(--m2-ink); border-radius: 18px; cursor: pointer;
+}
+.mw-care-banner button > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mw-care-banner .m2-thumb { width: 42px; height: 48px; background: white; flex: none; border-radius: 11px; }
+.mw-care-banner strong, .mw-care-banner b {
+  display: flex; align-items: center; gap: 4px; color: #965013;
+}
+.mw-care-banner b { font-size: 12px; gap: 0; }
+.mw-care .mw-care-hero { padding: 8px 12px; }
+.mw-care .mw-care-hero > .m2-thumb { height: 84px; }
+.mw-care { gap: 10px; }
+.mw-wear {
+  --wear-color: var(--m2-wine-deep);
+  border-radius: 16px; border: 1px solid var(--mw-line);
+  background: var(--mw-soft); padding: 6px 12px 12px;
+}
+.mw-wear[data-due=true] {
+  --wear-color: #965013;
+  background: #fff7eb; border-color: #f3dec4;
+}
+.mw-wear button, .mw-wear-title strong, .mw-wear-controls label {
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.mw-wear button {
+  color: var(--wear-color); font-size: 12px; min-height: 32px; border: 0;
+  background: none; font-weight: 600; padding: 0; white-space: nowrap;
+}
+.mw-wear-title, .mw-wear-count, .mw-wear-controls {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+}
+.mw-wear-title strong { color: var(--wear-color); }
+.mw-wear-count { gap: 12px; }
+.mw-wear-count > div { flex: 1; color: var(--m2-ink-soft); font-size: 12px; }
+.mw-wear-count b { color: var(--wear-color); font-size: 17px; }
+.mw-wear-count span { white-space: nowrap; }
+.mw-wear-count span + span { margin-left: 9px; color: #666368; font-size: 11px; }
+.mw-wear-track { height: 4px; background: #0000000f; margin-top: 4px; border-radius: 4px; }
+.mw-wear-track > div { background: var(--wear-color); border-radius: inherit; height: 100%; }
+.mw-wear-count button, .mw-wear-controls button[type=submit] {
+  background: white; padding: 0 10px; border-radius: 16px; gap: 2px;
+}
+.mw-wear-controls { flex-wrap: wrap; }
+.mw-wear-controls label { margin-right: auto; white-space: nowrap; }
+.mw-wear-controls input {
+  width: 48px; height: 33px; border-radius: 8px; border: 1px solid #b7c6df;
+  background: white; color: var(--m2-ink); text-align: center; font: 600 16px var(--m2-sans);
+}
+.mw-wear-controls button[type=submit] { background: var(--m2-wine); color: white; padding: 0 15px; }
+.mw-wear-controls small { flex-basis: 100%; color: #62616a; font-size: 11px; }

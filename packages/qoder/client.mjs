@@ -9,12 +9,21 @@ export {
 export class ManagedQoder extends QoderClient {
   #token;
   #fetchImpl;
+  async sendMessage(sessionId, text, images = []) {
+    if (!images.length) return super.sendMessage(sessionId, text);
+    if (images.length > 4 || !text?.trim() || text.length > 20000)
+      throw new TypeError('Invalid multimodal message');
+    return this.request('/sessions/' + id(sessionId,'sess_') + '/events', {
+      method:'POST',
+      body:{events:[{type:'user.message',content:[{type:'text',text}, ...images]}]},
+    });
+  }
   constructor({ accessToken, fetchImpl = globalThis.fetch }) {
     super({ accessToken, fetchImpl });
     this.#token = accessToken;
     this.#fetchImpl = fetchImpl;
   }
-  async request(path, { method = 'GET', body } = {}) {
+  async request(path, { method = 'GET', body, idempotencyKey } = {}) {
     let response;
     const write = method !== 'GET';
     try {
@@ -27,6 +36,7 @@ export class ManagedQoder extends QoderClient {
           headers: {
             Authorization: `Bearer ${this.#token}`,
             Accept: 'application/json',
+            ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
             ...(body ? { 'Content-Type': 'application/json' } : {}),
           },
           ...(body ? { body: JSON.stringify(body) } : {}),

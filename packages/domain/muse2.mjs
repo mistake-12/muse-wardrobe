@@ -121,6 +121,15 @@ export const TASK_STATUSES_V2 = [
   'cancelled',
   'unconfirmed',
 ];
+export const scheduledTasks = Object.freeze({
+  daily_outfit: 'proactive_daily',
+  weekly_buyer: 'proactive_buyer',
+  long_term_delegation: 'long_term_delegation',
+  price_drop: 'long_term_delegation',
+  idle_activation: 'wardrobe_diagnosis',
+  monthly_review: 'dream_review',
+});
+
 export const SCHEDULE_KINDS = [
   'daily_outfit',
   'weekly_buyer',
@@ -316,6 +325,18 @@ export function isGarmentWearable(garment) {
   return state === 'active' || state === 'idle';
 }
 
+// A reminder is one live state per garment. Reopening the app or confirming
+// further wears cannot create duplicate reminders for the same care cycle.
+export function wearCareStatus(g) {
+  const count = g.wear_since_care ?? 0;
+  const threshold = g.care_wear_threshold ?? null;
+  return {
+    wear_since_care: count,
+    care_wear_threshold: threshold,
+    care_due: threshold !== null && count >= threshold && isGarmentWearable(g),
+  };
+}
+
 export function publicGarmentV2(g) {
   const base = {
     id: g.id,
@@ -333,6 +354,7 @@ export function publicGarmentV2(g) {
   };
   if (g.lifecycle_state !== undefined) base.lifecycle_state = g.lifecycle_state;
   if (g.wear_count !== undefined) base.wear_count = g.wear_count;
+  if (g.wear_since_care !== undefined) Object.assign(base, wearCareStatus(g));
   if (g.last_worn_at !== undefined && g.last_worn_at !== null)
     base.last_worn_at = iso(g.last_worn_at);
   if (g.brand) base.brand = g.brand;

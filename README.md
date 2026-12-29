@@ -327,6 +327,23 @@ npm run check     # 完整构建与测试流水线
 
 ---
 
+### Lumi 线上配置与检索费用
+
+- `npm run qoder:setup` 仅预览。加 `-- --execute` 会查找或创建 `muse-lumi-v2`，核对系统提示、21 个业务工具和 9 个 Skill 版本的归档后，写入本机服务端配置。只有确认要更新已有云端定义时才加 `--update-agent`。修改配置后重启 API 与 Worker。
+- JustOneAPI 的淘宝、小红书共用预算。默认每个 Worker 任务最多 3 次外部尝试（`SEARCH_TASK_LIMIT`），每用户每日 20 次、全站每月 300 次（`JUSTONEAPI_DAILY_LIMIT`、`JUSTONEAPI_MONTHLY_LIMIT`，按上海时间）。设为 0 停止对应新查询。缓存命中不占额度，详情、热搜、短链解析也计次。限额是本地请求次数，不是实际账单。
+- 同一用户相同搜索默认缓存一小时。余额不足（601）、凭据无效或账户额度耗尽时暂停新查询 15 分钟；超时等结果未知时同一查询暂停 30 分钟，先查供应商记录。普通失败同一查询冷却 90 秒。不因失败自动切换付费平台。EveryInfra 使用独立限额。
+- Managed 模式下，开启 `SCHEDULER_ENABLED=true` 并保持 Worker 运行才会自动派发。每周买手可消耗淘宝和小红书额度；Managed 的个人页手动试跑只查已有记录。关闭自动派发不取消已入队任务。
+- 实时试衣需配置 iKawn 服务端密钥和 `REALTIME_TRYON_ENABLED=true`，并由用户确认摄像头及额度使用。安全预览不代表实时推理成功。
+
+### Lumi Forward 模式与回退
+
+1. 在目标 PostgreSQL 上运行 `npm run db:migrate`。保留 Managed 的 Agent ID、版本和环境 ID。服务端设置 `QODER_ACCESS_TOKEN`，不要把凭据放进浏览器。
+2. 已有 Forward 模板直接复用。新工作区先用 `npm run qoder:forward` 预览；确认后加 `-- --execute` 发布并读回核对 9 个 Skill 版本、21 个 Custom Tools 和云环境。发布记录保存在本机 `.local/qoder-forward.json`，回执不明时先核对，不要删除记录重发。
+3. 把输出的两个 ID 分别填入 `QODER_FORWARD_TEMPLATE_ID` 和 `QODER_FORWARD_ENVIRONMENT_ID`，设置 `QODER_MODE=forward`、`MEMORY_ENABLED=true`。按需启用 `DREAM_ENABLED=true` 和 `SCHEDULER_ENABLED=true`。重启 API 与 Worker。新对话按用户绑定 Identity，首个会话建立默认库，同步已确认的偏好和授权实穿反馈；旧 Managed 会话不改绑、不批量上传。
+4. 「重新认识我」需确认。应用整理本地历史；开启原生 Dream 时另按同一用户、同一模板挑选尚未整理的成功 Forward 穿搭会话，跳过仅本次或拒绝记忆的会话。每批最多 100 条，先核验每个 Session 和当前默认库。按 [Forward Dream 输入规则](https://docs.qoder.cn/cloud-agents/forward-dreams-schemas) 提交 `identity_template` 和 `sessions.session_ids`；不要再附加互斥的 `memory_store`。核对回执、输出新库与实际默认挂载一致才更新本地绑定。无新会话或无输出时仅显示本地整理结果。丢回执按任务标记查云端历史，不盲目重发。`npm run memory` 仅用于 Managed。
+5. 日搭、每周买手、长期委托、降价、闲置激活和月度复盘会同步为原生 Schedule。云端会按期启动新会话，Worker 拉取结果后再按本地用户数据、预算和权限执行。月度复盘不会代替用户确认发起原生 Dream。Forward 的「试跑」会真实执行一次，可能消耗额度。暂停、修改或删除后保持 Worker 在线直到旧计划归档；仅停止 Worker 不会停止云端计费。
+6. 回退：等在途整理结束，保留 Forward ID 和令牌，设置 `QODER_MODE=managed`、`DREAM_ENABLED=false` 并重启 API、Worker。确认 `forward_schedules` 映射已清空、云端旧计划已归档。未归档的计划不会同时走本地调度。历史任务仍用创建时的模式，不在失败后自动向另一模式重发。
+
 ## 📂 项目结构
 
 ```text

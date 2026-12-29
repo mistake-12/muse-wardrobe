@@ -3,7 +3,7 @@ import { one, all, transaction } from '../db/index.mjs';
 import { collectPages } from './client.mjs';
 
 /** Shared lock serializes sync, deletion and Dream promotion for this owner. */
-async function withOwner(pool, owner, fn) {
+export async function withOwner(pool, owner, fn) {
   const db = await pool.connect();
   try {
     await db.query('SELECT pg_advisory_lock(hashtextextended($1,0))', [
@@ -77,7 +77,7 @@ async function removePath(client, store, path) {
       throw new Error('memory_history_scope_unverified');
   }
 }
-async function syncAll(db, client, owner, store) {
+export async function syncAll(db, client, owner, store) {
   const p = await one(db, 'SELECT * FROM preferences WHERE owner_id=$1', [
     owner,
   ]);
@@ -157,18 +157,18 @@ export async function provisionMemory({ pool, client, owner }) {
 export async function syncMemoryJobs({ pool, client, limit = 10 }) {
   const jobs = await all(
     pool,
-    "SELECT * FROM memory_sync_jobs WHERE state IN ('queued','waiting_config','waiting_dream') ORDER BY created_at LIMIT $1",
-    [limit],
+    `SELECT * FROM memory_sync_jobs WHERE state IN ('queued','waiting_config','waiting_dream')
+      AND (resource_key LIKE 'forward:%')=$2 ORDER BY created_at LIMIT $1`,
+    [limit, Boolean(client.templateId)],
   );
   let count = 0;
   for (const job of jobs)
     await withOwner(pool, job.owner_id, async (db) => {
-      const binding = await one(
-        db,
-        'SELECT * FROM memory_bindings WHERE owner_id=$1',
-        [job.owner_id],
-      );
-      if (!binding) {
+      const binding = await one(db, client.templateId
+        ? 'SELECT * FROM forward_identities WHERE owner_id=$1 AND template_id=$2'
+        : 'SELECT * FROM memory_bindings WHERE owner_id=$1',
+        client.templateId ? [job.owner_id, client.templateId] : [job.owner_id]);
+      if (!binding?.active_store_id) {
         await db.query(
           "UPDATE memory_sync_jobs SET state='waiting_config' WHERE id=$1",
           [job.id],
@@ -176,7 +176,11 @@ export async function syncMemoryJobs({ pool, client, limit = 10 }) {
         return;
       }
       try {
-        if (job.resource_key === 'preferences') {
+        if (client.templateId && await one(db,
+          "SELECT id FROM forward_dreams WHERE owner_id=$1 AND status NOT IN ('promoted','failed')", [job.owner_id]))
+          throw new Error('active_dream_deletion_pending');
+        const resource = job.resource_key.replace(/^forward:/, '');
+        if (resource === 'preferences') {
           const p = await one(
             db,
             'SELECT * FROM preferences WHERE owner_id=$1',
@@ -201,7 +205,7 @@ export async function syncMemoryJobs({ pool, client, limit = 10 }) {
           const row = await one(
             db,
             'SELECT * FROM wear_feedback WHERE id=$1 AND owner_id=$2',
-            [job.resource_key.slice('feedback:'.length), job.owner_id],
+            [resource.slice('feedback:'.length), job.owner_id],
           );
           if (!row) throw new Error('feedback_missing');
           const path = `wear-feedback/${row.id}.md`;
@@ -217,7 +221,9 @@ export async function syncMemoryJobs({ pool, client, limit = 10 }) {
               ...(
                 await all(
                   db,
-                  'SELECT input_store_id,output_store_id FROM dream_jobs WHERE owner_id=$1',
+                  client.templateId
+                    ? 'SELECT input_store_id,output_store_id FROM forward_dreams WHERE owner_id=$1'
+                    : 'SELECT input_store_id,output_store_id FROM dream_jobs WHERE owner_id=$1',
                   [job.owner_id],
                 )
               )
@@ -271,7 +277,16 @@ export async function startDream({ pool, client, owner }) {
       if (!binding) throw new Error('Memory Store is not provisioned');
       const sessions = await all(
         db,
-        "SELECT a.qoder_session_id FROM agent_sessions a JOIN tasks t ON t.id=a.task_id WHERE a.owner_id=$1 AND t.status='succeeded' AND a.memory_store_id=$2 ORDER BY t.created_at DESC LIMIT 100",
+        `SELECT a.qoder_session_id FROM agent_sessions a JOIN tasks t ON t.id=a.task_id AND t.owner_id=a.owner_id
+         WHERE a.owner_id=$1 AND t.status='succeeded'
+         AND t.input_snapshot->>'consent_to_memory' IS DISTINCT FROM 'false'
+         AND t.input_snapshot->>'scope' IS DISTINCT FROM 'session_only'
+         AND (a.memory_store_id=$2 OR EXISTS (
+           SELECT 1 FROM dream_jobs old WHERE old.owner_id=$1 AND old.status='promoted'
+           AND old.input_store_id=a.memory_store_id))
+         AND NOT EXISTS (SELECT 1 FROM dream_jobs prior WHERE prior.owner_id=$1
+           AND prior.status='promoted' AND prior.session_ids ? a.qoder_session_id)
+         ORDER BY t.created_at,t.id LIMIT 100`,
         [owner, binding.active_store_id],
       );
       if (!sessions.length)

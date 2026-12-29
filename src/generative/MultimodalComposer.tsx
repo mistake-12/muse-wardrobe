@@ -37,7 +37,7 @@ export type ComposerAttachmentItem = MultimodalAttachment & {
   isDemoSample?: boolean;
 };
 
-export type MultimodalSubmission = LumiComposerSubmit & {
+export type MultimodalSubmission = Omit<LumiComposerSubmit, 'attachments'> & {
   intent: MultimodalIntent | 'text';
   attachments: ComposerAttachmentItem[];
   sharedLink?: ParsedShareLink;

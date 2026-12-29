@@ -472,6 +472,7 @@ function sourceNote(note) {
 }
 export function runDeepResearchWorkflow({
   topic,
+  limitations = [],
   wardrobe = [],
   inspirations = [],
   candidateProducts = [],
@@ -602,7 +603,7 @@ export function runDeepResearchWorkflow({
     wardrobe_match_summary: overlap.map((i) => i.name).join('、') || '暂未匹配',
     recommended_buys: buys,
     personalized_looks: outfits,
-    limitations: ['仅基于提供的样本，未核实实时库存、成交价或整体流行度。'],
+    limitations: [...limitations, '仅基于提供的样本，未核实实时库存、成交价或整体流行度。'],
     next_steps: ['先用已有衣物复刻，再核对缺口与尺码。'],
   };
   const blocks = [
